@@ -1,0 +1,97 @@
+/*
+ * Copyright 2026 Mike Nelson and contributors.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ */
+package qupath.ext.unmixing;
+
+import javafx.scene.control.Menu;
+import javafx.scene.control.MenuItem;
+import javafx.scene.control.SeparatorMenuItem;
+import javafx.scene.control.TextArea;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import qupath.ext.unmixing.analysis.UnmixAnnotationCommand;
+import qupath.ext.unmixing.preferences.UnmixingPreferences;
+import qupath.ext.unmixing.ui.SetupEnvironmentDialog;
+import qupath.fx.dialogs.Dialogs;
+import qupath.lib.common.Version;
+import qupath.lib.gui.QuPathGUI;
+import qupath.lib.gui.extensions.GitHubProject;
+import qupath.lib.gui.extensions.QuPathExtension;
+
+/**
+ * Spectral unmixing in QuPath, done by LUMIC (Linear Unmixing for Microscopy, Centre for
+ * Cellular Imaging, University of Gothenburg) running in an Appose Python environment.
+ */
+public class UnmixingExtension implements QuPathExtension, GitHubProject {
+
+    private static final Logger logger = LoggerFactory.getLogger(UnmixingExtension.class);
+
+    static final String NAME = "Spectral Unmixing (LUMIC)";
+    private static final String MENU = "Spectral Unmixing";
+    private static final String DESCRIPTION = "Linear spectral unmixing of multichannel fluorescence images, "
+            + "using LUMIC (Linear Unmixing for Microscopy) by the Centre for Cellular Imaging, "
+            + "University of Gothenburg.";
+
+    private boolean installed;
+
+    @Override
+    public String getName() {
+        return NAME;
+    }
+
+    @Override
+    public String getDescription() {
+        return DESCRIPTION;
+    }
+
+    @Override
+    public Version getQuPathVersion() {
+        return Version.parse("v0.7.0");
+    }
+
+    @Override
+    public GitHubRepo getRepository() {
+        return GitHubRepo.create(NAME, "uw-loci", "qupath-extension-unmixing");
+    }
+
+    @Override
+    public void installExtension(QuPathGUI qupath) {
+        if (installed) {
+            return;
+        }
+        installed = true;
+        UnmixingPreferences.installPreferences();
+        UnmixingPreferences.installPreferencePane(qupath);
+
+        Menu menu = qupath.getMenu("Extensions>" + MENU, true);
+
+        MenuItem unmix = new MenuItem("Unmix selected annotation...");
+        unmix.setOnAction(e -> UnmixAnnotationCommand.run(qupath));
+        unmix.disableProperty().bind(qupath.imageDataProperty().isNull());
+
+        MenuItem setup = new MenuItem("Set up Python environment...");
+        setup.setOnAction(e -> new SetupEnvironmentDialog(qupath.getStage()).show());
+
+        MenuItem about = new MenuItem("About LUMIC and how to cite it...");
+        about.setOnAction(e -> showAbout());
+
+        menu.getItems().addAll(unmix, new SeparatorMenuItem(), setup, about);
+
+        logger.info("Installed {} (LUMIC {})", NAME, LumicCredits.LUMIC_VERSION);
+    }
+
+    private static void showAbout() {
+        TextArea text = new TextArea(LumicCredits.ABOUT_TEXT);
+        text.setEditable(false);
+        text.setWrapText(true);
+        text.setPrefColumnCount(60);
+        text.setPrefRowCount(18);
+        Dialogs.showMessageDialog("About LUMIC", text);
+    }
+}

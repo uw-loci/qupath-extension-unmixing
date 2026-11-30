@@ -1,0 +1,25 @@
+QuPath Extension: Spectral Unmixing (LUMIC)
+Copyright 2026 Regents of the University of Wisconsin-Madison
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This extension does no unmixing of its own. It installs and calls the following
+software, which is not copied into this repository.
+
+LUMIC (Linear Unmixing for Microscopy) 0.1.0
+  Centre for Cellular Imaging (CCI), University of Gothenburg
+  Authors: Ketan Gupta, Raffaele Vitale, Rafael Camacho
+  Contributors: Noemi Bosio, Julia Fernandez-Rodriguez, Simon Leclerc
+  Copyright (c) 2022 Rafael Camacho
+  Copyright (c) 2026 Ketan Gupta
+  License: MIT
+  Source: https://github.com/CCI-GU-Sweden/lumic
+  Cite: Gupta K, Vitale R, Camacho R. Lumic: Linear Unmixing for Microscopy,
+        version 0.1.0. Zenodo, 2026. https://doi.org/10.5281/zenodo.24505172
+  Installed at runtime from PyPI into a private Python environment, together with
+  its own dependencies (numpy, scipy, scikit-learn, scikit-image, tifffile,
+  imagecodecs, ome-types, lxml, pylibCZIrw, tqdm), each under its own license.
+  The exact versions are pinned in
+  src/main/resources/qupath/ext/unmixing/pixi.lock.
+
+Appose (https://github.com/apposed/appose), BSD 2-Clause license, is bundled in
+the extension jar and runs the Python environment.

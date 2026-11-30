@@ -1,0 +1,41 @@
+/*
+ * Copyright 2026 Mike Nelson and contributors.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ */
+package qupath.ext.unmixing;
+
+/** Attribution for LUMIC, the library that does the unmixing. Shown in the UI and the docs. */
+public final class LumicCredits {
+
+    /** The LUMIC release the bundled environment installs. */
+    public static final String LUMIC_VERSION = "0.1.0";
+
+    public static final String CITATION = "Gupta K, Vitale R, Camacho R. Lumic: Linear Unmixing for Microscopy, "
+            + "version 0.1.0. Zenodo, 2026. https://doi.org/10.5281/zenodo.24505172";
+
+    public static final String REPOSITORY = "https://github.com/CCI-GU-Sweden/lumic";
+    public static final String DOCUMENTATION = "https://cci-gu-sweden.github.io/lumic/";
+    public static final String DOI_URL = "https://doi.org/10.5281/zenodo.24505172";
+    public static final String EXTENSION_REPOSITORY = "https://github.com/uw-loci/qupath-extension-unmixing";
+
+    /** Plain text for the About dialog. */
+    public static final String ABOUT_TEXT = "This extension runs LUMIC (Linear Unmixing for Microscopy) "
+            + LUMIC_VERSION + " inside QuPath. LUMIC does all of the unmixing; this extension only moves "
+            + "pixels and reference spectra between QuPath and LUMIC.\n\n"
+            + "LUMIC was developed at the Centre for Cellular Imaging (CCI), University of Gothenburg, "
+            + "by Rafael Camacho, Ketan Gupta, Raffaele Vitale and contributors (Noemi Bosio, "
+            + "Julia Fernandez-Rodriguez, Simon Leclerc). It is released under the MIT license.\n\n"
+            + "If you use it in a publication, please cite LUMIC (the CCI team asks for the Zenodo record "
+            + "of the version you used):\n\n"
+            + CITATION + "\n\n"
+            + "LUMIC: " + REPOSITORY + "\n"
+            + "LUMIC documentation: " + DOCUMENTATION + "\n"
+            + "This extension: " + EXTENSION_REPOSITORY;
+
+    private LumicCredits() {}
+}

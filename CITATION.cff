@@ -1,0 +1,32 @@
+cff-version: 1.2.0
+message: >-
+  This extension only connects QuPath to LUMIC, which does the unmixing. If you use it
+  in a publication, please cite LUMIC (the preferred citation below), using the Zenodo
+  record of the LUMIC version the extension installed.
+title: "QuPath Extension: Spectral Unmixing (LUMIC)"
+type: software
+license: Apache-2.0
+repository-code: "https://github.com/uw-loci/qupath-extension-unmixing"
+authors:
+  - name: "Laboratory for Optical and Computational Instrumentation (LOCI), University of Wisconsin-Madison"
+preferred-citation:
+  type: software
+  title: "Lumic: Linear Unmixing for Microscopy"
+  version: "0.1.0"
+  date-released: "2026-11-24"
+  doi: "10.5281/zenodo.24505172"
+  license: MIT
+  repository-code: "https://github.com/CCI-GU-Sweden/lumic"
+  authors:
+    - family-names: Gupta
+      given-names: Ketan
+      affiliation: "University of Gothenburg, The Sahlgrenska Academy"
+      orcid: "https://orcid.org/0009-0000-9875-7324"
+    - family-names: Vitale
+      given-names: Raffaele
+      affiliation: "Université de Lille"
+      orcid: "https://orcid.org/0000-0002-7497-1673"
+    - family-names: Camacho
+      given-names: Rafael
+      affiliation: "University of Gothenburg, The Sahlgrenska Academy"
+      orcid: "https://orcid.org/0000-0003-2325-6407"
