@@ -26,11 +26,12 @@ public final class WorkerSizing {
 
     /**
      * @param requested what was asked for (0 = automatic)
+     * @param wanted the automatic or requested count before the memory cap
      * @param count what the job gets
      * @param memoryCapped true when free memory lowered the count
      * @param availableBytes free physical memory used for the cap, or -1 when unknown
      */
-    public record Count(int requested, int count, boolean memoryCapped, long availableBytes) {
+    public record Count(int requested, int wanted, int count, boolean memoryCapped, long availableBytes) {
         /** @return one line for the log or a status label */
         public String describe() {
             String base = requested <= 0
@@ -43,7 +44,7 @@ public final class WorkerSizing {
                     + String.format(
                             Locale.ROOT,
                             ", lowered from %d because only %.1f GB of memory is free",
-                            requested <= 0 ? autoCount(Runtime.getRuntime().availableProcessors()) : requested,
+                            wanted,
                             availableBytes / (1024.0 * 1024 * 1024));
         }
     }
@@ -72,7 +73,7 @@ public final class WorkerSizing {
                 capped = true;
             }
         }
-        return new Count(Math.max(0, preference), count, capped, availableBytes);
+        return new Count(Math.max(0, preference), wanted, count, capped, availableBytes);
     }
 
     /** {@link #resolve(int, int, long)} for this machine. */
