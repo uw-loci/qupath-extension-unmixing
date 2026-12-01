@@ -19,7 +19,10 @@ Outputs (task.outputs):
 
 relative_residual is ||X - A S|| / ||X|| over the region (Frobenius norms):
 0 means the references explain every pixel exactly.
+
+Holds unmix_lock (from init_unmixing.py) around every LUMIC call.
 """
+
 import json
 import logging
 import time
@@ -41,8 +44,14 @@ def run_unmix(pixels, spectra, normalization):
     good = ~nan_rows
     recon = abundance[good] @ basis
     denom = float(np.linalg.norm(pixels[good]))
-    rel = float(np.linalg.norm(pixels[good] - recon) / denom) if denom > 0 else float("nan")
-    mean_ab = np.nanmean(abundance, axis=0) if good.any() else np.full(basis.shape[0], np.nan)
+    rel = (
+        float(np.linalg.norm(pixels[good] - recon) / denom)
+        if denom > 0
+        else float("nan")
+    )
+    mean_ab = (
+        np.nanmean(abundance, axis=0) if good.any() else np.full(basis.shape[0], np.nan)
+    )
     return {
         "n_pixels": int(pixels.shape[0]),
         "n_channels": int(pixels.shape[1]),
@@ -58,21 +67,27 @@ try:
     t0 = time.time()
     img = image.ndarray()
     msk = mask.ndarray()
-    refs = SpectrumCollection.load_json(spectra_json)
+    with unmix_lock:
+        refs = SpectrumCollection.load_json(spectra_json)
     values = np.asarray(refs.values, dtype=float)
     if values.ndim != 2:
-        raise ValueError("Reference spectra must be a 2-D table (components x channels); got shape %s" % (values.shape,))
+        raise ValueError(
+            "Reference spectra must be a 2-D table (components x channels); got shape %s"
+            % (values.shape,)
+        )
     n_channels = img.shape[0]
     if values.shape[1] != n_channels:
         raise ValueError(
             "The reference spectra have %d channels but the image has %d. The references must "
-            "be measured with the same detector channels, in the same order, as the image." % (values.shape[1], n_channels)
+            "be measured with the same detector channels, in the same order, as the image."
+            % (values.shape[1], n_channels)
         )
     inside = msk.reshape(-1) != 0
     if not inside.any():
         raise ValueError("The region contains no pixels.")
     pixels = img.reshape(n_channels, -1).T[inside].astype(float)
-    result = run_unmix(pixels, values, normalization)
+    with unmix_lock:
+        result = run_unmix(pixels, values, normalization)
     names = list(refs.names) if getattr(refs, "names", None) else []
     if len(names) != values.shape[0]:
         names = ["Component %d" % (i + 1) for i in range(values.shape[0])]

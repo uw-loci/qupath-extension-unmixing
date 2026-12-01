@@ -9,6 +9,7 @@
  */
 package qupath.ext.unmixing.preferences;
 
+import javafx.beans.property.IntegerProperty;
 import javafx.beans.property.StringProperty;
 import qupath.fx.prefs.controlsfx.PropertyItemBuilder;
 import qupath.lib.gui.QuPathGUI;
@@ -24,6 +25,7 @@ public final class UnmixingPreferences {
     private static StringProperty envLastBuiltDir;
     private static StringProperty lastSpectraFile;
     private static StringProperty normalization;
+    private static IntegerProperty workers;
     private static boolean installed;
     private static boolean paneInstalled;
 
@@ -41,6 +43,7 @@ public final class UnmixingPreferences {
         envLastBuiltDir = PathPrefs.createPersistentPreference(PREFIX + "env.lastBuiltDir", "");
         lastSpectraFile = PathPrefs.createPersistentPreference(PREFIX + "lastSpectraFile", "");
         normalization = PathPrefs.createPersistentPreference(PREFIX + "normalization", "none");
+        workers = PathPrefs.createPersistentPreference(PREFIX + "workers", 0);
         installed = true;
     }
 
@@ -64,6 +67,17 @@ public final class UnmixingPreferences {
                                 + "QuPath, or at once with Set up Python environment... > Rebuild environment. "
                                 + "The old environment is left alone; you are asked about removing it only "
                                 + "after the new one works.")
+                        .build());
+        qupath.getPreferencePane()
+                .getPropertySheet()
+                .getItems()
+                .add(new PropertyItemBuilder<>(workers, Integer.class)
+                        .name("Python processes")
+                        .category(CATEGORY)
+                        .description("How many Python processes unmix at once. 0 = automatic: half the CPU "
+                                + "cores, at most 4. Each Python process uses about 0.3-0.7 GB of memory; "
+                                + "fewer are started when free memory is short. More processes help most "
+                                + "above six components.")
                         .build());
     }
 
@@ -104,5 +118,16 @@ public final class UnmixingPreferences {
     public static void setNormalization(String v) {
         installPreferences();
         normalization.set(v == null ? "none" : v);
+    }
+
+    /** @return requested number of Python processes; 0 = automatic */
+    public static int getWorkers() {
+        installPreferences();
+        return Math.max(0, workers.get());
+    }
+
+    public static void setWorkers(int n) {
+        installPreferences();
+        workers.set(Math.max(0, n));
     }
 }

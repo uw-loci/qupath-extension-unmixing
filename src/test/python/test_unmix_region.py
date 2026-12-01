@@ -4,15 +4,20 @@ Needs LUMIC (Python 3.12); skipped when it is not importable. Run with the
 extension's own environment, e.g.
     <env>/.pixi/envs/default/bin/python -m pytest src/test/python -q
 """
+
 import json
 import pathlib
+import threading
 
 import numpy as np
 import pytest
 
 lumic = pytest.importorskip("lumic")
 from lumic import SpectrumCollection  # noqa: E402
-from lumic.simulation import SpectralDetector, load_offline_emission_spectrum  # noqa: E402
+from lumic.simulation import (  # noqa: E402
+    SpectralDetector,
+    load_offline_emission_spectrum,
+)
 
 SCRIPT = (
     pathlib.Path(__file__).resolve().parents[2]
@@ -37,11 +42,15 @@ class FakeTask:
 
 def reference_collection():
     detector = SpectralDetector.from_profile("980_32ch")
-    values = np.stack([detector.sample(*load_offline_emission_spectrum(n)) for n in NAMES])
-    return SpectrumCollection(values, wavelengths_nm=detector.channel_centers, names=NAMES)
+    values = np.stack(
+        [detector.sample(*load_offline_emission_spectrum(n)) for n in NAMES]
+    )
+    return SpectrumCollection(
+        values, wavelengths_nm=detector.channel_centers, names=NAMES
+    )
 
 
-def run_script(image, mask, spectra_json, normalization="none"):
+def run_script(image, mask, spectra_json, normalization="none", lock=None):
     task = FakeTask()
     scope = {
         "task": task,
@@ -50,6 +59,7 @@ def run_script(image, mask, spectra_json, normalization="none"):
         "spectra_json": str(spectra_json),
         "normalization": normalization,
         "lumic_version": "test",
+        "unmix_lock": lock if lock is not None else threading.Lock(),
     }
     exec(compile(SCRIPT, "unmix_region.py", "exec"), scope)
     return json.loads(task.outputs["result_json"])
@@ -79,7 +89,9 @@ def test_recovers_known_abundances(tmp_path):
     assert result["n_channels"] == 32
     assert result["nan_pixels"] == 0
     # float32 image: recovery to ~1e-5 relative, not exact
-    np.testing.assert_allclose(result["mean_abundance"], ab.reshape(-1, 2).mean(axis=0), rtol=1e-4)
+    np.testing.assert_allclose(
+        result["mean_abundance"], ab.reshape(-1, 2).mean(axis=0), rtol=1e-4
+    )
     assert result["relative_residual"] < 1e-5
 
 
@@ -122,3 +134,26 @@ def test_empty_mask_is_reported(tmp_path):
     result = run_script(image, mask, path)
 
     assert result["error"] == "The region contains no pixels."
+
+
+def test_waits_for_the_lumic_lock(tmp_path):
+    refs = reference_collection()
+    path = tmp_path / "refs.json"
+    refs.save_json(path)
+    image = mixed_image(np.asarray(refs.values, dtype=float), np.ones((3, 3, 2)))
+    mask = np.ones((3, 3), dtype=np.uint8)
+    lock = threading.Lock()
+    results = []
+
+    lock.acquire()
+    worker = threading.Thread(
+        target=lambda: results.append(run_script(image, mask, path, lock=lock))
+    )
+    worker.start()
+    worker.join(0.5)
+    assert worker.is_alive() and not results  # blocked on the lock
+    lock.release()
+    worker.join(30)
+
+    assert not worker.is_alive()
+    assert "error" not in results[0], results[0]

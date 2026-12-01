@@ -12,3 +12,13 @@ First scaffold.
   measurements. Also callable from scripts (`UnmixAnnotationCommand.unmixAndMeasure`).
 - **Set up Python environment...**, **About LUMIC and how to cite it...**, and an
   environment-location preference.
+- **Python console** (Extensions > Spectral Unmixing): live output of the Python
+  processes, one prefix per process (`[Unmixing Python w0]`, `w1`, ...), with Clear,
+  Auto-scroll and Save.
+- Several Python processes can run side by side. Preference **Python processes**
+  (0 = automatic: half the CPU cores, at most 4, fewer when free memory is short).
+  The first process stays running; extra ones stop after a job; a canceled task
+  restarts its process.
+- LUMIC's own print() output now goes to the Python console instead of the channel
+  QuPath reads results from; above six components the fit uses LUMIC's per-pixel
+  solver directly (same results, no stdout message).

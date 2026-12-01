@@ -12,6 +12,7 @@ package qupath.ext.unmixing.service;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 import org.apposed.appose.Appose;
@@ -23,10 +24,11 @@ import org.apposed.appose.TaskException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import qupath.ext.unmixing.preferences.UnmixingPreferences;
+import qupath.ext.unmixing.ui.PythonConsoleWindow;
 import qupath.lib.common.GeneralTools;
 
 /**
- * Owns the Appose environment and Python worker that run LUMIC.
+ * Owns the Appose environment and the {@link WorkerPool} of Python processes that run LUMIC.
  *
  * <p>LUMIC is installed from PyPI by the bundled {@code pixi.toml}, pinned by the bundled
  * {@code pixi.lock} and installed with {@code pixi install --frozen}. Generic plumbing (manifest
@@ -46,30 +48,16 @@ public class ApposeUnmixingService {
 
     private static ApposeUnmixingService instance;
 
-    private Environment environment;
-    private volatile Service pythonService;
+    private static final String VERIFY_SCRIPT = "import os\n"
+            + "task.outputs['lumic_version'] = lumic_version\n"
+            + "task.outputs['init_error'] = str(init_error) if init_error else ''\n"
+            + "task.outputs['pid'] = os.getpid()\n";
+
+    private volatile Environment environment;
+    private volatile WorkerPool pool;
     private volatile boolean initialized;
     private volatile String lumicVersion;
     private volatile String initError;
-    private Thread shutdownHook;
-
-    private final ApposeTaskRunner.WorkerSource workerSource = new ApposeTaskRunner.WorkerSource() {
-        @Override
-        public Service worker() throws IOException {
-            ensureInitialized();
-            Service service = pythonService;
-            if (service == null) {
-                throw new IOException(
-                        TITLE + " task cannot start: the Python worker is being replaced. Retry the operation.");
-            }
-            return service;
-        }
-
-        @Override
-        public void replaceWorker(Service stale) throws IOException {
-            restartWorker(stale);
-        }
-    };
 
     private ApposeUnmixingService() {}
 
@@ -100,20 +88,20 @@ public class ApposeUnmixingService {
         return ApposeEnvLocation.resolve(UnmixingPreferences.getEnvBaseDir(), ENV_NAME);
     }
 
-    /** @return the LUMIC version the worker reported, or null before setup */
+    /** @return the LUMIC version the Python process reported, or null before setup */
     public String getLumicVersion() {
         return lumicVersion;
     }
 
-    /** @return true when the service is set up and its Python worker is alive */
+    /** @return true when the service is set up and its first Python process is alive */
     public boolean isAvailable() {
-        Service svc = pythonService;
-        return initialized && initError == null && svc != null && svc.isAlive();
+        WorkerPool p = pool;
+        return initialized && initError == null && p != null && p.isCoreAlive();
     }
 
     /**
-     * Builds the environment if needed and starts the Python worker. Idempotent; a dead worker
-     * is replaced without rebuilding the environment.
+     * Builds the environment if needed and starts the first Python process. Idempotent; a dead
+     * process is replaced without rebuilding the environment.
      *
      * @param statusCallback receives progress text; may be null
      */
@@ -123,9 +111,9 @@ public class ApposeUnmixingService {
                 report(statusCallback, "Already initialized");
                 return;
             }
-            logger.warn("{} Python worker is not alive; recreating it", TITLE);
-            report(statusCallback, "Python worker died; restarting it...");
-            restartWorker();
+            logger.warn("{} Python process is not alive; recreating it", TITLE);
+            report(statusCallback, "The Python process stopped; restarting it...");
+            pool.restartCore();
             return;
         }
 
@@ -158,10 +146,11 @@ public class ApposeUnmixingService {
 
                 installDependencies(statusCallback);
 
-                report(statusCallback, "Starting Python service...");
-                spawnWorker();
-                report(statusCallback, "Verifying LUMIC...");
-                String version = verifyWorker();
+                report(statusCallback, "Starting Python and checking LUMIC...");
+                WorkerPool newPool = new WorkerPool(TITLE, this::launchWorker, logger);
+                newPool.startCore();
+                pool = newPool;
+                String version = lumicVersion;
 
                 String extVersion = GeneralTools.getPackageVersion(ApposeUnmixingService.class);
                 logger.info(
@@ -175,7 +164,6 @@ public class ApposeUnmixingService {
                 initialized = true;
                 initError = null;
                 offerPreviousEnvCleanup();
-                registerShutdownHook();
                 report(statusCallback, "Setup complete (LUMIC " + version + ")");
             } finally {
                 Thread.currentThread().setContextClassLoader(original);
@@ -198,69 +186,57 @@ public class ApposeUnmixingService {
     }
 
     /**
-     * Creates the worker Service and queues its init script. Appose starts the subprocess on the
-     * first task. {@code import numpy} must stay the first line of the init script: on Windows
-     * anything else first has deadlocked the worker's stdin pump.
+     * Starts and checks one Python process for pool slot {@code index}. Appose starts the
+     * subprocess on the first task, which is the check here. {@code import numpy} must stay the
+     * first line of the init script: on Windows anything else first has deadlocked the stdin pump.
      */
-    private void spawnWorker() throws IOException {
-        pythonService = ApposeGpu.forWorker(environment).python();
-        pythonService.debug(msg -> logger.info("[Unmixing Python] {}", msg));
-        pythonService.init("import numpy\n" + loadScript("init_unmixing.py"));
-    }
-
-    private String verifyWorker() throws IOException, InterruptedException, TaskException {
-        Task verifyTask = pythonService.task("task.outputs['lumic_version'] = lumic_version\n"
-                + "task.outputs['init_error'] = str(init_error) if init_error else ''\n");
-        verifyTask.listen(event -> {
-            if (event.responseType == ResponseType.FAILURE || event.responseType == ResponseType.CRASH) {
-                logger.error("Verification task failed: {}", verifyTask.error);
-            }
-        });
-        verifyTask.waitFor();
-        Object err = verifyTask.outputs.get("init_error");
-        if (err != null && !String.valueOf(err).isEmpty()) {
-            throw new IOException("Python could not import LUMIC: " + err);
-        }
-        Object version = verifyTask.outputs.get("lumic_version");
-        lumicVersion = version == null ? "unknown" : String.valueOf(version);
-        return lumicVersion;
-    }
-
-    /** Replaces only the Python worker subprocess, keeping the environment. */
-    public synchronized void restartWorker() throws IOException {
-        restartWorker(null);
-    }
-
-    /**
-     * {@link #restartWorker()}, skipped when another thread already replaced {@code staleWorker}.
-     *
-     * @param staleWorker the Service the failed task ran on, or null to restart unconditionally
-     */
-    public synchronized void restartWorker(Service staleWorker) throws IOException {
-        if (environment == null) {
-            throw new IOException("Cannot restart worker: Appose environment not built");
-        }
-        if (staleWorker != null && pythonService != staleWorker) {
-            return;
+    private WorkerSlot.Started launchWorker(int index) throws IOException {
+        Environment env = environment;
+        if (env == null) {
+            throw new IOException(TITLE + " Python environment is not built");
         }
         ClassLoader original = Thread.currentThread().getContextClassLoader();
         Thread.currentThread().setContextClassLoader(ApposeSupport.extensionClassLoader());
+        Service service = null;
         try {
-            Service stale = pythonService;
-            pythonService = null;
-            ApposeSupport.stopWorker(stale, 3000, logger);
-            spawnWorker();
-            verifyWorker();
-            initialized = true;
-            initError = null;
-            registerShutdownHook();
-        } catch (IOException e) {
-            throw e;
-        } catch (InterruptedException ie) {
+            service = ApposeGpu.forWorker(env).python();
+            String prefix = "[Unmixing Python w" + index + "] ";
+            service.debug(msg -> {
+                String line = consoleLine(msg);
+                if (line == null) {
+                    return;
+                }
+                logger.info("{}{}", prefix, line);
+                PythonConsoleWindow.appendMessage(prefix + line);
+            });
+            service.init("import numpy\n" + loadScript("init_unmixing.py"));
+
+            Task verifyTask = service.task(VERIFY_SCRIPT);
+            verifyTask.listen(event -> {
+                if (event.responseType == ResponseType.FAILURE || event.responseType == ResponseType.CRASH) {
+                    logger.error("Python process w{} failed its start-up check: {}", index, verifyTask.error);
+                }
+            });
+            verifyTask.waitFor();
+            Object err = verifyTask.outputs.get("init_error");
+            if (err != null && !String.valueOf(err).isEmpty()) {
+                throw new IOException("Python could not import LUMIC: " + err);
+            }
+            Object version = verifyTask.outputs.get("lumic_version");
+            lumicVersion = version == null ? "unknown" : String.valueOf(version);
+            Object pid = verifyTask.outputs.get("pid");
+            long pidValue = pid instanceof Number n ? n.longValue() : -1;
+            return new WorkerSlot.Started(service, pidValue);
+        } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new IOException("Interrupted while restarting the " + TITLE + " Python worker", ie);
-        } catch (Exception e) {
-            throw new IOException("Failed to restart the " + TITLE + " Python worker: " + e.getMessage(), e);
+            ApposeSupport.stopWorker(service, 1000, logger);
+            throw new IOException("Interrupted while starting a " + TITLE + " Python process", e);
+        } catch (TaskException e) {
+            ApposeSupport.stopWorker(service, 1000, logger);
+            throw new IOException("A " + TITLE + " Python process failed to start: " + e.getMessage(), e);
+        } catch (IOException | RuntimeException e) {
+            ApposeSupport.stopWorker(service, 1000, logger);
+            throw e;
         } finally {
             Thread.currentThread().setContextClassLoader(original);
         }
@@ -276,25 +252,57 @@ public class ApposeUnmixingService {
      */
     public Task runTask(String scriptName, Map<String, Object> inputs) throws IOException {
         String script = loadScript(scriptName + ".py");
-        return ApposeTaskRunner.run(
-                TITLE, workerSource, scriptName, script, inputs, new ApposeTaskRunner.Options().maxAttempts(2));
+        return ensurePool().run(scriptName, script, inputs, new ApposeTaskRunner.Options().maxAttempts(2));
     }
 
-    /** Stops the Python worker. */
+    /**
+     * Starts Python processes until {@code n} are running; one that fails to start is logged and
+     * the job runs on fewer.
+     *
+     * @param n wanted number of processes, at least 1
+     * @return the number running
+     */
+    public int ensureWorkers(int n) throws IOException {
+        return ensurePool().grow(Math.max(1, n));
+    }
+
+    /** Stops the extra Python processes after a job; the first one stays running. */
+    public void shrinkToCore() {
+        WorkerPool p = pool;
+        if (p != null) {
+            p.shrinkToCore();
+        }
+    }
+
+    /**
+     * Cancels running tasks by restarting their Python processes (LUMIC cannot be interrupted).
+     *
+     * @return the number of processes being restarted
+     */
+    public int restartBusy() {
+        WorkerPool p = pool;
+        return p == null ? 0 : p.restartBusy();
+    }
+
+    /** @return the pool's slots as a snapshot (index and PID), empty before setup */
+    public List<WorkerSlot> workers() {
+        WorkerPool p = pool;
+        return p == null ? List.of() : p.slots();
+    }
+
+    /** Stops every Python process. */
     public synchronized void shutdown() {
-        Service service = pythonService;
-        if (service != null) {
-            ApposeSupport.stopWorker(service, 5000, logger);
-            pythonService = null;
+        WorkerPool p = pool;
+        pool = null;
+        if (p != null) {
+            p.shutdown();
         }
         initialized = false;
-        ApposeSupport.removeShutdownHook(shutdownHook);
-        shutdownHook = null;
     }
 
     /** Deletes the environment at the configured location. Call {@link #shutdown()} first. */
     public synchronized void deleteEnvironment() throws IOException {
-        if (pythonService != null) {
+        if (pool != null) {
             throw new IOException("Cannot delete environment while the Python service is running.");
         }
         Path target = configuredEnvironmentPath();
@@ -335,24 +343,33 @@ public class ApposeUnmixingService {
         logger.info("pixi install --frozen finished in {} ms", ApposeSupport.elapsedMs(start));
     }
 
-    private void registerShutdownHook() {
-        if (shutdownHook == null) {
-            shutdownHook = ApposeSupport.registerShutdownHook("Unmixing-ShutdownHook", () -> pythonService, logger);
-        }
-    }
-
-    private void ensureInitialized() throws IOException {
-        if (isAvailable()) {
-            return;
-        }
-        if (initialized && initError == null && environment != null) {
-            restartWorker();
-            if (isAvailable()) {
-                return;
-            }
+    private WorkerPool ensurePool() throws IOException {
+        WorkerPool p = pool;
+        if (initialized && initError == null && p != null && !p.isClosed()) {
+            return p;
         }
         throw new IOException(TITLE + " Python environment is not available"
                 + (initError != null ? ": " + initError : ". Run Set up Python environment... first."));
+    }
+
+    private static final java.util.regex.Pattern APPOSE_TAG =
+            java.util.regex.Pattern.compile("^\\[(?:SERVICE|WORKER)-\\d+\\]\\s?");
+    private static final int MAX_LINE = 2000;
+
+    /**
+     * The text of one Appose debug line as the console shows it: Appose's {@code [SERVICE-n]} or
+     * {@code [WORKER-n]} tag removed and long lines cut, or null for a protocol message (request
+     * and response envelopes carry whole scripts and inputs).
+     */
+    static String consoleLine(String msg) {
+        if (msg == null) {
+            return null;
+        }
+        String body = APPOSE_TAG.matcher(msg).replaceFirst("");
+        if (ApposeSupport.isProtocolEnvelope(body)) {
+            return null;
+        }
+        return body.length() > MAX_LINE ? body.substring(0, MAX_LINE) + "... [truncated]" : body;
     }
 
     private static String loadScript(String fileName) throws IOException {
