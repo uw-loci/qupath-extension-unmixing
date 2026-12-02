@@ -352,8 +352,6 @@ public class ApposeUnmixingService {
                 + (initError != null ? ": " + initError : ". Run Set up Python environment... first."));
     }
 
-    private static final java.util.regex.Pattern APPOSE_TAG =
-            java.util.regex.Pattern.compile("^\\[(?:SERVICE|WORKER)-\\d+\\]\\s?");
     private static final int MAX_LINE = 2000;
 
     /**
@@ -365,7 +363,7 @@ public class ApposeUnmixingService {
         if (msg == null) {
             return null;
         }
-        String body = APPOSE_TAG.matcher(msg).replaceFirst("");
+        String body = ApposeSupport.stripDebugTag(msg);
         if (ApposeSupport.isProtocolEnvelope(body)) {
             return null;
         }
