@@ -97,8 +97,9 @@ public final class UnmixProgressWindow {
         close.setVisible(false);
         close.setManaged(false);
 
-        Label credit = new Label("Abundances computed by LUMIC " + LumicCredits.LUMIC_VERSION
-                + " (CCI, University of Gothenburg). Please cite: Extensions > Spectral Unmixing > About...");
+        Label credit = new Label(
+                "Abundances computed by LUMIC " + LumicCredits.LUMIC_VERSION
+                        + " (CCI, University of Gothenburg). Please cite it: Extensions > Spectral Unmixing > About LUMIC and how to cite it...");
         credit.setWrapText(true);
         credit.setStyle("-fx-font-size: 90%; -fx-opacity: 0.8;");
 

@@ -11,6 +11,7 @@ package qupath.ext.unmixing.analysis;
 
 import java.awt.image.BufferedImage;
 import java.io.IOException;
+import java.util.Map;
 import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -70,6 +71,11 @@ public final class PoolEngine implements UnmixImageJob.Engine {
     @Override
     public void finish() {
         service.shrinkToCore();
+    }
+
+    @Override
+    public Map<String, String> pythonVersions() {
+        return service.getPythonVersions();
     }
 
     @Override

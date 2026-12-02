@@ -95,6 +95,14 @@ public final class UnmixImageJob {
 
         /** @return the LUMIC version doing the work */
         String lumicVersion();
+
+        /**
+         * @return versions of Python and its packages in the processes ("python", "numpy", "scipy",
+         *     "scikit-learn"); empty when unknown
+         */
+        default Map<String, String> pythonVersions() {
+            return Map.of();
+        }
     }
 
     /**
@@ -796,6 +804,11 @@ public final class UnmixImageJob {
         record.software.extension = ext == null ? "dev" : ext;
         record.software.lumic = engine.lumicVersion();
         record.software.qupath = GeneralTools.getVersion();
+        Map<String, String> py = engine.pythonVersions();
+        record.software.python = py.get("python");
+        record.software.numpy = py.get("numpy");
+        record.software.scipy = py.get("scipy");
+        record.software.scikitLearn = py.get("scikit-learn");
         if (project != null) {
             record.project = new RunRecord.ProjectInfo();
             record.project.name = project.getName();
@@ -808,6 +821,14 @@ public final class UnmixImageJob {
         s.residual = settings.residual();
         s.nanPolicy = settings.nanPolicy();
         s.planes = settings.planes();
+        if ("current".equals(settings.planes())) {
+            s.z = settings.z();
+            s.t = settings.t();
+        }
+        s.region = settings.region();
+        s.regionClass =
+                settings.regionClass() == null || settings.regionClass().isEmpty() ? null : settings.regionClass();
+        s.output = settings.output();
         s.tileSize = UnmixingSettings.TILE_SIZE;
         s.workers = settings.workers() > 0
                 ? settings.workers()

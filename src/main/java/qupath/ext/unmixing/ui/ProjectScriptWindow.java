@@ -26,6 +26,8 @@ import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import javafx.stage.Modality;
 import javafx.stage.Stage;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import qupath.ext.unmixing.scripting.UnmixingScripts;
 import qupath.fx.dialogs.Dialogs;
 import qupath.lib.gui.QuPathGUI;
@@ -33,6 +35,8 @@ import qupath.lib.projects.Project;
 
 /** Shows a generated project script to copy, save in the project, or open in the Script Editor. */
 public final class ProjectScriptWindow {
+
+    private static final Logger logger = LoggerFactory.getLogger(ProjectScriptWindow.class);
 
     static final String TITLE = "Unmixing Project Script";
 
@@ -94,6 +98,7 @@ public final class ProjectScriptWindow {
                 Path file = UnmixingScripts.saveProjectScript(project, script);
                 saved.setText("Saved to: " + file);
             } catch (IOException ex) {
+                logger.error("Could not save the script: {}", ex.getMessage(), ex);
                 Dialogs.showErrorMessage(TITLE, "Could not save the script: " + ex.getMessage());
             }
         });

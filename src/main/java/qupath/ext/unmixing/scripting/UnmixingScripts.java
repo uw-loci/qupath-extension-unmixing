@@ -162,9 +162,6 @@ public final class UnmixingScripts {
             throws IOException {
         List<UnmixImageJob.Target> targets = new ArrayList<>();
         for (ProjectImageEntry<BufferedImage> e : selectEntries(project, imageNames)) {
-            if (imageNames == null && UnmixedEntry.isOutput(e)) {
-                continue;
-            }
             targets.add(new UnmixImageJob.Target(e, null, null));
         }
         return createJob(project, targets, references, options, null).run();
@@ -492,11 +489,12 @@ public final class UnmixingScripts {
         }
     }
 
+    /** The named entries, or with null every entry that is not itself an unmixed output. */
     private static List<ProjectImageEntry<BufferedImage>> selectEntries(
             Project<BufferedImage> project, List<String> imageNames) {
         List<ProjectImageEntry<BufferedImage>> all = project.getImageList();
         if (imageNames == null) {
-            return all;
+            return all.stream().filter(e -> !UnmixedEntry.isOutput(e)).toList();
         }
         Set<String> wanted = new LinkedHashSet<>(imageNames);
         List<ProjectImageEntry<BufferedImage>> out = new ArrayList<>();

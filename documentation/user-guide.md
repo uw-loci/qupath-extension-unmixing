@@ -170,8 +170,10 @@ your sample are usually closer (the tab says so too).
 **Downloading a curve from FPbase.** Nothing is ever downloaded without these steps, and scripts
 never download.
 
-1. **Press Download from FPbase...** It first asks: "This connects to https://www.fpbase.org once.
-   The curve is cached on this computer and the run record notes the source address and date."
+1. **Press Download from FPbase...** The window says: "Find and Download connect to
+   https://www.fpbase.org. The first Find fetches FPbase's list of emission spectra (what you type
+   is not sent); Download sends only the number of the spectrum you choose. Both are cached on this
+   computer, and the run record notes the source address and date."
 2. **Type a fluorophore name**, for example `DAPI` or `Alexa Fluor 568`, and **press Find**. The
    first search fetches FPbase's list of emission spectra (what you type is not sent; the list is
    searched on your computer).
@@ -633,16 +635,17 @@ same layout goes in an `unmixing` folder next to the image.
 The record holds: status (`complete`, `partial`, `failed`, `canceled`) and what started the run
 (dialog, script, generated script, rerun); the extension, LUMIC, QuPath and Java versions and the
 operating system; the reference set's name, file, SHA-256 fingerprint, component names and
-wavelengths, and its copy; the settings (normalization, residual, unfit pixels, planes, tile size,
-Python processes, solver); every data-check line; and for each image its size, channels, pixel
+wavelengths, and its copy; the settings (normalization, residual, unfit pixels, planes and, for
+the current plane, its `z` and `t`, region and region class, output, tile size, Python processes,
+solver); the Python, numpy, scipy and scikit-learn versions of the Python processes; every
+data-check line; and for each image its size, channels, pixel
 size, outcome, output file and entry, tile count, time, counts of solved, all-zero and unresolved
 pixels, the relative residual, a SHA-256 of the computed pixel values, and what the saturation
 sample read. When the reference set used curves downloaded from FPbase, the record names the
 address, the download date and the cache folder, and `run.txt` credits FPbase.
 
-The region and plane of a run (whole image, annotations or class, the annotation IDs, `z`, `t`)
-are in the run's `rerun.groovy` and, in short form, in the output image's **Unmixing region**
-metadata, not in `run.json`.
+The annotation IDs of a region drawn from selected annotations are in the run's `rerun.groovy` and,
+in short form, in the output image's **Unmixing region** metadata, not in `run.json`.
 
 The pixel hash makes a replay checkable: `rerun.groovy`, the generated script and the workflow
 step all gave the same hash as the original run in our tests, on the same computer. On another
@@ -650,9 +653,8 @@ computer or operating system the last bits of the values, and so the hash, may d
 the images within a tolerance there.
 
 **Not recorded:** detector gain, laser power, pinhole and offset, which QuPath does not see. The
-Python, numpy, scipy and scikit-learn versions are empty (`null`) in 0.1.0 records; the exact
-versions are fixed by the lockfile of the extension release named in the record (a development
-build, `-SNAPSHOT`, names no fixed release).
+full list of Python package versions is fixed by the lockfile of the extension release named in
+the record (a development build, `-SNAPSHOT`, names no fixed release).
 
 Each saved reference set also records how it was made (from annotations, curves or candidates),
 the image and annotations it came from, and the LUMIC version, inside LUMIC's own file format.
@@ -695,8 +697,7 @@ def refs = UnmixingScripts.referencesFromLibrary(
         [overwrite: true])
 println refs
 
-// 2. The data check over every image, without unmixing. Images made by earlier unmixing runs
-//    are listed as refused here (their channels are the components); step 3 skips them.
+// 2. The data check over every image that is not already an unmixed output, without unmixing.
 println UnmixingScripts.check(getProject(), null, 'egfp_mcherry').toText()
 
 // 3. Unmix every image that is not already an unmixed output.
@@ -725,7 +726,7 @@ saved as `detector_coverage` in the reference file.
 
 | Method | What it does |
 |---|---|
-| `check(project, imageNames, references)` | The data check, no unmixing. `imageNames` null = every image. Returns a report; `.toText()` gives the readable form. |
+| `check(project, imageNames, references)` | The data check, no unmixing. `imageNames` null = every image that is not an unmixed output. Returns a report; `.toText()` gives the readable form. |
 | `checkImage(project, entry, imageData, references, planes)` | The data check for one open image, as the dialog shows it. |
 | `unmixImage(imageData, references, options)` | Unmixes one image of the current project into a new entry. With `region: 'annotations'`, the selected area annotations set the region. Returns the outcome; a failed run throws. |
 | `unmixEntry(project, entry, imageData, references, options, regionAnnotations)` | The same for a given project entry (used by `rerun.groovy`). |
@@ -827,7 +828,7 @@ Reference Spectra tab settings). The acknowledgment of warnings is never remembe
 <summary><strong>Troubleshooting</strong></summary>
 
 **"Run is off: ..."** under the buttons in Unmix Images always says why, for example "choose a
-reference set.", "tick the box to confirm you have read the warnings.", "the name must contain
+reference set.", "check the box to confirm you have read the warnings.", "the name must contain
 {image}, or the new images would share one name.", "every selected image is refused by the data
 check." or "a run is in progress (see Unmixing Progress)."
 

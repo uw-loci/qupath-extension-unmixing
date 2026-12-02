@@ -114,8 +114,10 @@ public final class ReferenceSpectraWindow {
         "#E69F00", "#56B4E9", "#009E73", "#F0E442", "#0072B2", "#D55E00", "#CC79A7", "#000000"
     };
     private static final String[] DASHES = {"", "8 5", "2 4"};
-    private static final String CONSENT = "This connects to https://www.fpbase.org once. The curve is cached on this "
-            + "computer and the run record notes the source address and date.";
+    private static final String CONSENT = "Find and Download connect to https://www.fpbase.org. The first Find "
+            + "fetches FPbase's list of emission spectra (what you type is not sent); Download sends only the "
+            + "number of the spectrum you choose. Both are cached on this computer, and the run record notes the "
+            + "source address and date.";
 
     private static ReferenceSpectraWindow instance;
 
@@ -450,7 +452,7 @@ public final class ReferenceSpectraWindow {
         skipSaturated.setSelected(true);
         TitledPane advanced = new TitledPane("Advanced", new VBox(4, brighterHalf, skipSaturated));
         advanced.setExpanded(false);
-        Label help = new Label("Draw each annotation on a region that holds only one label (a single-stained "
+        Label help = new Label("Draw each annotation on a region that holds only one dye (a single-stained "
                 + "control, or an unstained region for autofluorescence). The mean spectrum of its pixels becomes "
                 + "the reference.");
         help.setWrapText(true);
@@ -554,7 +556,9 @@ public final class ReferenceSpectraWindow {
         componentsSpinner.setTooltip(new Tooltip("How many spectra to find, including autofluorescence."));
         npcSpinner.setTooltip(new Tooltip("Higher finds more distinct candidates but is slower. 4 suits most images. "
                 + "Finds the most distinct pixel spectra in the sample as starting points."));
-        noiseSpinner.setTooltip(new Tooltip("Candidates closer than this to another are treated as the same."));
+        noiseSpinner.setTooltip(
+                new Tooltip("An offset, in percent of the brightest candidate's mean, added before candidates are "
+                        + "ranked by how distinct they are. Raise it to keep dim, noisy pixels from being picked."));
         itersSpinner.setTooltip(new Tooltip("Upper limit on refinement rounds."));
         tolSpinner.setTooltip(new Tooltip("Stop once a round improves the fit less than this."));
         restoreSpinner(pixelsSpinner, "mcr.samplePixels");
@@ -1155,7 +1159,11 @@ public final class ReferenceSpectraWindow {
                         Platform.runLater(() -> status.setText("Stopped by you."));
                     } catch (Exception e) {
                         boolean canceled = taskCanceled.get();
-                        logger.warn("Reference step failed: {}", e.getMessage(), canceled ? null : e);
+                        if (canceled) {
+                            logger.info("Reference step stopped: {}", e.getMessage());
+                        } else {
+                            logger.error("Reference step failed: {}", e.getMessage(), e);
+                        }
                         Platform.runLater(() -> status.setText(
                                 canceled
                                         ? "Stopped by you. The Python process was restarted."
@@ -1227,6 +1235,7 @@ public final class ReferenceSpectraWindow {
             curves.setAll(cache().list().stream().map(CurveRow::new).toList());
         } catch (IOException e) {
             curves.setAll(SpectrumCache.bundled().stream().map(CurveRow::new).toList());
+            logger.error("Could not read the curve cache {}: {}", cache().root(), e.getMessage(), e);
             status.setText("Could not read the curve cache: " + e.getMessage());
         }
         applyCurveFilter();
@@ -1261,6 +1270,7 @@ public final class ReferenceSpectraWindow {
             checkCurve(c.key());
             status.setText("Added curve " + c.displayName() + " (" + c.note() + ").");
         } catch (IOException | IllegalArgumentException e) {
+            logger.error("Could not add the curve {}: {}", file, e.getMessage());
             status.setText("[FAIL] " + e.getMessage());
         }
     }
@@ -1326,6 +1336,7 @@ public final class ReferenceSpectraWindow {
                                 search.setDisable(false);
                             });
                         } catch (IOException ex) {
+                            logger.error(downloadError(text, ex), ex);
                             Platform.runLater(() -> {
                                 netStatus.setText(downloadError(text, ex));
                                 search.setDisable(false);
@@ -1354,6 +1365,7 @@ public final class ReferenceSpectraWindow {
                                 d.close();
                             });
                         } catch (IOException ex) {
+                            logger.error(downloadError(entry.name(), ex), ex);
                             Platform.runLater(() -> {
                                 netStatus.setText(downloadError(entry.name(), ex));
                                 download.setDisable(false);
@@ -1480,7 +1492,7 @@ public final class ReferenceSpectraWindow {
                             .sorted()
                             .forEach(names::add);
                 } catch (IOException e) {
-                    logger.warn("Cannot list reference sets: {}", e.getMessage());
+                    logger.error("Cannot list reference sets: {}", e.getMessage(), e);
                 }
             }
         }
@@ -1526,6 +1538,7 @@ public final class ReferenceSpectraWindow {
             status.setText("Loaded " + set.nComponents() + " components from " + file.getFileName() + ".");
             refresh();
         } catch (IOException e) {
+            logger.error("Could not read the reference set {}: {}", file, e.getMessage(), e);
             Dialogs.builder()
                     .owner(stage)
                     .title(TITLE)

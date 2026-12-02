@@ -18,7 +18,9 @@ Outputs (task.outputs):
       or {"error": "..."}
 
 relative_residual is ||X - A S|| / ||X|| over the region (Frobenius norms):
-0 means the references explain every pixel exactly.
+0 means the references explain every pixel exactly. Pixels with a NaN or Inf
+channel, and pixels the solver leaves unresolved, are left out of the means and
+the residual and counted in nan_pixels.
 
 Holds unmix_lock (from init_unmixing.py) around every LUMIC call.
 """
@@ -39,7 +41,13 @@ def run_unmix(pixels, spectra, normalization):
 
     do_norm = False if normalization in (None, "", "none") else normalization
     basis = normalize_components(np.asarray(spectra, dtype=float), do_norm=do_norm)
-    abundance = positive_least_squares(pixels, basis, do_norm=False)
+    # As in unmix_tile.py: a pixel with a NaN or Inf channel is not fit and counts as NaN.
+    nonfinite = ~np.isfinite(pixels).all(axis=1)
+    abundance = np.full((pixels.shape[0], basis.shape[0]), np.nan)
+    if (~nonfinite).any():
+        abundance[~nonfinite] = positive_least_squares(
+            pixels[~nonfinite], basis, do_norm=False
+        )
     nan_rows = np.isnan(abundance).any(axis=1)
     good = ~nan_rows
     recon = abundance[good] @ basis

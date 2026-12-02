@@ -114,7 +114,7 @@ public class SetupEnvironmentDialog {
                     try {
                         ApposeUnmixingService svc = ApposeUnmixingService.getInstance();
                         if (forceRebuild) {
-                            updateStatus("Stopping the Python worker...");
+                            updateStatus("Stopping the running Python processes...");
                             svc.shutdown();
                             updateStatus("Deleting the environment...");
                             svc.deleteEnvironment();

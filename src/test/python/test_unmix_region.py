@@ -160,3 +160,40 @@ def test_waits_for_the_lumic_lock(tmp_path):
 
     assert not worker.is_alive()
     assert "error" not in results[0], results[0]
+
+
+def test_nonfinite_pixels_are_skipped_and_counted(tmp_path):
+    """A NaN or Inf pixel is not fit (as in unmix_tile) and is counted in nan_pixels."""
+    refs = reference_collection()
+    path = tmp_path / "refs.json"
+    refs.save_json(path)
+    ab = np.zeros((3, 4, 2))
+    ab[..., 0] = 10.0
+    ab[..., 1] = 30.0
+    image = mixed_image(np.asarray(refs.values, dtype=float), ab)
+    image[5, 0, 0] = np.nan  # one channel of one pixel
+    image[:, 2, 3] = np.inf  # every channel of another
+    mask = np.ones((3, 4), dtype=np.uint8)
+
+    result = run_script(image, mask, path)
+
+    assert "error" not in result, result
+    assert result["n_pixels"] == 12
+    assert result["nan_pixels"] == 2
+    np.testing.assert_allclose(result["mean_abundance"], [10.0, 30.0], rtol=1e-4)
+    assert np.isfinite(result["relative_residual"])
+    assert result["relative_residual"] < 1e-5
+
+
+def test_region_of_only_nonfinite_pixels(tmp_path):
+    refs = reference_collection()
+    path = tmp_path / "refs.json"
+    refs.save_json(path)
+    image = np.full((32, 2, 2), np.nan, dtype=np.float32)
+    mask = np.ones((2, 2), dtype=np.uint8)
+
+    result = run_script(image, mask, path)
+
+    assert "error" not in result, result
+    assert result["nan_pixels"] == 4
+    assert all(np.isnan(v) for v in result["mean_abundance"])

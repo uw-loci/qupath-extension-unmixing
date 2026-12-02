@@ -12,6 +12,7 @@ package qupath.ext.unmixing.service;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -49,15 +50,24 @@ public class ApposeUnmixingService {
 
     private static ApposeUnmixingService instance;
 
-    private static final String VERIFY_SCRIPT = "import os\n"
+    private static final String VERIFY_SCRIPT = "import os, platform\n"
+            + "from importlib.metadata import version as dist_version\n"
             + "task.outputs['lumic_version'] = lumic_version\n"
             + "task.outputs['init_error'] = str(init_error) if init_error else ''\n"
-            + "task.outputs['pid'] = os.getpid()\n";
+            + "task.outputs['pid'] = os.getpid()\n"
+            + "versions = {'python': platform.python_version()}\n"
+            + "for name in ('numpy', 'scipy', 'scikit-learn'):\n"
+            + "    try:\n"
+            + "        versions[name] = dist_version(name)\n"
+            + "    except Exception:\n"
+            + "        pass\n"
+            + "task.outputs['versions'] = versions\n";
 
     private volatile Environment environment;
     private volatile WorkerPool pool;
     private volatile boolean initialized;
     private volatile String lumicVersion;
+    private volatile Map<String, String> pythonVersions = Map.of();
     private volatile String initError;
 
     private ApposeUnmixingService() {}
@@ -92,6 +102,14 @@ public class ApposeUnmixingService {
     /** @return the LUMIC version the Python process reported, or null before setup */
     public String getLumicVersion() {
         return lumicVersion;
+    }
+
+    /**
+     * @return Python and package versions the last started process reported ("python", "numpy",
+     *     "scipy", "scikit-learn"); empty before setup
+     */
+    public Map<String, String> getPythonVersions() {
+        return pythonVersions;
     }
 
     /** @return true when the service is set up and its first Python process is alive */
@@ -226,6 +244,11 @@ public class ApposeUnmixingService {
             }
             Object version = verifyTask.outputs.get("lumic_version");
             lumicVersion = version == null ? "unknown" : String.valueOf(version);
+            if (verifyTask.outputs.get("versions") instanceof Map<?, ?> m) {
+                Map<String, String> v = new LinkedHashMap<>();
+                m.forEach((k, val) -> v.put(String.valueOf(k), String.valueOf(val)));
+                pythonVersions = Map.copyOf(v);
+            }
             Object pid = verifyTask.outputs.get("pid");
             long pidValue = pid instanceof Number n ? n.longValue() : -1;
             return new WorkerSlot.Started(service, pidValue);

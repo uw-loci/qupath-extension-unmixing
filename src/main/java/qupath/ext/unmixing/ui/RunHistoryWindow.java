@@ -196,7 +196,7 @@ public final class RunHistoryWindow {
                 rows = RunHistory.read(UnmixingPaths.forProject(project));
                 note.setText("");
             } catch (IOException e) {
-                logger.warn("Could not read the unmixing runs: {}", e.getMessage());
+                logger.error("Could not read the unmixing runs: {}", e.getMessage(), e);
                 rows = List.of();
                 note.setText("Could not read this project's unmixing runs: " + e.getMessage());
             }
@@ -272,6 +272,7 @@ public final class RunHistoryWindow {
         Thread t = new Thread(
                 () -> {
                     if (!GuiTools.browseDirectory(dir.toFile())) {
+                        logger.error("Could not open the run folder {}", dir);
                         Platform.runLater(() -> Dialogs.showWarningNotification(TITLE, "Could not open " + dir));
                     }
                 },
@@ -295,6 +296,7 @@ public final class RunHistoryWindow {
                     "Rerun " + r.runId(),
                     false);
         } catch (IOException e) {
+            logger.error("Could not read the rerun script {}: {}", r.rerunScript(), e.getMessage(), e);
             Dialogs.showErrorMessage(TITLE, "Could not read the rerun script: " + e.getMessage());
         }
     }

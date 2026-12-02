@@ -48,6 +48,7 @@ import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
+import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.stage.Modality;
 import javafx.stage.Stage;
@@ -104,6 +105,8 @@ public final class UnmixImagesDialog {
     private final ComboBox<String> classCombo = new ComboBox<>();
     private final Button scriptButton = new Button("Create script...");
     private final Button previewButton = new Button("Preview...");
+    private final Tooltip previewTip = new Tooltip();
+    private final Tooltip scriptTip = new Tooltip();
     private final RadioButton planesCurrent = new RadioButton("Current plane");
     private final RadioButton planesAll = new RadioButton("All z-slices and time points");
     private final HBox planesRow;
@@ -129,6 +132,7 @@ public final class UnmixImagesDialog {
 
     private ImageData<BufferedImage> imageData;
     private PreflightReport report;
+    private String checkError;
     private ReferenceSet refs;
     private String refsError;
 
@@ -200,7 +204,7 @@ public final class UnmixImagesDialog {
         scopeCurrent.setToggleGroup(scopeGroup);
         scopeProject.setToggleGroup(scopeGroup);
         scopeCurrent.setTooltip(new Tooltip("Unmix the open image."));
-        scopeProject.setTooltip(new Tooltip("Unmix the images ticked below."));
+        scopeProject.setTooltip(new Tooltip("Unmix the images checked below."));
         scopeCurrent.setSelected(true);
         scopeGroup.selectedToggleProperty().addListener((v, o, n) -> scopeChanged());
 
@@ -343,10 +347,15 @@ public final class UnmixImagesDialog {
         runButton.setOnAction(e -> run());
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
-        scriptButton.setTooltip(new Tooltip("Make a script that repeats these settings, to save or run later."));
         scriptButton.setOnAction(e -> createScript());
         previewButton.setOnAction(e -> preview());
-        HBox buttons = new HBox(8, previewButton, scriptButton, spacer, cancel, runButton);
+        HBox buttons = new HBox(
+                8,
+                withTooltipWhenOff(previewButton, previewTip),
+                withTooltipWhenOff(scriptButton, scriptTip),
+                spacer,
+                cancel,
+                runButton);
         VBox bottom = new VBox(6, creditRow, runOff, buttons);
         bottom.setPadding(new Insets(8, 10, 10, 10));
 
@@ -366,6 +375,19 @@ public final class UnmixImagesDialog {
             }
         });
         loadSettings();
+    }
+
+    /**
+     * Wraps a button so its tooltip also shows while it is off: JavaFX shows no tooltip on a
+     * disabled control, so the tooltip sits on the wrapper and the off button lets the pointer
+     * through to it.
+     */
+    static StackPane withTooltipWhenOff(Button button, Tooltip tip) {
+        StackPane wrap = new StackPane(button);
+        Tooltip.install(wrap, tip);
+        button.setMouseTransparent(button.isDisabled());
+        button.disabledProperty().addListener((v, o, off) -> button.setMouseTransparent(off));
+        return wrap;
     }
 
     private static GridPane grid() {
@@ -471,7 +493,7 @@ public final class UnmixImagesDialog {
                 try (DirectoryStream<Path> files = Files.newDirectoryStream(dir, "*.json")) {
                     files.forEach(f -> items.add(f.getFileName().toString()));
                 } catch (IOException e) {
-                    logger.warn("Could not list {}: {}", dir, e.getMessage());
+                    logger.error("Could not list the reference sets in {}: {}", dir, e.getMessage(), e);
                 }
             }
         }
@@ -551,6 +573,7 @@ public final class UnmixImagesDialog {
         ImageData<BufferedImage> data = imageData;
         String refsValue = refsCombo.getValue();
         report = null;
+        checkError = null;
         acknowledge.setSelected(false);
         acknowledge.setVisible(false);
         acknowledge.setManaged(false);
@@ -570,7 +593,8 @@ public final class UnmixImagesDialog {
                         try {
                             r = UnmixingScripts.check(proj, names, refsValue);
                         } catch (RuntimeException ex) {
-                            logger.warn("Data check failed: {}", ex.getMessage());
+                            logger.error("Data check failed: {}", ex.getMessage(), ex);
+                            Platform.runLater(() -> showCheckFailure(gen, ex));
                             return;
                         }
                         Platform.runLater(() -> {
@@ -596,7 +620,14 @@ public final class UnmixImagesDialog {
         String planes = planesAll.isSelected() ? "all" : "current";
         Thread t = new Thread(
                 () -> {
-                    PreflightReport r = UnmixingScripts.checkImage(p, e, data, refsValue, planes);
+                    PreflightReport r;
+                    try {
+                        r = UnmixingScripts.checkImage(p, e, data, refsValue, planes);
+                    } catch (RuntimeException ex) {
+                        logger.error("Data check failed: {}", ex.getMessage(), ex);
+                        Platform.runLater(() -> showCheckFailure(gen, ex));
+                        return;
+                    }
                     Platform.runLater(() -> {
                         if (gen == checkGeneration.get()) {
                             showReport(r);
@@ -606,6 +637,15 @@ public final class UnmixImagesDialog {
                 "unmixing-data-check");
         t.setDaemon(true);
         t.start();
+    }
+
+    private void showCheckFailure(long gen, RuntimeException ex) {
+        if (gen != checkGeneration.get()) {
+            return;
+        }
+        checkError = ex.getMessage() == null ? ex.toString() : ex.getMessage();
+        showRows(List.of("[FAIL] The data check failed: " + checkError + ". Details are in the QuPath log."));
+        validate();
     }
 
     private void showReport(PreflightReport r) {
@@ -688,15 +728,16 @@ public final class UnmixImagesDialog {
         banner.setStyle("-fx-background-color: " + color + "; -fx-text-fill: black;");
         String noPreview = whyNoPreview();
         previewButton.setDisable(noPreview != null);
-        previewButton.setTooltip(new Tooltip(
+        previewTip.setText(
                 noPreview == null
                         ? "Unmix a small region now and show the result without saving it."
-                        : "Preview is off: " + noPreview));
-        scriptButton.setDisable(whyNoScript() != null);
-        scriptButton.setTooltip(new Tooltip(
-                whyNoScript() == null
+                        : "Preview is off: " + noPreview);
+        String noScript = whyNoScript();
+        scriptButton.setDisable(noScript != null);
+        scriptTip.setText(
+                noScript == null
                         ? "Make a script that repeats these settings, to save or run later."
-                        : "Create script is off: " + whyNoScript()));
+                        : "Create script is off: " + noScript);
         String template = nameField.getText() == null ? "" : nameField.getText();
         nameExample.setText(
                 imageName == null
@@ -718,13 +759,13 @@ public final class UnmixImagesDialog {
                 return why;
             }
             if (report == null) {
-                return "the data check is running.";
+                return checkError != null ? "the data check failed; press Re-check." : "the data check is running.";
             }
             if (report.imagesToRun().isEmpty()) {
                 return "every selected image is refused by the data check.";
             }
             if (report.hasWarnings() && !acknowledge.isSelected()) {
-                return "tick the box to confirm you have read the warnings.";
+                return "check the box to confirm you have read the warnings.";
             }
             return null;
         }
@@ -735,13 +776,13 @@ public final class UnmixImagesDialog {
             return refsError != null ? "the reference set cannot be read." : "choose a reference set.";
         }
         if (report == null) {
-            return "the data check is running.";
+            return checkError != null ? "the data check failed; press Re-check." : "the data check is running.";
         }
         if (report.isRefused(imageName(imageData))) {
             return "this image is refused by the data check.";
         }
         if (report.hasWarnings() && !acknowledge.isSelected()) {
-            return "tick the box to confirm you have read the warnings.";
+            return "check the box to confirm you have read the warnings.";
         }
         if (regionAnnotations.isSelected()
                 && UnmixingScripts.selectedAreaAnnotations(imageData).isEmpty()) {
@@ -812,12 +853,7 @@ public final class UnmixImagesDialog {
                         null);
             }
         } catch (IOException | IllegalArgumentException e) {
-            Dialogs.builder()
-                    .owner(stage)
-                    .title(TITLE)
-                    .contentText(e.getMessage())
-                    .alertType(Alert.AlertType.ERROR)
-                    .show();
+            showError(e);
             return;
         }
         if (workersSpinner.getValue() != null) {
@@ -869,12 +905,7 @@ public final class UnmixImagesDialog {
             UnmixPreviewWindow.Area area = UnmixPreviewWindow.areaFromViewer(qupath, imageData);
             UnmixPreviewWindow.start(qupath, project(), imageData, refsCombo.getValue(), options(), area);
         } catch (IllegalArgumentException e) {
-            Dialogs.builder()
-                    .owner(stage)
-                    .title(TITLE)
-                    .contentText(e.getMessage())
-                    .alertType(Alert.AlertType.ERROR)
-                    .show();
+            showError(e);
         }
     }
 
@@ -986,13 +1017,20 @@ public final class UnmixImagesDialog {
             String script = UnmixingScripts.projectScript(project(), names, refsCombo.getValue(), options);
             ProjectScriptWindow.show(qupath, project(), script, names.size());
         } catch (IOException | IllegalArgumentException e) {
-            Dialogs.builder()
-                    .owner(stage)
-                    .title(TITLE)
-                    .contentText(e.getMessage())
-                    .alertType(Alert.AlertType.ERROR)
-                    .show();
+            showError(e);
         }
+    }
+
+    /** Logs at ERROR, then shows the message, owned by this dialog. */
+    private void showError(Exception e) {
+        String msg = e.getMessage() == null ? e.toString() : e.getMessage();
+        logger.error("{}: {}", TITLE, msg, e);
+        Dialogs.builder()
+                .owner(stage)
+                .title(TITLE)
+                .contentText(msg)
+                .alertType(Alert.AlertType.ERROR)
+                .show();
     }
 
     private boolean confirmSetup() {

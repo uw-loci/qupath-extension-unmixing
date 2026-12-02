@@ -460,6 +460,49 @@ class UnmixImageJobTest {
     }
 
     @Test
+    void theRunRecordHoldsTheRegionPlaneAndPythonVersions() throws Exception {
+        FakeEngine engine = new FakeEngine(refs.values());
+        engine.versions = Map.of("python", "3.12.9", "numpy", "2.3.0", "scipy", "1.16.0", "scikit-learn", "1.7.0");
+        PathObject a =
+                imageData.getHierarchy().getAnnotationObjects().iterator().next();
+
+        UnmixOutcome outcome = UnmixingScripts.createJob(
+                        project,
+                        entry,
+                        imageData,
+                        refsName,
+                        opts("region", "annotations", "planes", "current", "z", 0, "t", 0),
+                        List.of(a),
+                        engine)
+                .run()
+                .images()
+                .get(0);
+
+        RunRecord rec = RunRecord.read(UnmixingPaths.forProject(project).runJson(outcome.runId()));
+        assertEquals("annotations", rec.settings.region);
+        assertEquals("current", rec.settings.planes);
+        assertEquals(0, rec.settings.z);
+        assertEquals(0, rec.settings.t);
+        assertEquals("3.12.9", rec.software.python);
+        assertEquals("2.3.0", rec.software.numpy);
+        assertEquals("1.16.0", rec.software.scipy);
+        assertEquals("1.7.0", rec.software.scikitLearn);
+        String txt = Files.readString(UnmixingPaths.forProject(project).runText(outcome.runId()));
+        assertTrue(txt.contains("region annotations"), txt);
+        assertTrue(txt.contains("Python 3.12.9"), txt);
+    }
+
+    @Test
+    void checkOfEveryImageSkipsUnmixedOutputsAsUnmixProjectDoes() throws Exception {
+        ProjectImageEntry<BufferedImage> output = addImage("bands_32ch [unmixed: x].ome.tif", 32);
+        output.getMetadata().put(UnmixedEntry.KEY_KIND, UnmixedEntry.VALUE_KIND);
+
+        var report = UnmixingScripts.check(project, null, refsName);
+
+        assertEquals(List.of("bands_32ch.ome.tif"), report.imageNames(), report.toText());
+    }
+
+    @Test
     void aProjectRunUnmixesTheGoodImagesAndSkipsTheRefusedOneWithItsReason() throws Exception {
         addImage("second_32ch.ome.tif", 32);
         addImage("short_31ch.ome.tif", 31);
@@ -563,6 +606,7 @@ class UnmixImageJobTest {
         final AtomicInteger tiles = new AtomicInteger();
         final AtomicInteger cancels = new AtomicInteger();
         UnmixingSettings settings;
+        Map<String, String> versions = Map.of();
 
         FakeEngine(double[][] basis) {
             this.basis = basis;
@@ -650,6 +694,11 @@ class UnmixImageJobTest {
         @Override
         public String lumicVersion() {
             return "0.1.0-test";
+        }
+
+        @Override
+        public Map<String, String> pythonVersions() {
+            return versions;
         }
     }
 

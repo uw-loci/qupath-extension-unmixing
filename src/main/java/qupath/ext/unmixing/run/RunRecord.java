@@ -124,6 +124,17 @@ public final class RunRecord {
         public String residual;
         public String nanPolicy;
         public String planes;
+        /** z-slice unmixed with {@code planes = "current"}; null with "all". */
+        public Integer z;
+        /** Time point unmixed with {@code planes = "current"}; null with "all". */
+        public Integer t;
+        /** "image" or "annotations". */
+        public String region;
+        /** Annotation class that set the region, or null for the selected annotations / whole image. */
+        public String regionClass;
+        /** "image" or "measurements". */
+        public String output;
+
         public int tileSize;
         public int workers;
         public String compression;
@@ -291,12 +302,16 @@ public final class RunRecord {
         line(sb, "Started from: %s", trigger);
         line(
                 sb,
-                "Software: extension %s, LUMIC %s, QuPath %s, Java %s, Python %s",
+                "Software: extension %s, LUMIC %s, QuPath %s, Java %s, Python %s (numpy %s, scipy %s, "
+                        + "scikit-learn %s)",
                 software.extension,
                 software.lumic,
                 software.qupath,
                 software.java,
-                software.python);
+                software.python,
+                software.numpy,
+                software.scipy,
+                software.scikitLearn);
         if (project != null) {
             line(sb, "Project: %s (%s)", project.name, project.path);
         }
@@ -313,14 +328,22 @@ public final class RunRecord {
             }
         }
         if (settings != null) {
+            String planes = settings.z == null || settings.t == null
+                    ? settings.planes
+                    : settings.planes + " (z " + settings.z + ", t " + settings.t + ")";
+            String region = settings.regionClass == null
+                    ? settings.region
+                    : settings.region + " of class " + settings.regionClass;
             line(
                     sb,
-                    "Settings: normalization %s, residual %s, unfit pixels %s, planes %s, tile %d, "
-                            + "Python processes %d, solver %s",
+                    "Settings: normalization %s, residual %s, unfit pixels %s, planes %s, region %s, "
+                            + "output %s, tile %d, Python processes %d, solver %s",
                     settings.normalization,
                     settings.residual,
                     settings.nanPolicy,
-                    settings.planes,
+                    planes,
+                    region,
+                    settings.output,
                     settings.tileSize,
                     settings.workers,
                     settings.solver);
