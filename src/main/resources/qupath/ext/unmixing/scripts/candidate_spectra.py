@@ -63,8 +63,19 @@ try:
                 % (MAX_NPC, npc)
             )
         task.update("Searching for candidate spectra")
-        with unmix_lock:
-            candidates, _ = essential_spectral_pixels(x, npc=npc)
+        from scipy.spatial import QhullError
+
+        try:
+            with unmix_lock:
+                candidates, _ = essential_spectral_pixels(x, npc=npc)
+        except QhullError as e:
+            logger.warning("Convex hull failed: %s", str(e).splitlines()[0])
+            raise ValueError(
+                "The sampled pixels vary in fewer than %d independent directions, so the "
+                "candidate search cannot build its hull (%s). Lower the candidate search "
+                "dimensions (now %d), or sample a region with more distinct spectra."
+                % (npc, str(e).splitlines()[0][:80], npc)
+            ) from None
         if candidates.shape[0] < k:
             raise ValueError(
                 "Found only %d candidate spectra, fewer than the %d components asked for. "

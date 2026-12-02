@@ -236,7 +236,7 @@ public final class RunHistory {
     }
 
     /** The set's name; older records lack it, so the file name stands in (a run copy keeps its path). */
-    static String setName(RunRecord.References refs) {
+    public static String setName(RunRecord.References refs) {
         if (refs.name != null && !refs.name.isBlank()) {
             return refs.name;
         }

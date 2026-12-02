@@ -115,6 +115,29 @@ class RunRecordTest {
     }
 
     @Test
+    void fpbaseDownloadsInTheSetAreCreditedInTheRecord() throws Exception {
+        String json = Files.readString(
+                Path.of(RunRecordTest.class
+                        .getResource("/qupath/ext/unmixing/spectra/egfp_mcherry_980_32ch.json")
+                        .toURI()),
+                StandardCharsets.UTF_8);
+        json = json.replaceFirst(
+                "\"source\": \"lumic_bundled\"",
+                "\"source\": \"fpbase_download\", \"fpbase_spectrum_id\": 18, "
+                        + "\"url\": \"https://www.fpbase.org/spectra/?s=18\", "
+                        + "\"retrieved_utc\": \"2026-12-02T20:06:00Z\", \"curve_sha256\": \"abc\"");
+        Path f = tmp.resolve("fpbase_set.json");
+        Files.writeString(f, json, StandardCharsets.UTF_8);
+        RunRecord r = RunRecord.start("20261202-120000-abcdef", "unmix", "dialog");
+        r.setReferences(qupath.ext.unmixing.spectra.ReferenceSet.read(f), null);
+        assertEquals(1, r.network.size());
+        assertEquals(18, r.network.get(0).spectrumId);
+        assertEquals("EGFP", r.network.get(0).name);
+        assertEquals("https://www.fpbase.org/spectra/?s=18", r.network.get(0).url);
+        assertTrue(r.toText().contains("Downloaded from fpbase.org (FPbase, Lambert 2019):"), r.toText());
+    }
+
+    @Test
     void refusesOtherFilesAndNewerSchemas() {
         assertThrows(IOException.class, () -> RunRecord.fromJson("{\"schema\": \"something\"}"));
         assertThrows(

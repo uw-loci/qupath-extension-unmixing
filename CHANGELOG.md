@@ -25,6 +25,22 @@ First scaffold.
 - The data check's saturation test reads a sample (the lowest pyramid level with at least 1
   million pixels, or about 4 million pixels of full-resolution tiles without a pyramid): 2.4 s
   instead of 14.6 s on a 1 GiB image, which before could also run out of memory.
+- **Reference spectra...** builds reference sets three ways and saves them with LUMIC's own
+  writer (so every file loads in LUMIC): from annotations (mean spectrum per annotation or per
+  class, optionally skipping saturated pixels or keeping the brighter half), from fluorophore
+  curves (LUMIC's bundled FPbase curves, your CSV files, or curves downloaded from FPbase after
+  you confirm, then cached; sampled for the image's channel wavelengths or LUMIC's LSM 980
+  profile), and from the image itself (candidate spectra, refined with MCR-ALS; search
+  dimensions capped at 8, Cancel restarts only that search's Python process). A chart, a match
+  line against the open image, and checks before saving (names, channel counts). Downloads
+  send only the FPbase spectrum ID; FPbase is credited in About and in run records.
+- **Run history...** lists the project's runs (outcome, reference set, components,
+  normalization), shows each record, opens its folder or rerun script, and loads its reference
+  set into Reference spectra. Unmix images remembers Current image / Project images.
+- A set can be named without `.json` in scripts and option maps.
+- Scripting: `UnmixingScripts.referencesFromAnnotations`, `referencesFromLibrary`
+  (`bundled:EGFP`, `fpbase:223` from the cache, `csv:<path>`; detector `profile:980_32ch`,
+  `image` or `centers:...`), `referencesFromCandidates`.
 - Scripting: `UnmixingScripts.unmixImage`, `unmixEntry`, `unmixProject`, `unmixAnnotation`,
   `checkImage`, `projectScript`, `saveProjectScript`;
   option maps with unknown keys are refused. `UnmixAnnotationCommand` is gone.

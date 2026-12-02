@@ -92,6 +92,15 @@ class UnmixingPathsTest {
     }
 
     @Test
+    void aSetNameWithoutJsonFindsItsFile() throws Exception {
+        UnmixingPaths p = UnmixingPaths.forFolder(tmp.resolve("project"));
+        java.nio.file.Files.createDirectories(p.references());
+        java.nio.file.Files.writeString(p.references().resolve("liver 4dyes.json"), "{}");
+        assertEquals(p.references().resolve("liver 4dyes.json"), p.resolveReferences("liver 4dyes"));
+        assertEquals(p.references().resolve("missing"), p.resolveReferences("missing"));
+    }
+
+    @Test
     void relativeKeepsOutsidePathsAbsolute() {
         UnmixingPaths p = UnmixingPaths.forFolder(tmp.resolve("project"));
         Path outside = tmp.resolve("other/file.json").toAbsolutePath();

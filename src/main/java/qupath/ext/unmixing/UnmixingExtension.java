@@ -17,6 +17,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import qupath.ext.unmixing.preferences.UnmixingPreferences;
 import qupath.ext.unmixing.ui.PythonConsoleWindow;
+import qupath.ext.unmixing.ui.ReferenceSpectraWindow;
 import qupath.ext.unmixing.ui.RunHistoryWindow;
 import qupath.ext.unmixing.ui.SetupEnvironmentDialog;
 import qupath.ext.unmixing.ui.UnmixImagesDialog;
@@ -73,6 +74,10 @@ public class UnmixingExtension implements QuPathExtension, GitHubProject {
 
         Menu menu = qupath.getMenu("Extensions>" + MENU, true);
 
+        MenuItem references = new MenuItem("Reference spectra...");
+        references.setOnAction(e -> ReferenceSpectraWindow.show(qupath));
+        RunHistoryWindow.setLoadReferencesHandler(path -> ReferenceSpectraWindow.showWith(qupath, path));
+
         MenuItem unmix = new MenuItem("Unmix images...");
         unmix.setOnAction(e -> UnmixImagesDialog.show(qupath));
         unmix.disableProperty().bind(qupath.imageDataProperty().isNull());
@@ -90,7 +95,16 @@ public class UnmixingExtension implements QuPathExtension, GitHubProject {
         MenuItem about = new MenuItem("About LUMIC and how to cite it...");
         about.setOnAction(e -> showAbout());
 
-        menu.getItems().addAll(unmix, history, new SeparatorMenuItem(), setup, console, new SeparatorMenuItem(), about);
+        menu.getItems()
+                .addAll(
+                        references,
+                        unmix,
+                        history,
+                        new SeparatorMenuItem(),
+                        setup,
+                        console,
+                        new SeparatorMenuItem(),
+                        about);
 
         logger.info("Installed {} (LUMIC {})", NAME, LumicCredits.LUMIC_VERSION);
     }

@@ -185,7 +185,10 @@ public final class RunRecord {
         return r;
     }
 
-    /** Fills {@link #references} from a set; paths are written relative to the project. */
+    /**
+     * Fills {@link #references} from a set (paths relative to the project) and {@link #network}
+     * from its rows downloaded from FPbase.
+     */
     public void setReferences(ReferenceSet set, UnmixingPaths paths) {
         References ref = new References();
         ref.file = paths == null ? set.path().toString() : paths.relative(set.path());
@@ -201,6 +204,24 @@ public final class RunRecord {
             ref.copy = paths.relative(paths.runReferencesCopy(runId));
         }
         references = ref;
+        network = new ArrayList<>();
+        for (int i = 0; i < set.nComponents(); i++) {
+            com.google.gson.JsonObject row = set.rowProvenance(i);
+            if (row == null
+                    || !row.has("source")
+                    || !"fpbase_download".equals(row.get("source").getAsString())) {
+                continue;
+            }
+            NetworkUse n = new NetworkUse();
+            n.name = set.displayName(i);
+            n.url = row.has("url") ? row.get("url").getAsString() : null;
+            n.spectrumId = row.has("fpbase_spectrum_id")
+                    ? row.get("fpbase_spectrum_id").getAsInt()
+                    : null;
+            n.retrievedUtc = row.has("retrieved_utc") ? row.get("retrieved_utc").getAsString() : null;
+            n.sha256 = row.has("curve_sha256") ? row.get("curve_sha256").getAsString() : null;
+            network.add(n);
+        }
     }
 
     /** Copies the data-check rows into the record. */

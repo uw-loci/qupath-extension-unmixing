@@ -290,7 +290,20 @@ public final class UnmixImagesDialog {
         // Layout
         GridPane form = grid();
         int r = 0;
-        form.addRow(r++, new Label("Reference set:"), new HBox(8, refsCombo, browse));
+        Button edit = new Button("Edit...");
+        edit.setTooltip(new Tooltip("Open Reference Spectra to change or build the set."));
+        edit.setOnAction(e -> {
+            java.nio.file.Path f =
+                    refsCombo.getValue() == null || refsCombo.getValue().isBlank() || project() == null
+                            ? null
+                            : UnmixingPaths.forProject(project()).resolveReferences(refsCombo.getValue());
+            if (f != null && java.nio.file.Files.isRegularFile(f)) {
+                ReferenceSpectraWindow.showWith(qupath, f);
+            } else {
+                ReferenceSpectraWindow.show(qupath);
+            }
+        });
+        form.addRow(r++, new Label("Reference set:"), new HBox(8, refsCombo, browse, edit));
         form.add(refsSummary, 1, r++);
         form.addRow(r++, new Label("Normalize references:"), normCombo);
         form.add(normHelp, 1, r++);

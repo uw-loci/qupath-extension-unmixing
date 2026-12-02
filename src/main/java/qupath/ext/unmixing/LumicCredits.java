@@ -23,6 +23,10 @@ public final class LumicCredits {
     public static final String DOI_URL = "https://doi.org/10.5281/zenodo.24505172";
     public static final String EXTENSION_REPOSITORY = "https://github.com/uw-loci/qupath-extension-unmixing";
 
+    /** FPbase, the source of every fluorophore curve (LUMIC's bundled ones and downloads). */
+    public static final String FPBASE_CITATION = "Lambert TJ. FPbase: a community-editable fluorescent protein "
+            + "database. Nature Methods 16, 277-278 (2019). doi:10.1038/s41592-019-0352-8";
+
     /** Plain text for the About dialog. */
     public static final String ABOUT_TEXT = "This extension runs LUMIC (Linear Unmixing for Microscopy) "
             + LUMIC_VERSION + " inside QuPath. LUMIC does all of the unmixing; this extension only moves "
@@ -33,6 +37,7 @@ public final class LumicCredits {
             + "If you use it in a publication, please cite LUMIC (the CCI team asks for the Zenodo record "
             + "of the version you used):\n\n"
             + CITATION + "\n\n"
+            + "Fluorophore curves come from FPbase (fpbase.org). If you use them, cite: " + FPBASE_CITATION + "\n\n"
             + "LUMIC: " + REPOSITORY + "\n"
             + "LUMIC documentation: " + DOCUMENTATION + "\n"
             + "This extension: " + EXTENSION_REPOSITORY;

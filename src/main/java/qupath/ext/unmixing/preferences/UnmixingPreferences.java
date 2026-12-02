@@ -176,6 +176,25 @@ public final class UnmixingPreferences {
         scope.set("project".equals(v) ? "project" : "current");
     }
 
+    private static final java.util.Map<String, StringProperty> REFERENCE_SETTINGS = new java.util.HashMap<>();
+
+    /**
+     * A remembered Reference Spectra setting (02a section 10 keys such as {@code mcr.npc} or
+     * {@code curves.detector}), stored as {@code unmixing.<key>}.
+     */
+    public static synchronized String getReferenceSetting(String key, String def) {
+        return REFERENCE_SETTINGS
+                .computeIfAbsent(key, k -> PathPrefs.createPersistentPreference(PREFIX + k, def))
+                .get();
+    }
+
+    /** Remembers a Reference Spectra setting. */
+    public static synchronized void setReferenceSetting(String key, String value) {
+        REFERENCE_SETTINGS
+                .computeIfAbsent(key, k -> PathPrefs.createPersistentPreference(PREFIX + k, value))
+                .set(value);
+    }
+
     /** @return "none", "L1" or "L2" */
     public static String getNormalization() {
         installPreferences();

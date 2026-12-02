@@ -167,7 +167,8 @@ public final class UnmixingPaths {
     /**
      * Where a reference set named in a script or dialog lives: an absolute path as given, else
      * {@code references/<ref>} if it exists, else {@code <base>/<ref>} if it exists, else {@code
-     * references/<ref>} (which the caller then fails to read, naming that path).
+     * references/<ref>.json} for a set name without {@code .json}, else {@code references/<ref>}
+     * (which the caller then fails to read, naming that path).
      */
     public Path resolveReferences(String ref) {
         Path p = Path.of(ref);
@@ -181,6 +182,10 @@ public final class UnmixingPaths {
         Path inBase = baseDir.resolve(ref).normalize();
         if (Files.exists(inBase)) {
             return inBase;
+        }
+        Path named = references().resolve(ref + ".json").normalize();
+        if (!ref.toLowerCase(Locale.ROOT).endsWith(".json") && Files.isRegularFile(named)) {
+            return named;
         }
         return inRefs;
     }

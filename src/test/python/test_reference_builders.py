@@ -348,3 +348,19 @@ def test_asking_for_more_components_than_candidates_says_so():
         f=1.0,
     )
     assert "candidate spectra" in r["error"]
+
+
+def test_a_flat_hull_says_to_lower_the_search_dimensions():
+    _, refs = harness_refs()
+    ab = np.array([[1000, 0], [0, 2000], [600, 900]] * 200, dtype=float)
+    pixels = (ab @ refs).astype(np.float32)  # two spectra, no noise: rank 2
+    r, _ = run_script(
+        "candidate_spectra",
+        pixels=FakeNDArray(pixels),
+        mode="candidates",
+        k=2,
+        npc=4,
+        f=1.0,
+    )
+    assert "Lower the candidate search dimensions" in r["error"]
+    assert len(r["error"]) < 400, r["error"]
