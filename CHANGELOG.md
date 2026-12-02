@@ -22,3 +22,10 @@ First scaffold.
 - LUMIC's own print() output now goes to the Python console instead of the channel
   QuPath reads results from; above six components the fit uses LUMIC's per-pixel
   solver directly (same results, no stdout message).
+- Data layer for the coming Unmix images dialog and scripts: a strict reader for LUMIC
+  reference-set files (accepts and refuses the same files LUMIC does), the data check
+  (refused / warning / note rules E1-E6, W1-W6, I1-I3), project folder layout under
+  `<project>/unmixing/`, run records (`run.json` + `run.txt`), run logs that also keep the
+  Python console lines, and `runs/index.tsv`.
+- Scripting: `UnmixingScripts.check(project, imageNames, references)` runs the data check
+  without unmixing anything.

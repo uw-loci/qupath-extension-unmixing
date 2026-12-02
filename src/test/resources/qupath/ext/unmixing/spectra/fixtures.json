@@ -1,0 +1,53 @@
+[
+ {
+  "file": "egfp_mcherry_980_32ch.json",
+  "valid": true
+ },
+ {
+  "file": "nonascii_null_wavelengths.json",
+  "valid": true
+ },
+ {
+  "file": "zero_row.json",
+  "valid": true
+ },
+ {
+  "file": "more_components_than_channels.json",
+  "valid": true
+ },
+ {
+  "file": "bad_extra_key.json",
+  "valid": false,
+  "why": "extra top-level key"
+ },
+ {
+  "file": "bad_version.json",
+  "valid": false,
+  "why": "version 2"
+ },
+ {
+  "file": "bad_format.json",
+  "valid": false,
+  "why": "wrong format"
+ },
+ {
+  "file": "bad_nonfinite.json",
+  "valid": false,
+  "why": "infinite value"
+ },
+ {
+  "file": "bad_row_bands.json",
+  "valid": false,
+  "why": "detection bands in a row"
+ },
+ {
+  "file": "bad_component_count.json",
+  "valid": false,
+  "why": "one component for two rows"
+ },
+ {
+  "file": "bad_not_json.json",
+  "valid": false,
+  "why": "not JSON"
+ }
+]

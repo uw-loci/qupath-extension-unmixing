@@ -1,0 +1,38 @@
+{
+  "format": "lumic-spectrum-collection",
+  "version": 1,
+  "values": {
+    "dtype": "<f8",
+    "data": [
+      [
+        0.3701496564201029,
+        0.8861981008566358
+      ],
+      [
+        0.10473877410901726,
+        0.8391055765444897
+      ],
+      [
+        0.8173624858768416,
+        0.5211414575593487
+      ]
+    ]
+  },
+  "wavelengths_nm": null,
+  "detection_bands_nm": null,
+  "components": [
+    {
+      "name": "A",
+      "provenance": {}
+    },
+    {
+      "name": "B",
+      "provenance": {}
+    },
+    {
+      "name": "C",
+      "provenance": {}
+    }
+  ],
+  "provenance": {}
+}

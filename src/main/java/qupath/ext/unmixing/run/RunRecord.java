@@ -1,0 +1,335 @@
+/*
+ * Copyright 2026 Mike Nelson and contributors.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ */
+package qupath.ext.unmixing.run;
+
+import com.google.gson.FieldNamingPolicy;
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonParseException;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import qupath.ext.unmixing.check.PreflightReport;
+import qupath.ext.unmixing.spectra.ReferenceSet;
+
+/**
+ * The run record, {@code runs/<runId>/run.json} (schema {@code qupath-unmixing-run} version 1,
+ * 02c section 8), and its readable twin {@code run.txt}. Field names become snake_case JSON keys.
+ */
+public final class RunRecord {
+
+    /** Value of {@link #schema}. */
+    public static final String SCHEMA = "qupath-unmixing-run";
+    /** Current {@link #schemaVersion}. */
+    public static final int SCHEMA_VERSION = 1;
+
+    /** Run kinds. */
+    public static final String KIND_UNMIX = "unmix";
+
+    public static final String KIND_REFERENCES_FROM_ANNOTATIONS = "references_from_annotations";
+    public static final String KIND_REFERENCES_FROM_LIBRARY = "references_from_library";
+    public static final String KIND_CANDIDATE_SPECTRA = "candidate_spectra";
+
+    /** Run and image statuses. */
+    public static final String STATUS_RUNNING = "running";
+
+    public static final String STATUS_COMPLETE = "complete";
+    public static final String STATUS_PARTIAL = "partial";
+    public static final String STATUS_FAILED = "failed";
+    public static final String STATUS_CANCELED = "canceled";
+    public static final String STATUS_SKIPPED = "skipped";
+
+    /** Triggers. */
+    public static final String TRIGGER_DIALOG = "dialog";
+
+    public static final String TRIGGER_SCRIPT = "script";
+    public static final String TRIGGER_GENERATED_SCRIPT = "generated_script";
+    public static final String TRIGGER_RERUN = "rerun";
+
+    private static final Gson GSON = new GsonBuilder()
+            .setFieldNamingPolicy(FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES)
+            .serializeNulls()
+            .setPrettyPrinting()
+            .disableHtmlEscaping()
+            .create();
+
+    public String schema = SCHEMA;
+    public int schemaVersion = SCHEMA_VERSION;
+    public String runId;
+    public String kind;
+    public String startedUtc;
+    public String finishedUtc;
+    public String status = STATUS_RUNNING;
+    public String trigger;
+    public Software software = new Software();
+    public ProjectInfo project;
+    public References references;
+    public Settings settings;
+    public List<Map<String, Object>> preflight = new ArrayList<>();
+    public List<ImageResult> images = new ArrayList<>();
+    public List<NetworkUse> network = new ArrayList<>();
+    public Outputs outputs = new Outputs();
+
+    /** Software versions. */
+    public static final class Software {
+        public String extension;
+        public String lumic;
+        public String qupath;
+        public String java = System.getProperty("java.version");
+        public String python;
+        public String numpy;
+        public String scipy;
+        public String scikitLearn;
+        public String os = System.getProperty("os.name") + " " + System.getProperty("os.version") + " "
+                + System.getProperty("os.arch");
+    }
+
+    /** The project the run belongs to. */
+    public static final class ProjectInfo {
+        public String name;
+        public String path;
+    }
+
+    /** The reference set used. */
+    public static final class References {
+        public String file;
+        public String sha256;
+        public List<String> names;
+        public int nComponents;
+        public int nChannels;
+        public double[] wavelengthsNm;
+        public String copy;
+    }
+
+    /** Unmixing settings. */
+    public static final class Settings {
+        public String normalization;
+        public String residual;
+        public String nanPolicy;
+        public String planes;
+        public int tileSize;
+        public int workers;
+        public String compression;
+        public String solver;
+    }
+
+    /** One image's outcome. */
+    public static final class ImageResult {
+        public String sourceName;
+        public String sourceEntryId;
+        public String sourceUri;
+        public int width;
+        public int height;
+        public int channels;
+        public int z;
+        public int t;
+        public Double pixelSizeUm;
+        public String status;
+        public String message;
+        public String outputFile;
+        public String outputEntryId;
+        public String supersededFile;
+        public long tiles;
+        public double seconds;
+        public long solvedPixels;
+        public long zeroPixels;
+        public long nanPixels;
+        public long bvlsFallbackPixels;
+        public Double relativeResidual;
+    }
+
+    /** A download from fpbase.org the run used. */
+    public static final class NetworkUse {
+        public String url;
+        public Integer spectrumId;
+        public String name;
+        public String retrievedUtc;
+        public String sha256;
+    }
+
+    /** Files the run wrote. */
+    public static final class Outputs {
+        public String referencesFile;
+        public String rerunScript;
+    }
+
+    /** A new record, started now. */
+    public static RunRecord start(String runId, String kind, String trigger) {
+        RunRecord r = new RunRecord();
+        r.runId = runId;
+        r.kind = kind;
+        r.trigger = trigger;
+        r.startedUtc = Instant.now().toString();
+        return r;
+    }
+
+    /** Fills {@link #references} from a set; paths are written relative to the project. */
+    public void setReferences(ReferenceSet set, UnmixingPaths paths) {
+        References ref = new References();
+        ref.file = paths == null ? set.path().toString() : paths.relative(set.path());
+        ref.sha256 = set.sha256();
+        ref.names = new ArrayList<>();
+        for (int i = 0; i < set.nComponents(); i++) {
+            ref.names.add(set.displayName(i));
+        }
+        ref.nComponents = set.nComponents();
+        ref.nChannels = set.nChannels();
+        ref.wavelengthsNm = set.wavelengthsNm();
+        if (paths != null && runId != null) {
+            ref.copy = paths.relative(paths.runReferencesCopy(runId));
+        }
+        references = ref;
+    }
+
+    /** Copies the data-check rows into the record. */
+    public void setPreflight(PreflightReport report) {
+        preflight = new ArrayList<>(report.toRecord());
+    }
+
+    /** Sets the final status and the finish time. */
+    public void finish(String finalStatus) {
+        status = finalStatus;
+        finishedUtc = Instant.now().toString();
+    }
+
+    /** @return the record as JSON */
+    public String toJson() {
+        return GSON.toJson(this);
+    }
+
+    /** Parses a record. */
+    public static RunRecord fromJson(String json) throws IOException {
+        try {
+            RunRecord r = GSON.fromJson(json, RunRecord.class);
+            if (r == null || !SCHEMA.equals(r.schema)) {
+                throw new IOException("Not an unmixing run record");
+            }
+            if (r.schemaVersion > SCHEMA_VERSION) {
+                throw new IOException("Run record schema version " + r.schemaVersion
+                        + " is newer than this extension reads (" + SCHEMA_VERSION + ")");
+            }
+            return r;
+        } catch (JsonParseException e) {
+            throw new IOException("Run record is not valid JSON: " + e.getMessage(), e);
+        }
+    }
+
+    /** Reads {@code run.json}. */
+    public static RunRecord read(Path runJson) throws IOException {
+        return fromJson(Files.readString(runJson, StandardCharsets.UTF_8));
+    }
+
+    /** Writes {@code run.json} and {@code run.txt} for this run, each via a temp file and a move. */
+    public void write(UnmixingPaths paths) throws IOException {
+        Files.createDirectories(paths.runDir(runId));
+        writeAtomically(paths.runJson(runId), toJson() + "\n");
+        writeAtomically(paths.runText(runId), toText());
+    }
+
+    private static void writeAtomically(Path target, String text) throws IOException {
+        Path tmp = target.resolveSibling(target.getFileName() + ".tmp");
+        Files.writeString(tmp, text, StandardCharsets.UTF_8);
+        try {
+            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException e) {
+            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    /** @return the record for people: settings, references, data check and per-image outcome */
+    public String toText() {
+        StringBuilder sb = new StringBuilder();
+        line(sb, "Spectral unmixing run %s (%s)", runId, kind);
+        line(sb, "Status: %s", status);
+        line(sb, "Started: %s   Finished: %s", startedUtc, finishedUtc == null ? "-" : finishedUtc);
+        line(sb, "Started from: %s", trigger);
+        line(
+                sb,
+                "Software: extension %s, LUMIC %s, QuPath %s, Java %s, Python %s",
+                software.extension,
+                software.lumic,
+                software.qupath,
+                software.java,
+                software.python);
+        if (project != null) {
+            line(sb, "Project: %s (%s)", project.name, project.path);
+        }
+        if (references != null) {
+            line(
+                    sb,
+                    "Reference set: %s (%d components x %d channels), SHA-256 %s",
+                    references.file,
+                    references.nComponents,
+                    references.nChannels,
+                    references.sha256);
+            if (references.names != null) {
+                line(sb, "Components: %s", String.join(", ", references.names));
+            }
+        }
+        if (settings != null) {
+            line(
+                    sb,
+                    "Settings: normalization %s, residual %s, unfit pixels %s, planes %s, tile %d, "
+                            + "Python processes %d, solver %s",
+                    settings.normalization,
+                    settings.residual,
+                    settings.nanPolicy,
+                    settings.planes,
+                    settings.tileSize,
+                    settings.workers,
+                    settings.solver);
+        }
+        if (!preflight.isEmpty()) {
+            sb.append("\nData check:\n");
+            for (Map<String, Object> row : preflight) {
+                String sev = String.valueOf(row.get("severity"));
+                String tag =
+                        switch (sev) {
+                            case "error" -> "[REFUSED]";
+                            case "warning" -> "[WARNING]";
+                            default -> "[NOTE]";
+                        };
+                line(sb, "  %s %s (%s)", tag, row.get("message"), row.get("code"));
+            }
+        }
+        if (!images.isEmpty()) {
+            sb.append("\nImages:\n");
+            for (ImageResult im : images) {
+                line(
+                        sb,
+                        "  %s: %s%s%s",
+                        im.sourceName,
+                        im.status,
+                        im.message == null || im.message.isBlank() ? "" : " - " + im.message,
+                        im.outputFile == null ? "" : " -> " + im.outputFile);
+            }
+        }
+        if (!network.isEmpty()) {
+            sb.append("\nDownloaded from fpbase.org (FPbase, Lambert 2019):\n");
+            for (NetworkUse n : network) {
+                line(sb, "  %s (spectrum %s), retrieved %s", n.name, n.spectrumId, n.retrievedUtc);
+            }
+        }
+        sb.append("\nUnmixing by LUMIC (Linear Unmixing for Microscopy), Centre for Cellular Imaging, "
+                + "University of Gothenburg.\n");
+        return sb.toString();
+    }
+
+    private static void line(StringBuilder sb, String fmt, Object... args) {
+        sb.append(String.format(Locale.ROOT, fmt, args)).append('\n');
+    }
+}

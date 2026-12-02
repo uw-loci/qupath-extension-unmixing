@@ -1,0 +1,417 @@
+/*
+ * Copyright 2026 Mike Nelson and contributors.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ */
+package qupath.ext.unmixing.check;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.Function;
+import qupath.ext.unmixing.check.PreflightReport.Row;
+import qupath.ext.unmixing.check.PreflightReport.Severity;
+import qupath.ext.unmixing.run.UnmixingPaths;
+import qupath.ext.unmixing.spectra.ReferenceSet;
+
+/**
+ * The data check run before every unmixing, in the dialog, in {@code check(...)} and at the top of
+ * generated scripts. Rules (02c section 7):
+ *
+ * <ul>
+ *   <li>Refused: E1 RGB, E2 fewer than 2 channels, E3 channel count differs from the references,
+ *       E4 reference set unusable (unreadable, all-zero component, more components than
+ *       channels; refuses every image), E5 image unreadable or not enough disk, E6 output path
+ *       too long.
+ *   <li>Warning: W1 wavelengths off, W2 channel names differ from the references' source image,
+ *       W3 names or order differ from most images, W4 pixel size missing or off by more than 2 %,
+ *       W5 bit depth differs from most images or pixel type from the references' source, W6 more
+ *       than 0.1 % of sampled pixels saturated.
+ *   <li>Note: I1 wavelengths unknown, I2 several planes, I3 more than six components.
+ * </ul>
+ */
+public final class Preflight {
+
+    /**
+     * @param planes "all" or "current"
+     * @param freeBytes usable bytes where outputs go, or -1 when unknown
+     * @param paths where outputs go, or null to skip the path-length rule
+     */
+    public record Options(String planes, long freeBytes, UnmixingPaths paths) {
+        /** @return every plane, unknown free space, no paths */
+        public static Options defaults() {
+            return new Options("all", -1, null);
+        }
+    }
+
+    /** Wavelength tolerance when the references have no detection bands. */
+    static final double DEFAULT_WAVELENGTH_TOLERANCE_NM = 5.0;
+    /** Pixel sizes further apart than this fraction warn. */
+    static final double PIXEL_SIZE_TOLERANCE = 0.02;
+    /** Saturated-pixel fraction above which W6 warns. */
+    static final double SATURATION_LIMIT = 0.001;
+    /** Above this many components LUMIC uses its per-pixel solver. */
+    static final int FAST_SOLVER_MAX_COMPONENTS = 6;
+
+    /** Same length as a real run ID, for the path-length rule. */
+    private static final String SAMPLE_RUN_ID = "20260101-000000-000000";
+
+    private static final double GB = 1024.0 * 1024 * 1024;
+
+    private Preflight() {}
+
+    /** Checks images against a readable reference set. */
+    public static PreflightReport check(List<ImageFacts> images, ReferenceSet refs, Options options) {
+        return run(images, Objects.requireNonNull(refs, "refs"), null, null, options);
+    }
+
+    /** Checks images when the reference set could not be read: E4 refuses every image. */
+    public static PreflightReport checkUnreadableReferences(
+            List<ImageFacts> images, String referencesLabel, String error, Options options) {
+        return run(images, null, referencesLabel, error, options);
+    }
+
+    private static PreflightReport run(
+            List<ImageFacts> images, ReferenceSet refs, String refsLabel, String refsError, Options options) {
+        Options opts = options == null ? Options.defaults() : options;
+        List<Row> rows = new ArrayList<>();
+
+        // Reference set: concerns every image.
+        if (refs == null) {
+            rows.add(global(
+                    Severity.ERROR,
+                    "E4",
+                    "Could not read the reference set %s: %s. Is it a LUMIC reference file?",
+                    refsLabel,
+                    stripPeriod(refsError)));
+        } else {
+            for (int i : refs.allZeroComponents()) {
+                rows.add(global(
+                        Severity.ERROR,
+                        "E4",
+                        "Component %s is all zeros. Remove it or measure it again.",
+                        refs.displayName(i)));
+            }
+            int k = refs.nComponents();
+            int c = refs.nChannels();
+            if (k > c) {
+                rows.add(global(
+                        Severity.ERROR,
+                        "E4",
+                        "The reference set has %d components but the images have only %d channels. "
+                                + "Use at most %d components.",
+                        k,
+                        c,
+                        c));
+            }
+            if (refs.wavelengthsNm() == null) {
+                rows.add(global(
+                        Severity.INFO,
+                        "I1",
+                        "Wavelengths unknown for the reference set; only the channel count was checked."));
+            }
+            if (k > FAST_SOLVER_MAX_COMPONENTS) {
+                rows.add(global(
+                        Severity.INFO,
+                        "I3",
+                        "%d components: more than six components uses LUMIC's slower solver; expect several "
+                                + "times longer runs. More Python processes help.",
+                        k));
+            }
+        }
+
+        // Majorities over the readable multichannel images.
+        List<ImageFacts> usable =
+                images.stream().filter(f -> f.readable() && !f.rgb()).toList();
+        List<String> majorityNames = usable.size() >= 2 ? mode(usable, ImageFacts::channelNames) : null;
+        Double majorityPixel =
+                mode(usable.stream().filter(f -> f.pixelSizeUm() != null).toList(), ImageFacts::pixelSizeUm);
+        Integer majorityBits = usable.size() >= 2 ? mode(usable, ImageFacts::bitDepth) : null;
+
+        long keptBytes = 0;
+        for (ImageFacts f : images) {
+            String n = f.name();
+            if (!f.readable()) {
+                rows.add(row(
+                        n,
+                        Severity.ERROR,
+                        "E5",
+                        "%s: the image could not be read (%s).",
+                        n,
+                        stripPeriod(f.readError())));
+                continue;
+            }
+            if (f.rgb()) {
+                rows.add(row(
+                        n, Severity.ERROR, "E1", "%s: RGB image. Unmixing needs one channel per detector band.", n));
+                continue;
+            }
+            if (f.nChannels() < 2) {
+                rows.add(row(
+                        n,
+                        Severity.ERROR,
+                        "E2",
+                        "%s: %d channel%s. Unmixing needs at least two channels.",
+                        n,
+                        f.nChannels(),
+                        f.nChannels() == 1 ? "" : "s"));
+                continue;
+            }
+            boolean refused = false;
+            boolean channelsMatch = refs != null && f.nChannels() == refs.nChannels();
+            if (refs != null && !channelsMatch) {
+                rows.add(row(
+                        n,
+                        Severity.ERROR,
+                        "E3",
+                        "%s: the image has %d channels but the reference set has %d. References must have the "
+                                + "same channels, in the same order, as the image.",
+                        n,
+                        f.nChannels(),
+                        refs.nChannels()));
+                refused = true;
+            }
+            if (!refused && refs != null && opts.paths() != null) {
+                int length = opts.paths()
+                        .outputImage(n, refs.name(), SAMPLE_RUN_ID)
+                        .toString()
+                        .length();
+                if (length > UnmixingPaths.MAX_PATH) {
+                    rows.add(row(
+                            n,
+                            Severity.ERROR,
+                            "E6",
+                            "%s: the output file path would be %d characters long (limit %d). Move the project to "
+                                    + "a shorter folder or shorten the image name.",
+                            n,
+                            length,
+                            UnmixingPaths.MAX_PATH));
+                    refused = true;
+                }
+            }
+            if (!refused && refs != null && opts.freeBytes() >= 0) {
+                long output = (long) f.width() * f.height() * (refs.nComponents() + 1L) * 4L * f.planes(opts.planes());
+                long need = 2 * output;
+                long free = opts.freeBytes() - keptBytes;
+                if (free < need) {
+                    rows.add(row(
+                            n,
+                            Severity.ERROR,
+                            "E5",
+                            "Not enough disk space for %s: needs about %s GB, %s GB free in %s.",
+                            n,
+                            gb(need),
+                            gb(Math.max(0, free)),
+                            opts.paths() == null
+                                    ? "the output folder"
+                                    : opts.paths().baseDir().toString()));
+                    refused = true;
+                } else {
+                    keptBytes += output;
+                }
+            }
+            if (refused) {
+                continue;
+            }
+
+            if (channelsMatch) {
+                checkWavelengths(rows, f, refs);
+                List<String> recorded = refs.recordedChannelNames();
+                if (recorded != null && !recorded.equals(f.channelNames())) {
+                    rows.add(row(
+                            n,
+                            Severity.WARNING,
+                            "W2",
+                            "%s: channel names differ from the image the reference set was measured on (%s).",
+                            n,
+                            firstDifference(f.channelNames(), recorded, "there")));
+                }
+            }
+            if (majorityNames != null && !majorityNames.equals(f.channelNames())) {
+                rows.add(row(
+                        n,
+                        Severity.WARNING,
+                        "W3",
+                        "%s: channel names or order differ from most images (%s).",
+                        n,
+                        firstDifference(f.channelNames(), majorityNames, "in most")));
+            }
+            if (f.pixelSizeUm() == null) {
+                rows.add(row(n, Severity.WARNING, "W4", "%s: no pixel size.", n));
+            } else if (majorityPixel != null
+                    && Math.abs(f.pixelSizeUm() - majorityPixel) > PIXEL_SIZE_TOLERANCE * majorityPixel) {
+                rows.add(row(
+                        n,
+                        Severity.WARNING,
+                        "W4",
+                        "%s: pixel size %s um differs from most images (%s um). Unmixing is per pixel; this "
+                                + "matters later for cell sizes.",
+                        n,
+                        num(f.pixelSizeUm(), 4),
+                        num(majorityPixel, 4)));
+            }
+            if (majorityBits != null && f.bitDepth() != majorityBits) {
+                rows.add(row(
+                        n,
+                        Severity.WARNING,
+                        "W5",
+                        "%s: %d bit; most images are %d bit.",
+                        n,
+                        f.bitDepth(),
+                        majorityBits));
+            }
+            String refType = refs == null ? null : refs.recordedPixelType();
+            if (refType != null && !refType.equals(f.pixelType())) {
+                rows.add(row(
+                        n,
+                        Severity.WARNING,
+                        "W5",
+                        "%s: %s pixels; the reference set was measured on %s pixels.",
+                        n,
+                        f.pixelType(),
+                        refType));
+            }
+            if (f.saturatedFraction() != null && f.saturatedFraction() > SATURATION_LIMIT) {
+                rows.add(row(
+                        n,
+                        Severity.WARNING,
+                        "W6",
+                        "%s: %s %% of sampled pixels are at the maximum value (channels %s). Saturated pixels do "
+                                + "not follow the linear model, so their abundances are wrong.",
+                        n,
+                        num(f.saturatedFraction() * 100, 2),
+                        String.join(", ", f.saturatedChannels())));
+            }
+            if (f.sizeZ() > 1 || f.sizeT() > 1) {
+                rows.add(row(
+                        n,
+                        Severity.INFO,
+                        "I2",
+                        "%s has %d z-slices and %d time points; %s.",
+                        n,
+                        f.sizeZ(),
+                        f.sizeT(),
+                        "current".equals(opts.planes())
+                                ? "only the current plane is unmixed"
+                                : "every plane is unmixed"));
+            }
+        }
+        return new PreflightReport(rows, images.stream().map(ImageFacts::name).toList());
+    }
+
+    /** W1, or I1 for this image when its wavelengths are unknown (the set's own I1 is global). */
+    private static void checkWavelengths(List<Row> rows, ImageFacts f, ReferenceSet refs) {
+        double[] expected = refs.wavelengthsNm();
+        if (expected == null) {
+            return;
+        }
+        double[] actual = f.wavelengthsNm();
+        if (actual == null) {
+            rows.add(row(
+                    f.name(),
+                    Severity.INFO,
+                    "I1",
+                    "Wavelengths unknown for %s; only the channel count was checked.",
+                    f.name()));
+            return;
+        }
+        double[][] bands = refs.detectionBandsNm();
+        int first = -1;
+        int count = 0;
+        for (int c = 0; c < expected.length; c++) {
+            double tol = bands == null ? DEFAULT_WAVELENGTH_TOLERANCE_NM : (bands[c][1] - bands[c][0]) / 2;
+            if (Math.abs(actual[c] - expected[c]) > tol) {
+                count++;
+                if (first < 0) {
+                    first = c;
+                }
+            }
+        }
+        if (first >= 0) {
+            String msg = String.format(
+                    Locale.ROOT,
+                    "%s: channel %d (%s) is centered at %s nm; the reference expects %s nm.",
+                    f.name(),
+                    first + 1,
+                    channelLabel(f, first),
+                    num(actual[first], 1),
+                    num(expected[first], 1));
+            if (count > 1) {
+                msg += String.format(Locale.ROOT, " %d channels differ.", count);
+            }
+            rows.add(new Row(f.name(), Severity.WARNING, "W1", msg));
+        }
+    }
+
+    private static String channelLabel(ImageFacts f, int c) {
+        List<String> names = f.channelNames();
+        return c < names.size() && names.get(c) != null ? names.get(c) : "channel " + (c + 1);
+    }
+
+    private static String firstDifference(List<String> here, List<String> there, String whereThere) {
+        if (here.size() != there.size()) {
+            return String.format(Locale.ROOT, "%d channels here, %d %s", here.size(), there.size(), whereThere);
+        }
+        for (int i = 0; i < here.size(); i++) {
+            if (!Objects.equals(here.get(i), there.get(i))) {
+                return String.format(
+                        Locale.ROOT, "channel %d: %s here, %s %s", i + 1, here.get(i), there.get(i), whereThere);
+            }
+        }
+        return "";
+    }
+
+    /** Most common value, ties going to the earliest; null for an empty list. */
+    private static <T> T mode(List<ImageFacts> facts, Function<ImageFacts, T> key) {
+        Map<T, Integer> counts = new LinkedHashMap<>();
+        for (ImageFacts f : facts) {
+            counts.merge(key.apply(f), 1, Integer::sum);
+        }
+        T best = null;
+        int bestCount = 0;
+        for (Map.Entry<T, Integer> e : counts.entrySet()) {
+            if (e.getValue() > bestCount) {
+                best = e.getKey();
+                bestCount = e.getValue();
+            }
+        }
+        return best;
+    }
+
+    private static Row global(Severity s, String code, String fmt, Object... args) {
+        return new Row(null, s, code, String.format(Locale.ROOT, fmt, args));
+    }
+
+    private static Row row(String image, Severity s, String code, String fmt, Object... args) {
+        return new Row(image, s, code, String.format(Locale.ROOT, fmt, args));
+    }
+
+    /** {@code v} rounded to {@code decimals} places, trailing zeros dropped. */
+    static String num(double v, int decimals) {
+        return BigDecimal.valueOf(v)
+                .setScale(decimals, RoundingMode.HALF_UP)
+                .stripTrailingZeros()
+                .toPlainString();
+    }
+
+    private static String gb(long bytes) {
+        return String.format(Locale.ROOT, "%.2f", bytes / GB);
+    }
+
+    private static String stripPeriod(String s) {
+        if (s == null) {
+            return "unknown error";
+        }
+        String t = s.strip();
+        return t.endsWith(".") ? t.substring(0, t.length() - 1) : t;
+    }
+}

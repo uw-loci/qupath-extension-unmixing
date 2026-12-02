@@ -1,0 +1,24 @@
+{
+ "names": [
+  "A",
+  "B",
+  "C"
+ ],
+ "values_hex": [
+  [
+   "0x1.7b0882f3ccc72p-2",
+   "0x1.c5bbc1e9e9c24p-1"
+  ],
+  [
+   "0x1.ad029096bde4bp-4",
+   "0x1.ad9f3f024cb3ap-1"
+  ],
+  [
+   "0x1.a27d55f3a2f7cp-1",
+   "0x1.0ad30d999d460p-1"
+  ]
+ ],
+ "wavelengths_hex": null,
+ "bands_hex": null,
+ "sha256": "0d0afdb75d87b56155920321c7c3b75448a4b93d4f7d3b4a61e1e764045579be"
+}

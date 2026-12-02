@@ -1,0 +1,41 @@
+{
+  "format": "lumic-spectrum-collection",
+  "version": 1,
+  "values": {
+    "dtype": "<i8",
+    "data": [
+      [
+        1,
+        5,
+        2
+      ],
+      [
+        0,
+        3,
+        9
+      ],
+      [
+        4,
+        4,
+        4
+      ]
+    ]
+  },
+  "wavelengths_nm": null,
+  "detection_bands_nm": null,
+  "components": [
+    {
+      "name": "Grün µ-dye",
+      "provenance": {}
+    },
+    {
+      "name": null,
+      "provenance": {}
+    },
+    {
+      "name": "細胞",
+      "provenance": {}
+    }
+  ],
+  "provenance": {}
+}

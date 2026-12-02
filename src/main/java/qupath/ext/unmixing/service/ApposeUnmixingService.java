@@ -24,6 +24,7 @@ import org.apposed.appose.TaskException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import qupath.ext.unmixing.preferences.UnmixingPreferences;
+import qupath.ext.unmixing.run.RunLog;
 import qupath.ext.unmixing.ui.PythonConsoleWindow;
 import qupath.lib.common.GeneralTools;
 
@@ -208,6 +209,7 @@ public class ApposeUnmixingService {
                 }
                 logger.info("{}{}", prefix, line);
                 PythonConsoleWindow.appendMessage(prefix + line);
+                RunLog.forwardPython(prefix + line);
             });
             service.init("import numpy\n" + loadScript("init_unmixing.py"));
 

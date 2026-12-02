@@ -1,0 +1,474 @@
+/*
+ * Copyright 2026 Mike Nelson and contributors.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ */
+package qupath.ext.unmixing.check;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import qupath.ext.unmixing.check.PreflightReport.Severity;
+import qupath.ext.unmixing.run.UnmixingPaths;
+import qupath.ext.unmixing.spectra.ReferenceSet;
+
+/** One test per data-check rule (02c section 7), on synthetic image facts. */
+class PreflightTest {
+
+    private static final Gson GSON = new GsonBuilder().serializeNulls().create();
+    private static final long GB = 1024L * 1024 * 1024;
+
+    @TempDir
+    Path tmp;
+
+    // ---------- builders ----------
+
+    private static List<String> nmNames(double... nm) {
+        List<String> out = new ArrayList<>();
+        for (double v : nm) {
+            out.add(String.format(java.util.Locale.ROOT, "%.0f nm", v));
+        }
+        return out;
+    }
+
+    private static final double[] WL4 = {500, 520, 540, 560};
+
+    /** A readable 4-channel UINT16 image, 1000 x 1000, 0.2 um, one plane, no saturation. */
+    private static Facts image(String name) {
+        return new Facts(name);
+    }
+
+    private static final class Facts {
+        String name;
+        int width = 1000;
+        int height = 1000;
+        List<String> names = nmNames(WL4);
+        double[] wl = WL4.clone();
+        String type = "UINT16";
+        int bits = 16;
+        Double px = 0.2;
+        int z = 1;
+        int t = 1;
+        boolean rgb = false;
+        Double sat = 0.0;
+        List<String> satChannels = List.of();
+        String error = null;
+
+        Facts(String name) {
+            this.name = name;
+        }
+
+        Facts channels(List<String> names, double[] wl) {
+            this.names = names;
+            this.wl = wl;
+            return this;
+        }
+
+        ImageFacts build() {
+            return new ImageFacts(
+                    name,
+                    "id-" + name,
+                    width,
+                    height,
+                    names.size(),
+                    names,
+                    wl,
+                    wl == null ? null : "channel_names",
+                    type,
+                    bits,
+                    px,
+                    z,
+                    t,
+                    rgb,
+                    sat,
+                    satChannels,
+                    error);
+        }
+    }
+
+    private ReferenceSet refs(String file, double[][] values, double[] wl, double[][] bands, Map<String, Object> image)
+            throws IOException {
+        Map<String, Object> root = new LinkedHashMap<>();
+        root.put("format", "lumic-spectrum-collection");
+        root.put("version", 1);
+        root.put("values", Map.of("dtype", "<f8", "data", values));
+        root.put("wavelengths_nm", wl == null ? null : Map.of("dtype", "<f8", "data", wl));
+        root.put("detection_bands_nm", bands == null ? null : Map.of("dtype", "<f8", "data", bands));
+        List<Map<String, Object>> comps = new ArrayList<>();
+        for (int i = 0; i < values.length; i++) {
+            Map<String, Object> c = new LinkedHashMap<>();
+            c.put("name", "C" + (i + 1));
+            c.put("provenance", Map.of());
+            comps.add(c);
+        }
+        root.put("components", comps);
+        root.put("provenance", image == null ? Map.of() : Map.of("image", image));
+        Path p = tmp.resolve(file);
+        Files.writeString(p, GSON.toJson(root), StandardCharsets.UTF_8);
+        return ReferenceSet.read(p);
+    }
+
+    /** Two components on the 4 channels of {@link #image}, wavelengths known, no bands. */
+    private ReferenceSet refs4() throws IOException {
+        return refs("refs4.json", new double[][] {{1, 2, 3, 4}, {4, 3, 2, 1}}, WL4, null, null);
+    }
+
+    private static PreflightReport check(ReferenceSet refs, Facts... images) {
+        return check(refs, Preflight.Options.defaults(), images);
+    }
+
+    private static PreflightReport check(ReferenceSet refs, Preflight.Options opts, Facts... images) {
+        List<ImageFacts> list = new ArrayList<>();
+        for (Facts f : images) {
+            list.add(f.build());
+        }
+        return Preflight.check(list, refs, opts);
+    }
+
+    private static Set<String> codes(PreflightReport r) {
+        return r.rows().stream().map(PreflightReport.Row::code).collect(Collectors.toSet());
+    }
+
+    private static PreflightReport.Row only(PreflightReport r, String code) {
+        List<PreflightReport.Row> rows = r.rows(code);
+        assertEquals(1, rows.size(), () -> code + " rows in:\n" + r.toText());
+        return rows.get(0);
+    }
+
+    // ---------- clean ----------
+
+    @Test
+    void matchingImagesPassEveryCheck() throws IOException {
+        PreflightReport r = check(refs4(), image("a"), image("b"));
+        assertEquals(List.of(), r.rows(), r.toText());
+        assertEquals(List.of("a", "b"), r.imagesToRun());
+        assertEquals("[OK] 2 images pass every check.", r.toText());
+    }
+
+    // ---------- errors ----------
+
+    @Test
+    void e1RgbImageIsRefused() throws IOException {
+        Facts rgb = image("photo");
+        rgb.rgb = true;
+        rgb.names = List.of("Red", "Green", "Blue");
+        rgb.wl = null;
+        PreflightReport r = check(refs4(), rgb, image("ok"));
+        PreflightReport.Row row = only(r, "E1");
+        assertEquals(Severity.ERROR, row.severity());
+        assertEquals("photo: RGB image. Unmixing needs one channel per detector band.", row.message());
+        assertEquals(List.of("ok"), r.imagesToRun());
+    }
+
+    @Test
+    void e2SingleChannelIsRefused() throws IOException {
+        Facts one = image("mono").channels(List.of("DAPI"), null);
+        PreflightReport r = check(refs4(), one);
+        assertEquals(Severity.ERROR, only(r, "E2").severity());
+        assertTrue(
+                only(r, "E2").message().startsWith("mono: 1 channel."),
+                only(r, "E2").message());
+        assertTrue(r.isRefused("mono"));
+    }
+
+    @Test
+    void e3ChannelCountMismatchRefusesOnlyThatImage() throws IOException {
+        Facts three = image("img7").channels(nmNames(500, 520, 540), new double[] {500, 520, 540});
+        PreflightReport r = check(refs4(), image("a"), three, image("b"));
+        PreflightReport.Row row = only(r, "E3");
+        assertEquals("img7", row.image());
+        assertEquals(
+                "img7: the image has 3 channels but the reference set has 4. References must have the same "
+                        + "channels, in the same order, as the image.",
+                row.message());
+        assertEquals(List.of("a", "b"), r.imagesToRun());
+        assertEquals(List.of("img7"), r.refusedImages());
+    }
+
+    @Test
+    void e4UnreadableReferencesRefuseEveryImage() {
+        PreflightReport r = Preflight.checkUnreadableReferences(
+                List.of(image("a").build(), image("b").build()),
+                "bad.json",
+                "expected a complete LUMIC spectrum collection JSON object",
+                Preflight.Options.defaults());
+        PreflightReport.Row row = only(r, "E4");
+        assertEquals(null, row.image());
+        assertEquals(
+                "Could not read the reference set bad.json: expected a complete LUMIC spectrum collection JSON "
+                        + "object. Is it a LUMIC reference file?",
+                row.message());
+        assertEquals(List.of(), r.imagesToRun());
+    }
+
+    @Test
+    void e4AllZeroComponentRefusesEveryImage() throws IOException {
+        ReferenceSet z = refs("z.json", new double[][] {{1, 2, 3, 4}, {0, 0, 0, 0}}, WL4, null, null);
+        PreflightReport r = check(z, image("a"));
+        assertEquals(
+                "Component C2 is all zeros. Remove it or measure it again.",
+                only(r, "E4").message());
+        assertTrue(r.isRefused("a"));
+    }
+
+    @Test
+    void e4MoreComponentsThanChannelsRefusesEveryImage() throws IOException {
+        ReferenceSet k5 = refs(
+                "k5.json",
+                new double[][] {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}, {1, 1, 1, 1}},
+                WL4,
+                null,
+                null);
+        PreflightReport r = check(k5, image("a"));
+        assertEquals(
+                "The reference set has 5 components but the images have only 4 channels. Use at most 4 components.",
+                only(r, "E4").message());
+        assertTrue(r.isRefused("a"));
+    }
+
+    @Test
+    void e5UnreadableImageIsRefused() throws IOException {
+        Facts gone = image("gone");
+        gone.error = "File not found";
+        PreflightReport r = check(refs4(), gone, image("a"));
+        assertEquals(
+                "gone: the image could not be read (File not found).",
+                only(r, "E5").message());
+        assertEquals(List.of("a"), r.imagesToRun());
+    }
+
+    @Test
+    void e5NotEnoughDiskCountsEarlierOutputs() throws IOException {
+        // each image needs 2 x 1000 x 1000 x (2+1) x 4 bytes = 24 MB for the run, 12 MB kept
+        long free = 30L * 1000 * 1000;
+        PreflightReport r = check(refs4(), new Preflight.Options("all", free, null), image("a"), image("b"));
+        PreflightReport.Row row = only(r, "E5");
+        assertEquals("b", row.image());
+        assertTrue(
+                row.message().startsWith("Not enough disk space for b: needs about 0.02 GB, 0.02 GB free"),
+                row.message());
+        assertEquals(List.of("a"), r.imagesToRun());
+    }
+
+    @Test
+    void e5DiskCountsEveryPlane() throws IOException {
+        Facts stack = image("stack");
+        stack.z = 10;
+        long free = 100L * 1000 * 1000; // 10 planes need 240 MB
+        assertEquals(
+                1,
+                check(refs4(), new Preflight.Options("all", free, null), stack)
+                        .rows("E5")
+                        .size());
+        assertEquals(
+                0,
+                check(refs4(), new Preflight.Options("current", free, null), stack)
+                        .rows("E5")
+                        .size());
+    }
+
+    @Test
+    void e6OutputPathTooLong() throws IOException {
+        UnmixingPaths deep = UnmixingPaths.forFolder(tmp.resolve("p".repeat(200)));
+        PreflightReport r = check(refs4(), new Preflight.Options("all", -1, deep), image("a"));
+        PreflightReport.Row row = only(r, "E6");
+        assertTrue(row.message().startsWith("a: the output file path would be "), row.message());
+        PreflightReport ok = check(refs4(), new Preflight.Options("all", -1, UnmixingPaths.forFolder(tmp)), image("a"));
+        assertEquals(0, ok.rows("E6").size());
+    }
+
+    // ---------- warnings ----------
+
+    @Test
+    void w1WavelengthOffByMoreThanFiveNmWithoutBands() throws IOException {
+        Facts shifted = image("shifted").channels(nmNames(500, 520, 560, 580), new double[] {500, 520, 560, 580});
+        PreflightReport r = check(refs4(), shifted);
+        PreflightReport.Row row = only(r, "W1");
+        assertEquals(
+                "shifted: channel 3 (560 nm) is centered at 560 nm; the reference expects 540 nm. "
+                        + "2 channels differ.",
+                row.message());
+        Facts close = image("close").channels(nmNames(500, 520, 544, 560), new double[] {500, 520, 544, 560});
+        assertEquals(0, check(refs4(), close).rows("W1").size());
+    }
+
+    @Test
+    void w1UsesHalfTheDetectionBand() throws IOException {
+        double[][] bands = {{490, 510}, {510, 530}, {530, 550}, {550, 570}}; // half band 10 nm
+        ReferenceSet banded = refs("banded.json", new double[][] {{1, 2, 3, 4}, {4, 3, 2, 1}}, WL4, bands, null);
+        Facts eight = image("eight").channels(nmNames(500, 520, 548, 560), new double[] {500, 520, 548, 560});
+        assertEquals(0, check(banded, eight).rows("W1").size());
+        Facts twelve = image("twelve").channels(nmNames(500, 520, 552, 560), new double[] {500, 520, 552, 560});
+        assertEquals(1, check(banded, twelve).rows("W1").size());
+    }
+
+    @Test
+    void w2ChannelNamesDifferFromThoseRecordedInTheReferences() throws IOException {
+        ReferenceSet recorded = refs(
+                "rec.json",
+                new double[][] {{1, 2, 3, 4}, {4, 3, 2, 1}},
+                WL4,
+                null,
+                Map.of("channel_names", List.of("A", "B", "C", "D")));
+        PreflightReport r = check(recorded, image("x"));
+        PreflightReport.Row row = only(r, "W2");
+        assertEquals(Severity.WARNING, row.severity());
+        assertEquals(
+                "x: channel names differ from the image the reference set was measured on "
+                        + "(channel 1: 500 nm here, A there).",
+                row.message());
+        assertFalse(r.isRefused("x"));
+    }
+
+    @Test
+    void w3NamesOrOrderDifferFromMostImages() throws IOException {
+        Facts swapped = image("swapped").channels(nmNames(500, 520, 540, 560), WL4.clone());
+        swapped.names = List.of("500 nm", "540 nm", "520 nm", "560 nm");
+        PreflightReport r = check(refs4(), image("a"), swapped, image("b"));
+        PreflightReport.Row row = only(r, "W3");
+        assertEquals("swapped", row.image());
+        assertEquals(
+                "swapped: channel names or order differ from most images (channel 2: 540 nm here, 520 nm in most).",
+                row.message());
+    }
+
+    @Test
+    void w4MissingPixelSize() throws IOException {
+        Facts none = image("nopx");
+        none.px = null;
+        assertEquals("nopx: no pixel size.", only(check(refs4(), none), "W4").message());
+    }
+
+    @Test
+    void w4PixelSizeDiffersFromMostImages() throws IOException {
+        Facts big = image("big");
+        big.px = 0.21; // 5 %
+        Facts near = image("near");
+        near.px = 0.203; // 1.5 %
+        PreflightReport r = check(refs4(), image("a"), big, near, image("b"));
+        PreflightReport.Row row = only(r, "W4");
+        assertEquals(
+                "big: pixel size 0.21 um differs from most images (0.2 um). Unmixing is per pixel; "
+                        + "this matters later for cell sizes.",
+                row.message());
+    }
+
+    @Test
+    void w5BitDepthDiffersFromMostImages() throws IOException {
+        Facts eight = image("eight");
+        eight.type = "UINT8";
+        eight.bits = 8;
+        PreflightReport r = check(refs4(), image("a"), eight, image("b"));
+        assertEquals("eight: 8 bit; most images are 16 bit.", only(r, "W5").message());
+    }
+
+    @Test
+    void w5PixelTypeDiffersFromTheReferenceSource() throws IOException {
+        ReferenceSet recorded = refs(
+                "rec8.json", new double[][] {{1, 2, 3, 4}, {4, 3, 2, 1}}, WL4, null, Map.of("pixel_type", "UINT8"));
+        PreflightReport r = check(recorded, image("a"));
+        assertEquals(
+                "a: UINT16 pixels; the reference set was measured on UINT8 pixels.",
+                only(r, "W5").message());
+    }
+
+    @Test
+    void w6SaturationAboveOneInAThousand() throws IOException {
+        Facts hot = image("hot");
+        hot.sat = 0.0025;
+        hot.satChannels = List.of("520 nm", "540 nm");
+        PreflightReport.Row row = only(check(refs4(), hot), "W6");
+        assertEquals(
+                "hot: 0.25 % of sampled pixels are at the maximum value (channels 520 nm, 540 nm). Saturated "
+                        + "pixels do not follow the linear model, so their abundances are wrong.",
+                row.message());
+        Facts warm = image("warm");
+        warm.sat = 0.0009;
+        warm.satChannels = List.of("520 nm");
+        assertEquals(0, check(refs4(), warm).rows("W6").size());
+    }
+
+    // ---------- notes ----------
+
+    @Test
+    void i1WavelengthsUnknownForTheImage() throws IOException {
+        Facts plain = image("plain").channels(List.of("C1", "C2", "C3", "C4"), null);
+        PreflightReport r = check(refs4(), plain);
+        PreflightReport.Row row = only(r, "I1");
+        assertEquals(Severity.INFO, row.severity());
+        assertEquals("Wavelengths unknown for plain; only the channel count was checked.", row.message());
+        assertEquals(0, r.rows("W1").size());
+    }
+
+    @Test
+    void i1WavelengthsUnknownForTheReferences() throws IOException {
+        ReferenceSet noWl = refs("nowl.json", new double[][] {{1, 2, 3, 4}, {4, 3, 2, 1}}, null, null, null);
+        PreflightReport r = check(noWl, image("a"), image("b"));
+        PreflightReport.Row row = only(r, "I1");
+        assertEquals(null, row.image());
+        assertEquals("Wavelengths unknown for the reference set; only the channel count was checked.", row.message());
+        assertEquals(List.of("a", "b"), r.imagesToRun());
+    }
+
+    @Test
+    void i2SeveralPlanes() throws IOException {
+        Facts stack = image("stack");
+        stack.z = 5;
+        stack.t = 2;
+        assertEquals(
+                "stack has 5 z-slices and 2 time points; every plane is unmixed.",
+                only(check(refs4(), stack), "I2").message());
+        assertEquals(
+                "stack has 5 z-slices and 2 time points; only the current plane is unmixed.",
+                only(check(refs4(), new Preflight.Options("current", -1, null), stack), "I2")
+                        .message());
+    }
+
+    @Test
+    void i3MoreThanSixComponents() throws IOException {
+        double[] wl8 = {500, 510, 520, 530, 540, 550, 560, 570};
+        double[][] eye7 = new double[7][8];
+        for (int i = 0; i < 7; i++) {
+            eye7[i][i] = 1;
+        }
+        ReferenceSet k7 = refs("k7.json", eye7, wl8, null, null);
+        Facts f = image("eight").channels(nmNames(wl8), wl8.clone());
+        PreflightReport r = check(k7, f);
+        PreflightReport.Row row = only(r, "I3");
+        assertEquals(
+                "7 components: more than six components uses LUMIC's slower solver; expect several times longer "
+                        + "runs. More Python processes help.",
+                row.message());
+        assertEquals(List.of("eight"), r.imagesToRun());
+    }
+
+    // ---------- report ----------
+
+    @Test
+    void recordRowsUseLowercaseSeverity() throws IOException {
+        Facts three = image("img7").channels(nmNames(500, 520, 540), new double[] {500, 520, 540});
+        List<Map<String, Object>> rec = check(refs4(), three).toRecord();
+        assertEquals("error", rec.get(0).get("severity"));
+        assertEquals("E3", rec.get(0).get("code"));
+        assertEquals("img7", rec.get(0).get("image"));
+    }
+}
