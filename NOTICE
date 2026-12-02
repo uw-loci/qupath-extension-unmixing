@@ -23,3 +23,18 @@ LUMIC (Linear Unmixing for Microscopy) 0.1.0
 
 Appose (https://github.com/apposed/appose), BSD 2-Clause license, is bundled in
 the extension jar and runs the Python environment.
+
+FPbase (https://www.fpbase.org)
+  Fluorescent protein and dye spectra database. LUMIC's bundled emission curves
+  (EBFP2, EGFP, mCherry, mNeptune) come from FPbase, and the extension can
+  download further emission curves from FPbase when the user asks for them
+  (only the spectrum ID is sent). Downloaded curves are cached on the user's
+  computer and are not part of this repository.
+  Cite: Lambert TJ. FPbase: a community-editable fluorescent protein database.
+        Nature Methods 16, 277-278 (2019). https://doi.org/10.1038/s41592-019-0352-8
+  FPbase asks users to attribute the original authors of each spectrum; each
+  protein's FPbase page names its primary reference.
+
+ui/PythonConsoleWindow.java is adapted from the Python console of
+qupath-extension-fiber-analysis (Apache License 2.0); its file header records
+the provenance.

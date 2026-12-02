@@ -30,3 +30,15 @@ preferred-citation:
       given-names: Rafael
       affiliation: "University of Gothenburg, The Sahlgrenska Academy"
       orcid: "https://orcid.org/0000-0003-2325-6407"
+references:
+  - type: article
+    title: "FPbase: a community-editable fluorescent protein database"
+    authors:
+      - family-names: Lambert
+        given-names: Talley J.
+    journal: "Nature Methods"
+    volume: 16
+    start: 277
+    end: 278
+    year: 2019
+    doi: "10.1038/s41592-019-0352-8"
