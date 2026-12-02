@@ -12,15 +12,18 @@ package qupath.ext.unmixing.analysis;
 import java.awt.geom.Area;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -30,11 +33,13 @@ import qupath.ext.unmixing.LumicCredits;
 import qupath.ext.unmixing.check.ImageFacts;
 import qupath.ext.unmixing.check.Preflight;
 import qupath.ext.unmixing.check.PreflightReport;
+import qupath.ext.unmixing.preferences.UnmixingPreferences;
 import qupath.ext.unmixing.run.RunLog;
 import qupath.ext.unmixing.run.RunRecord;
 import qupath.ext.unmixing.run.ScriptTemplates;
 import qupath.ext.unmixing.run.UnmixingPaths;
 import qupath.ext.unmixing.service.ApposeSupport;
+import qupath.ext.unmixing.service.WorkerSizing;
 import qupath.ext.unmixing.spectra.ReferenceSet;
 import qupath.lib.common.GeneralTools;
 import qupath.lib.images.ImageData;
@@ -42,20 +47,23 @@ import qupath.lib.images.servers.ImageServer;
 import qupath.lib.images.servers.ImageServers;
 import qupath.lib.images.writers.ome.OMEPyramidWriter;
 import qupath.lib.objects.PathObject;
+import qupath.lib.plugins.workflow.DefaultScriptableWorkflowStep;
 import qupath.lib.projects.Project;
 import qupath.lib.projects.ProjectImageEntry;
 import qupath.lib.regions.ImageRegion;
 import qupath.lib.roi.interfaces.ROI;
 
 /**
- * Unmixes one image: data check, pass 1 (level 0 computed tile by tile into a temporary
- * OME-TIFF, channels interleaved so each tile is computed once), pass 2 (the pyramid, built from
- * that file), the project entry, and the run folder ({@code run.json}, {@code run.txt}, {@code
+ * Unmixes one or more images under one run ID: one data check over all of them, then for each
+ * image pass 1 (level 0 computed tile by tile into a temporary OME-TIFF, channels interleaved
+ * so each tile is computed once), pass 2 (the pyramid, built from that file), the project entry
+ * and a workflow step; finally the run folder ({@code run.json}, {@code run.txt}, {@code
  * run.log}, {@code references.json}, {@code rerun.groovy}, a row in {@code index.tsv}).
  *
- * <p>{@link #cancel()} stops the run: the busy Python processes are restarted (LUMIC cannot be
- * interrupted), the writer is interrupted, the temporary and partial files are deleted and the
- * record says {@code canceled}.
+ * <p>Refused images and earlier outputs are skipped with their reason; a failing image is
+ * recorded and the next one runs. {@link #cancel()} restarts the busy Python processes (LUMIC
+ * cannot be interrupted), interrupts the writer, deletes the temporary and partial files, and
+ * leaves the images not yet run as {@code canceled}.
  */
 public final class UnmixImageJob {
 
@@ -63,6 +71,9 @@ public final class UnmixImageJob {
 
     /** Run IDs whose temporary files are in use in this QuPath. */
     private static final Set<String> ACTIVE = ConcurrentHashMap.newKeySet();
+
+    /** Name of the workflow step added to each unmixed image. */
+    public static final String WORKFLOW_STEP_NAME = "Spectral unmixing (LUMIC)";
 
     /** Where the tiles are solved; the production engine is the Python pool. */
     public interface Engine {
@@ -86,9 +97,32 @@ public final class UnmixImageJob {
         String lumicVersion();
     }
 
+    /**
+     * One image to unmix.
+     *
+     * @param entry the project entry, or null for an image opened outside a project
+     * @param imageData the open image data, or null to read it from {@code entry} (it is then saved
+     *     with the workflow step or measurements, and closed)
+     * @param regionAnnotations the region for {@code region = "annotations"} without a class, else null
+     */
+    public record Target(
+            ProjectImageEntry<BufferedImage> entry,
+            ImageData<BufferedImage> imageData,
+            List<PathObject> regionAnnotations) {
+
+        /** @return the image name users see */
+        public String name() {
+            if (entry != null) {
+                return entry.getImageName();
+            }
+            String n = imageData.getServer().getMetadata().getName();
+            return n == null || n.isBlank() ? "image" : n;
+        }
+    }
+
     /** Steps shown to users, in order. */
     public enum Step {
-        CHECKING("Checking the image"),
+        CHECKING("Checking the images"),
         STARTING("Starting Python"),
         UNMIXING("Reading and unmixing tiles"),
         PYRAMID("Writing the image pyramid"),
@@ -113,23 +147,42 @@ public final class UnmixImageJob {
      * A snapshot for a progress display.
      *
      * @param step current step
-     * @param tilesDone tiles computed
-     * @param tilesTotal level-0 tiles, 0 before pass 1
+     * @param imageIndex 1-based index of the image in progress, 0 before the first
+     * @param imageCount images in the run
+     * @param imageName the image in progress, or null
+     * @param tilesDone tiles computed for this image
+     * @param tilesTotal this image's level-0 tiles, 0 before pass 1
+     * @param imageElapsedMs time on this image
      * @param elapsedMs time since the run started
      * @param workers Python processes in use
      * @param outputFile the file being written, or null
+     * @param done images finished
+     * @param failed images that failed
+     * @param skipped images skipped (refused or earlier outputs)
      */
-    public record Progress(Step step, long tilesDone, long tilesTotal, long elapsedMs, int workers, Path outputFile) {}
+    public record Progress(
+            Step step,
+            int imageIndex,
+            int imageCount,
+            String imageName,
+            long tilesDone,
+            long tilesTotal,
+            long imageElapsedMs,
+            long elapsedMs,
+            int workers,
+            Path outputFile,
+            int done,
+            int failed,
+            int skipped) {}
 
     private final Project<BufferedImage> project;
-    private final ProjectImageEntry<BufferedImage> entry;
-    private final ImageData<BufferedImage> imageData;
+    private final List<Target> targets;
     private final ReferenceSet refs;
     private final UnmixingSettings settings;
-    private final List<PathObject> regionAnnotations;
     private final Engine engine;
     private final UnmixingPaths paths;
     private final String runId;
+    private final String refsName;
     private final long startNanos = System.nanoTime();
 
     private volatile boolean canceled;
@@ -140,44 +193,57 @@ public final class UnmixImageJob {
     private volatile int workers;
     private volatile Path outputFile;
     private volatile PreflightReport report;
-    private volatile ImageRegion outputBounds;
+    private volatile int imageIndex;
+    private volatile String imageName;
+    private volatile long imageStartNanos;
+    private volatile int doneCount;
+    private volatile int failedCount;
+    private volatile int skippedCount;
+    private final List<UnmixedImageServer> servers = new ArrayList<>(); // guarded by itself
 
     /**
-     * @param project the project, or null for an image opened outside a project
-     * @param entry the source entry, or null without a project
-     * @param imageData the source image (its hierarchy gives the region and the annotations)
+     * @param project the project, or null for one image opened outside a project
+     * @param targets images, in order
      * @param refs the reference set
      * @param settings run settings
-     * @param regionAnnotations area annotations for {@code region = "annotations"}; ignored otherwise
      * @param engine where tiles are solved
      */
     public UnmixImageJob(
             Project<BufferedImage> project,
-            ProjectImageEntry<BufferedImage> entry,
-            ImageData<BufferedImage> imageData,
+            List<Target> targets,
             ReferenceSet refs,
             UnmixingSettings settings,
-            List<PathObject> regionAnnotations,
-            Engine engine)
-            throws IOException {
+            Engine engine) {
+        if (targets == null || targets.isEmpty()) {
+            throw new IllegalArgumentException("No images to unmix.");
+        }
+        if (project == null && targets.size() > 1) {
+            throw new IllegalArgumentException("Several images need a project.");
+        }
         this.project = project;
-        this.entry = entry;
-        this.imageData = imageData;
+        this.targets = List.copyOf(targets);
         this.refs = refs;
         this.settings = settings;
-        this.regionAnnotations = regionAnnotations == null ? List.of() : List.copyOf(regionAnnotations);
         this.engine = engine;
-        this.paths =
-                project != null ? UnmixingPaths.forProject(project) : UnmixingPaths.forFolder(imageFolder(imageData));
-        this.runId = UnmixingPaths.newRunId(
-                LocalDateTime.now(),
-                settings.hash(refs.sha256(), imageData.getServer().getPath()));
-        if ("annotations".equals(settings.region()) && this.regionAnnotations.isEmpty()) {
-            throw new IllegalArgumentException("Select at least one area annotation, or choose Whole image.");
-        }
-        for (PathObject a : this.regionAnnotations) {
-            if (a.getROI() == null || !a.getROI().isArea()) {
-                throw new IllegalArgumentException("Region annotations must be areas: " + a.getDisplayedName());
+        Target first = this.targets.get(0);
+        this.paths = project != null
+                ? UnmixingPaths.forProject(project)
+                : UnmixingPaths.forFolder(imageFolder(first.imageData()));
+        this.runId = UnmixingPaths.newRunId(LocalDateTime.now(), settings.hash(refs.sha256(), first.name()));
+        this.refsName = referenceSetName(refs, paths);
+        if ("annotations".equals(settings.region()) && !settings.regionByClass()) {
+            if (this.targets.size() > 1) {
+                throw new IllegalArgumentException(
+                        "For several images, the region must be the annotations of a class (regionClass).");
+            }
+            List<PathObject> region = first.regionAnnotations();
+            if (region == null || region.isEmpty()) {
+                throw new IllegalArgumentException("Select at least one area annotation, or choose Whole image.");
+            }
+            for (PathObject a : region) {
+                if (a.getROI() == null || !a.getROI().isArea()) {
+                    throw new IllegalArgumentException("Region annotations must be areas: " + a.getDisplayedName());
+                }
             }
         }
     }
@@ -192,26 +258,46 @@ public final class UnmixImageJob {
         return paths;
     }
 
-    /** @return the data check, once the run has checked the image */
+    /** @return the data check, once the run has checked the images */
     public PreflightReport report() {
         return report;
+    }
+
+    /** @return the images, in run order */
+    public List<Target> targets() {
+        return targets;
     }
 
     /** @return progress for display */
     public Progress progress() {
         UnmixedImageServer s = server;
+        long now = System.nanoTime();
         return new Progress(
                 step,
+                imageIndex,
+                targets.size(),
+                imageName,
                 s == null ? 0 : s.tilesComputed(),
                 s == null ? 0 : s.tileCount(),
-                (System.nanoTime() - startNanos) / 1_000_000,
+                imageStartNanos == 0 ? 0 : (now - imageStartNanos) / 1_000_000,
+                (now - startNanos) / 1_000_000,
                 workers,
-                outputFile);
+                outputFile,
+                doneCount,
+                failedCount,
+                skippedCount);
     }
 
-    /** @return the server of pass 1 (for tests and progress), or null before it */
+    /** @return the pass-1 server of the last image started (for tests and progress), or null */
     public UnmixedImageServer server() {
         return server;
+    }
+
+    /** @return every pass-1 server of this run, in order */
+    public List<UnmixedImageServer> servers() {
+        synchronized (servers) {
+            return List.copyOf(servers);
+        }
     }
 
     /** @return true once {@link #cancel()} was called */
@@ -221,8 +307,8 @@ public final class UnmixImageJob {
 
     /**
      * Stops the run. Python processes busy with this run's tiles are restarted, the writer is
-     * interrupted, and the run ends with status {@code canceled}. Once the output is being added
-     * to the project the run finishes instead.
+     * interrupted, and the run ends with status {@code canceled}. An image already being added
+     * to the project is finished first.
      */
     public void cancel() {
         if (canceled) {
@@ -244,18 +330,16 @@ public final class UnmixImageJob {
     /**
      * Runs the job on the calling thread.
      *
-     * @return the outcome; refused, canceled and failed runs are recorded before this returns
-     * @throws IOException if the run failed (the record says why)
+     * @return what happened to each image; refused, failed and canceled images are recorded
+     * @throws IOException if the run could not start (folders, references, Python)
      */
-    public UnmixOutcome run() throws IOException {
+    public BatchOutcome run() throws IOException {
         runThread = Thread.currentThread();
         ACTIVE.add(runId);
         RunRecord record = RunRecord.start(runId, RunRecord.KIND_UNMIX, settings.trigger());
-        RunRecord.ImageResult result = new RunRecord.ImageResult();
-        record.images.add(result);
+        List<UnmixOutcome> outcomes = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
         RunLog log = null;
-        Path temp = paths.tempRun(runId);
         try {
             paths.createFolders();
             clearStaleTemp(paths);
@@ -265,110 +349,193 @@ public final class UnmixImageJob {
             writeRerun();
             record.outputs.rerunScript = paths.relative(paths.rerunScript(runId));
 
-            ImageServer<BufferedImage> source = imageData.getServer();
-            String imageName = imageName();
-            fillImage(result, source, imageName);
-            log.event(
-                    "Image %s: %d x %d, %d channels; references %s (%s)",
-                    imageName, source.getWidth(), source.getHeight(), source.nChannels(), refs.name(), refs.sha256());
-
-            // Data check.
-            ImageFacts facts = ImageFacts.read(imageName, entry == null ? null : entry.getID(), source, true);
-            report = Preflight.check(
-                    List.of(facts), refs, new Preflight.Options(settings.planes(), paths.freeBytes(), paths));
+            // Data check over every image at once (W3-W5 compare an image with the others).
+            List<RunRecord.ImageResult> results = new ArrayList<>();
+            List<ImageFacts> facts = new ArrayList<>();
+            List<Boolean> isOutput = new ArrayList<>();
+            for (Target t : targets) {
+                RunRecord.ImageResult r = new RunRecord.ImageResult();
+                r.sourceName = t.name();
+                r.sourceEntryId = t.entry() == null ? null : t.entry().getID();
+                record.images.add(r);
+                results.add(r);
+                boolean output = UnmixedEntry.isOutput(t.entry());
+                isOutput.add(output);
+                if (!output) {
+                    ImageFacts f = readFacts(t);
+                    fillImage(r, f, t);
+                    facts.add(f);
+                }
+            }
+            report = Preflight.check(facts, refs, new Preflight.Options(settings.planes(), paths.freeBytes(), paths));
             record.setPreflight(report);
-            report.rows().forEach(r -> {
-                if (r.severity() == PreflightReport.Severity.WARNING) {
-                    warnings.add(r.toText());
+            report.rows().forEach(row -> {
+                if (row.severity() == PreflightReport.Severity.WARNING) {
+                    warnings.add(row.toText());
                 }
             });
-            log.event("Data check:%n%s", report.toText());
-            if (report.isRefused(imageName)) {
-                String why = refusal(report, imageName);
-                result.status = RunRecord.STATUS_SKIPPED;
-                result.message = why;
-                return finish(
-                        record, log, RunRecord.STATUS_FAILED, result, warnings, "Refused by the data check: " + why);
-            }
-            if (settings.failOnWarnings() && !warnings.isEmpty()) {
-                result.status = RunRecord.STATUS_SKIPPED;
-                result.message = "stopped on data-check warnings (failOnWarnings)";
-                return finish(record, log, RunRecord.STATUS_FAILED, result, warnings, result.message);
+            log.event("Data check of %d image(s):%n%s", facts.size(), report.toText());
+            List<Integer> toRun = new ArrayList<>();
+            for (int i = 0; i < targets.size(); i++) {
+                RunRecord.ImageResult r = results.get(i);
+                if (isOutput.get(i)) {
+                    skip(r, "an unmixed image; it is not unmixed again");
+                } else if (report.isRefused(r.sourceName)) {
+                    skip(r, "refused by the data check: " + refusal(report, r.sourceName));
+                } else if (settings.failOnWarnings() && !warnings.isEmpty()) {
+                    skip(r, "stopped on data-check warnings (failOnWarnings)");
+                } else {
+                    toRun.add(i);
+                }
             }
             checkCanceled();
 
-            step = Step.STARTING;
-            int wanted = Math.max(1, record.settings.workers);
-            workers = engine.start(wanted);
-            record.settings.workers = workers;
-            log.event("Python processes: %d (wanted %d), LUMIC %s", workers, wanted, engine.lumicVersion());
-            checkCanceled();
+            if (!toRun.isEmpty()) {
+                step = Step.STARTING;
+                int wanted = Math.max(1, record.settings.workers);
+                workers = engine.start(wanted);
+                record.settings.workers = workers;
+                log.event("Python processes: %d (wanted %d), LUMIC %s", workers, wanted, engine.lumicVersion());
+            }
 
-            if ("measurements".equals(settings.output())) {
-                return measure(record, log, result, warnings);
+            for (int i = 0; i < targets.size(); i++) {
+                RunRecord.ImageResult r = results.get(i);
+                if (!toRun.contains(i)) {
+                    continue;
+                }
+                if (canceled) {
+                    r.status = RunRecord.STATUS_CANCELED;
+                    r.message = "not run: the run was stopped";
+                    continue;
+                }
+                imageIndex = i + 1;
+                runOne(targets.get(i), r, record, log);
             }
-            return unmixToImage(record, log, result, warnings, source, temp);
-        } catch (RuntimeException | IOException e) {
-            if (!canceled) {
-                Thread.interrupted();
-                deleteQuietly(temp);
-                deleteFileQuietly(outputFile);
-                String why = e.getMessage() == null ? e.toString() : e.getMessage();
-                logger.error("Run {} failed: {}", runId, why, e);
-                result.status = RunRecord.STATUS_FAILED;
-                result.message = why;
-                result.outputFile = null;
-                finish(record, log, RunRecord.STATUS_FAILED, result, warnings, why);
-                throw e instanceof IOException io ? io : new IOException(why, e);
+        } catch (CanceledException e) {
+            Thread.interrupted();
+        } catch (IOException | RuntimeException e) {
+            Thread.interrupted();
+            String why = e.getMessage() == null ? e.toString() : e.getMessage();
+            logger.error("Run {} failed: {}", runId, why, e);
+            for (RunRecord.ImageResult r : record.images) {
+                if (r.status == null) {
+                    r.status = RunRecord.STATUS_FAILED;
+                    r.message = why;
+                }
             }
-            Thread.interrupted(); // file and record writes below must not see the interrupt
-            deleteQuietly(temp);
-            deleteFileQuietly(outputFile);
-            result.status = RunRecord.STATUS_CANCELED;
-            result.message = "Stopped by you.";
-            result.outputFile = null;
-            return finish(record, log, RunRecord.STATUS_CANCELED, result, warnings, "Stopped by you.");
+            finish(record, log, RunRecord.STATUS_FAILED, outcomes, warnings, why);
+            throw e instanceof IOException io ? io : new IOException(why, e);
         } finally {
             ACTIVE.remove(runId);
             runThread = null;
             engine.finish();
         }
+        for (RunRecord.ImageResult r : record.images) {
+            if (r.status == null) {
+                r.status = RunRecord.STATUS_CANCELED;
+                r.message = "not run: the run was stopped";
+            }
+        }
+        return finish(record, log, runStatus(record), outcomes, warnings, null);
     }
 
-    private UnmixOutcome unmixToImage(
-            RunRecord record,
-            RunLog log,
+    /** Unmixes one image; a failure is recorded on the image, a cancel ends the run. */
+    private void runOne(Target t, RunRecord.ImageResult r, RunRecord record, RunLog log) {
+        imageName = t.name();
+        imageStartNanos = System.nanoTime();
+        server = null;
+        outputFile = null;
+        Path temp = paths.tempRun(runId);
+        ImageData<BufferedImage> data = t.imageData();
+        boolean opened = false;
+        try {
+            if (data == null) {
+                data = t.entry().readImageData();
+                opened = true;
+            }
+            List<PathObject> region = regionFor(t, data);
+            if ("measurements".equals(settings.output())) {
+                measure(data, region, r, log);
+            } else {
+                unmixToImage(t, data, region, r, record, temp, log);
+            }
+            if (opened) {
+                t.entry().saveImageData(data);
+            }
+            doneCount++;
+        } catch (CanceledException e) {
+            Thread.interrupted(); // file and record writes below must not see the interrupt
+            deleteQuietly(temp);
+            deleteFileQuietly(outputFile);
+            r.status = RunRecord.STATUS_CANCELED;
+            r.message = "Stopped by you.";
+            r.outputFile = null;
+            log.event("%s: stopped by the user", t.name());
+            throw e;
+        } catch (IOException | RuntimeException e) {
+            if (canceled) {
+                Thread.interrupted();
+                deleteQuietly(temp);
+                deleteFileQuietly(outputFile);
+                r.status = RunRecord.STATUS_CANCELED;
+                r.message = "Stopped by you.";
+                r.outputFile = null;
+                throw new CanceledException();
+            }
+            Thread.interrupted();
+            deleteQuietly(temp);
+            deleteFileQuietly(outputFile);
+            String why = e.getMessage() == null ? e.toString() : e.getMessage();
+            logger.error("Unmixing {} failed: {}", t.name(), why, e);
+            r.status = RunRecord.STATUS_FAILED;
+            r.message = why;
+            r.outputFile = null;
+            log.event("%s failed: %s", t.name(), why);
+            failedCount++;
+        } finally {
+            r.seconds = (System.nanoTime() - imageStartNanos) / 1e9;
+            if (opened) {
+                closeQuietly(data.getServer());
+            }
+        }
+    }
+
+    private void unmixToImage(
+            Target t,
+            ImageData<BufferedImage> data,
+            List<PathObject> region,
             RunRecord.ImageResult result,
-            List<String> warnings,
-            ImageServer<BufferedImage> source,
-            Path temp)
+            RunRecord record,
+            Path temp,
+            RunLog log)
             throws IOException {
+        ImageServer<BufferedImage> source = data.getServer();
         boolean single = "current".equals(settings.planes()) || (source.nZSlices() == 1 && source.nTimepoints() == 1);
-        ImageRegion bounds = bounds(source, single);
-        Area shape = regionShape();
-        List<String> names = RegionMeasurements.displayNames(refs);
+        ImageRegion bounds = bounds(source, single, region);
         UnmixedImageServer computed = new UnmixedImageServer(
                 source,
-                names,
+                RegionMeasurements.displayNames(refs),
                 settings.hasResidual(),
                 engine.unmixer(refs.values(), settings),
                 bounds,
-                shape,
+                regionShape(region),
                 single,
                 () -> canceled,
-                runId);
+                runId + "#" + imageIndex);
         server = computed;
-        Path level0 = temp.resolve("level0.ome.tif");
+        synchronized (servers) {
+            servers.add(computed);
+        }
+        Path level0 = temp.resolve("level0_" + imageIndex + ".ome.tif");
         Files.createDirectories(temp);
-        String date = LocalDate.now().toString();
-        String outName = settings.outputName(imageName(), refs.name(), date);
-        Path finalFile = paths.outputImage(imageName(), refs.name(), runId);
+        String outName = settings.outputName(t.name(), refsName, LocalDate.now().toString());
+        Path finalFile = paths.outputImage(t.name(), refsName, runId);
 
         // Pass 1: level 0 only, interleaved, so the writer asks for each tile once.
         step = Step.UNMIXING;
         log.event(
-                "Pass 1: %d tiles of %d x %d -> %s",
-                computed.tileCount(), UnmixingSettings.TILE_SIZE, UnmixingSettings.TILE_SIZE, level0);
+                "%s: pass 1, %d tiles of %d x %d -> %s",
+                t.name(), computed.tileCount(), UnmixingSettings.TILE_SIZE, UnmixingSettings.TILE_SIZE, level0);
         long t0 = System.nanoTime();
         interruptible = true;
         try {
@@ -394,12 +561,11 @@ public final class UnmixImageJob {
             interruptible = false;
         }
         checkCanceled();
-        double pass1 = ApposeSupport.elapsedMs(t0) / 1000.0;
         TileUnmixer.TileStats stats = computed.stats();
         log.event(
-                "Pass 1 done in %.1f s: %d tiles computed (%d of %d expected), %d skipped, %d failed",
-                pass1,
-                computed.tilesComputed(),
+                "%s: pass 1 done in %.1f s: %d tiles computed of %d, %d outside the region, %d failed",
+                t.name(),
+                ApposeSupport.elapsedMs(t0) / 1000.0,
                 computed.tilesComputed(),
                 computed.tileCount(),
                 computed.tilesSkipped(),
@@ -436,7 +602,7 @@ public final class UnmixImageJob {
         }
         checkCanceled();
         deleteQuietly(temp);
-        log.event("Pass 2 done in %.1f s -> %s", ApposeSupport.elapsedMs(t1) / 1000.0, finalFile);
+        log.event("%s: pass 2 done in %.1f s -> %s", t.name(), ApposeSupport.elapsedMs(t1) / 1000.0, finalFile);
 
         result.outputFile = paths.relative(finalFile);
         result.tiles = computed.tilesComputed();
@@ -444,107 +610,185 @@ public final class UnmixImageJob {
         result.zeroPixels = stats.zeroPixels();
         result.nanPixels = stats.nanPixels();
         result.bvlsFallbackPixels = stats.bvlsFallback();
+        result.pixelSha256 = computed.pixelHash();
         double rel = stats.relativeResidual();
         result.relativeResidual = Double.isFinite(rel) ? rel : null;
 
-        String entryName = null;
-        String entryId = null;
         if (project != null) {
             step = Step.ADDING;
-            Map<String, String> meta = entryMetadata(record);
             UnmixedEntry.Added added = UnmixedEntry.addOrRefresh(
                     project,
-                    entry,
+                    t.entry(),
                     settings.copyAnnotations()
-                            ? UnmixedEntry.annotationsFor(
-                                    imageData.getHierarchy().getAnnotationObjects(), bounds, single)
+                            ? UnmixedEntry.annotationsFor(data.getHierarchy().getAnnotationObjects(), bounds, single)
                             : List.of(),
                     finalFile,
                     outName,
-                    meta,
+                    entryMetadata(t, record, bounds),
                     "update".equals(settings.existing()));
-            entryName = added.entry().getImageName();
-            entryId = added.entry().getID();
-            result.outputEntryId = entryId;
+            result.outputEntryId = added.entry().getID();
+            result.outputEntryName = added.entry().getImageName();
             if (added.supersededFile() != null) {
                 result.supersededFile = paths.relative(added.supersededFile());
             }
             log.event(
-                    "%s project entry '%s' (%d annotations copied)",
-                    added.refreshed() ? "Refreshed" : "Added", entryName, added.annotationsCopied());
+                    "%s: %s project entry '%s' (%d annotations copied)",
+                    t.name(),
+                    added.refreshed() ? "refreshed" : "added",
+                    added.entry().getImageName(),
+                    added.annotationsCopied());
         }
+        addWorkflowStep(data);
         result.status = RunRecord.STATUS_COMPLETE;
         result.message = String.format(
-                java.util.Locale.ROOT,
+                Locale.ROOT,
                 "%d tiles, relative residual %s",
                 computed.tilesComputed(),
-                result.relativeResidual == null ? "n/a" : String.format(java.util.Locale.ROOT, "%.4g", rel));
-        UnmixOutcome o = finish(record, log, RunRecord.STATUS_COMPLETE, result, warnings, result.message);
-        return new UnmixOutcome(
-                o.status(),
-                o.runId(),
-                o.imageName(),
-                entryName,
-                entryId,
-                finalFile.toString(),
-                o.runFolder(),
-                o.message(),
-                o.warnings(),
-                o.tiles(),
-                o.seconds());
+                result.relativeResidual == null ? "n/a" : String.format(Locale.ROOT, "%.4g", rel));
     }
 
-    private UnmixOutcome measure(RunRecord record, RunLog log, RunRecord.ImageResult result, List<String> warnings)
+    private void measure(
+            ImageData<BufferedImage> data, List<PathObject> region, RunRecord.ImageResult result, RunLog log)
             throws IOException {
         step = Step.MEASURING;
         int done = 0;
-        for (PathObject a : regionAnnotations) {
+        for (PathObject a : region) {
             checkCanceled();
-            UnmixResult r = engine.measure(imageData, a, refs, settings.normalization());
+            UnmixResult r = engine.measure(data, a, refs, settings.normalization());
             log.event("Measured %s: %s", a.getDisplayedName(), r.measurements());
             result.solvedPixels += r.pixels() - r.unresolvedPixels();
             result.nanPixels += r.unresolvedPixels();
             done++;
         }
+        addWorkflowStep(data);
         result.status = RunRecord.STATUS_COMPLETE;
         result.message = "Mean abundances written to " + done + " annotation(s)";
-        return finish(record, log, RunRecord.STATUS_COMPLETE, result, warnings, result.message);
     }
 
-    private UnmixOutcome finish(
+    /** The region's annotations for this image, or null for the whole image. */
+    private List<PathObject> regionFor(Target t, ImageData<BufferedImage> data) {
+        if (!"annotations".equals(settings.region())) {
+            return null;
+        }
+        if (!settings.regionByClass()) {
+            return t.regionAnnotations();
+        }
+        List<PathObject> out = new ArrayList<>();
+        for (PathObject a : data.getHierarchy().getAnnotationObjects()) {
+            if (a.getROI() != null
+                    && a.getROI().isArea()
+                    && a.getPathClass() != null
+                    && settings.regionClass().equals(a.getPathClass().toString())) {
+                out.add(a);
+            }
+        }
+        if (out.isEmpty()) {
+            throw new IllegalArgumentException(
+                    String.format("No annotations of class %s on %s.", settings.regionClass(), t.name()));
+        }
+        return out;
+    }
+
+    /**
+     * Adds a runnable step to the image's history, so the workflow (and a script made from it)
+     * repeats the unmixing with the same settings and the run's copy of the references.
+     */
+    private void addWorkflowStep(ImageData<BufferedImage> data) {
+        Map<String, Object> o = settings.withTrigger(RunRecord.TRIGGER_SCRIPT).toOptions();
+        String cmd = "qupath.ext.unmixing.scripting.UnmixingScripts.unmixImage(getCurrentImageData(), "
+                + ScriptTemplates.groovyString(paths.relative(paths.runReferencesCopy(runId))) + ", "
+                + ScriptTemplates.groovyMap(o) + ")";
+        Map<String, Object> shown = new LinkedHashMap<>();
+        shown.put("references", refsName);
+        shown.put("run", runId);
+        shown.putAll(o);
+        data.getHistoryWorkflow().addStep(new DefaultScriptableWorkflowStep(WORKFLOW_STEP_NAME, shown, cmd));
+    }
+
+    private BatchOutcome finish(
             RunRecord record,
             RunLog log,
             String status,
-            RunRecord.ImageResult result,
+            List<UnmixOutcome> outcomes,
             List<String> warnings,
             String message) {
         step = Step.RECORDING;
         double seconds = (System.nanoTime() - startNanos) / 1e9;
-        result.seconds = seconds;
         record.finish(status);
         try {
             record.write(paths);
         } catch (IOException e) {
             logger.error("Could not write the run record for {}: {}", runId, e.getMessage());
         }
+        outcomes.clear();
+        for (RunRecord.ImageResult r : record.images) {
+            outcomes.add(new UnmixOutcome(
+                    r.status,
+                    runId,
+                    r.sourceName,
+                    r.outputEntryName,
+                    r.outputEntryId,
+                    r.outputFile == null
+                            ? null
+                            : paths.baseDir().resolve(r.outputFile).toString(),
+                    paths.runDir(runId).toString(),
+                    r.message,
+                    List.copyOf(warnings),
+                    r.tiles,
+                    r.seconds));
+        }
+        String text = message != null ? message : summary(record);
         if (log != null) {
-            log.event("%s", message);
-            log.close(status, 1, refs.name());
+            log.event("%s", text);
+            log.close(status, record.images.size(), refsName);
         }
         step = Step.DONE;
-        logger.info("Unmixing run {} {}: {}", runId, status, message);
-        return new UnmixOutcome(
-                RunRecord.STATUS_SKIPPED.equals(result.status) ? RunRecord.STATUS_SKIPPED : status,
-                runId,
-                result.sourceName,
-                null,
-                null,
-                null,
-                paths.runDir(runId).toString(),
-                message,
-                List.copyOf(warnings),
-                result.tiles,
-                seconds);
+        logger.info("Unmixing run {} {}: {}", runId, status, text);
+        return new BatchOutcome(status, runId, paths.runDir(runId).toString(), List.copyOf(outcomes), text);
+    }
+
+    private static String summary(RunRecord record) {
+        int ok = 0;
+        int failed = 0;
+        int skipped = 0;
+        for (RunRecord.ImageResult r : record.images) {
+            switch (r.status) {
+                case RunRecord.STATUS_COMPLETE -> ok++;
+                case RunRecord.STATUS_FAILED -> failed++;
+                case RunRecord.STATUS_SKIPPED -> skipped++;
+                default -> {}
+            }
+        }
+        if (RunRecord.STATUS_CANCELED.equals(record.status)) {
+            return String.format(Locale.ROOT, "Stopped by you after %d of %d images.", ok, record.images.size());
+        }
+        return String.format(
+                Locale.ROOT,
+                "Unmixed %d of %d images (%d failed, %d skipped).",
+                ok,
+                record.images.size(),
+                failed,
+                skipped);
+    }
+
+    /** complete: every image unmixed; partial: some; failed: none; canceled: stopped. */
+    private String runStatus(RunRecord record) {
+        if (canceled) {
+            return RunRecord.STATUS_CANCELED;
+        }
+        long ok = record.images.stream()
+                .filter(r -> RunRecord.STATUS_COMPLETE.equals(r.status))
+                .count();
+        if (ok == record.images.size()) {
+            return RunRecord.STATUS_COMPLETE;
+        }
+        return ok > 0 ? RunRecord.STATUS_PARTIAL : RunRecord.STATUS_FAILED;
+    }
+
+    private void skip(RunRecord.ImageResult r, String why) {
+        r.status = RunRecord.STATUS_SKIPPED;
+        r.message = why;
+        skippedCount++;
     }
 
     private void fillRecordHeader(RunRecord record) {
@@ -558,6 +802,7 @@ public final class UnmixImageJob {
             record.project.path = paths.baseDir().toString();
         }
         record.setReferences(refs, paths);
+        record.references.name = refsName;
         RunRecord.Settings s = new RunRecord.Settings();
         s.normalization = settings.normalization();
         s.residual = settings.residual();
@@ -566,48 +811,66 @@ public final class UnmixImageJob {
         s.tileSize = UnmixingSettings.TILE_SIZE;
         s.workers = settings.workers() > 0
                 ? settings.workers()
-                : qupath.ext.unmixing.service.WorkerSizing.resolve(
-                                qupath.ext.unmixing.preferences.UnmixingPreferences.getWorkers())
-                        .count();
+                : WorkerSizing.resolve(UnmixingPreferences.getWorkers()).count();
         s.compression = "measurements".equals(settings.output()) ? null : "lossless";
         s.solver = UnmixingSettings.solverFor(refs.nComponents());
         record.settings = s;
     }
 
-    private void fillImage(RunRecord.ImageResult r, ImageServer<BufferedImage> source, String name) {
-        r.sourceName = name;
-        r.sourceEntryId = entry == null ? null : entry.getID();
-        r.sourceUri = source.getURIs().isEmpty()
-                ? source.getPath()
-                : source.getURIs().iterator().next().toString();
-        r.width = source.getWidth();
-        r.height = source.getHeight();
-        r.channels = source.nChannels();
-        r.z = source.nZSlices();
-        r.t = source.nTimepoints();
-        var cal = source.getPixelCalibration();
-        r.pixelSizeUm = cal.hasPixelSizeMicrons() ? cal.getAveragedPixelSizeMicrons() : null;
+    /** Facts for the data check; an image that cannot be opened becomes an E5 row. */
+    private static ImageFacts readFacts(Target t) {
+        String id = t.entry() == null ? null : t.entry().getID();
+        if (t.imageData() != null) {
+            return ImageFacts.read(t.name(), id, t.imageData().getServer(), true);
+        }
+        try (ImageServer<BufferedImage> s = t.entry().getServerBuilder().build()) {
+            return ImageFacts.read(t.name(), id, s, true);
+        } catch (Exception e) {
+            return ImageFacts.unreadable(t.name(), id, e.getMessage() == null ? e.toString() : e.getMessage());
+        }
     }
 
-    private Map<String, String> entryMetadata(RunRecord record) {
+    private static void fillImage(RunRecord.ImageResult r, ImageFacts f, Target t) {
+        r.width = f.width();
+        r.height = f.height();
+        r.channels = f.nChannels();
+        r.z = f.sizeZ();
+        r.t = f.sizeT();
+        r.pixelSizeUm = f.pixelSizeUm();
+        r.saturationSample = f.saturationSample();
+        if (t.imageData() != null) {
+            var uris = t.imageData().getServer().getURIs();
+            r.sourceUri = uris.isEmpty()
+                    ? t.imageData().getServer().getPath()
+                    : uris.iterator().next().toString();
+        } else {
+            try {
+                var uris = t.entry().getUris();
+                r.sourceUri = uris.isEmpty() ? null : uris.iterator().next().toString();
+            } catch (IOException e) {
+                r.sourceUri = null;
+            }
+        }
+    }
+
+    private Map<String, String> entryMetadata(Target t, RunRecord record, ImageRegion b) {
         Map<String, String> m = new LinkedHashMap<>();
         m.put(UnmixedEntry.KEY_KIND, UnmixedEntry.VALUE_KIND);
-        m.put(UnmixedEntry.KEY_SOURCE_IMAGE, imageName());
-        if (entry != null) {
-            m.put(UnmixedEntry.KEY_SOURCE_ID, entry.getID());
+        m.put(UnmixedEntry.KEY_SOURCE_IMAGE, t.name());
+        if (t.entry() != null) {
+            m.put(UnmixedEntry.KEY_SOURCE_ID, t.entry().getID());
         }
-        m.put(UnmixedEntry.KEY_REFERENCE_SET, refs.name());
+        m.put(UnmixedEntry.KEY_REFERENCE_SET, refsName);
         m.put(UnmixedEntry.KEY_REFERENCES, paths.relative(refs.path()));
         m.put(UnmixedEntry.KEY_REFERENCES_SHA, refs.sha256());
         m.put(UnmixedEntry.KEY_RUN, runId);
         m.put(UnmixedEntry.KEY_LUMIC, record.software.lumic);
         m.put(UnmixedEntry.KEY_NORMALIZATION, settings.normalization());
         m.put(UnmixedEntry.KEY_RESIDUAL, settings.residual());
-        ImageRegion b = outputBounds;
         m.put(
                 UnmixedEntry.KEY_REGION,
-                "annotations".equals(settings.region()) && b != null
-                        ? String.format(java.util.Locale.ROOT, "annotations, offset x=%d y=%d", b.getX(), b.getY())
+                "annotations".equals(settings.region())
+                        ? String.format(Locale.ROOT, "annotations, offset x=%d y=%d", b.getX(), b.getY())
                         : "whole image");
         m.put(
                 UnmixedEntry.KEY_UNMIXED_WITH,
@@ -615,81 +878,116 @@ public final class UnmixImageJob {
         return m;
     }
 
-    private ImageRegion bounds(ImageServer<BufferedImage> source, boolean single) {
+    private ImageRegion bounds(ImageServer<BufferedImage> source, boolean single, List<PathObject> region) {
         int z = single ? Math.min(settings.z(), source.nZSlices() - 1) : 0;
         int t = single ? Math.min(settings.t(), source.nTimepoints() - 1) : 0;
-        ImageRegion b;
-        if (!"annotations".equals(settings.region())) {
-            b = ImageRegion.createInstance(0, 0, source.getWidth(), source.getHeight(), z, t);
-        } else {
-            double x0 = Double.POSITIVE_INFINITY;
-            double y0 = Double.POSITIVE_INFINITY;
-            double x1 = Double.NEGATIVE_INFINITY;
-            double y1 = Double.NEGATIVE_INFINITY;
-            for (PathObject a : regionAnnotations) {
-                ROI r = a.getROI();
-                x0 = Math.min(x0, r.getBoundsX());
-                y0 = Math.min(y0, r.getBoundsY());
-                x1 = Math.max(x1, r.getBoundsX() + r.getBoundsWidth());
-                y1 = Math.max(y1, r.getBoundsY() + r.getBoundsHeight());
-            }
-            int ix0 = (int) Math.max(0, Math.floor(x0));
-            int iy0 = (int) Math.max(0, Math.floor(y0));
-            int ix1 = (int) Math.min(source.getWidth(), Math.ceil(x1));
-            int iy1 = (int) Math.min(source.getHeight(), Math.ceil(y1));
-            if (ix1 <= ix0 || iy1 <= iy0) {
-                throw new IllegalArgumentException("The selected annotations do not overlap the image.");
-            }
-            b = ImageRegion.createInstance(ix0, iy0, ix1 - ix0, iy1 - iy0, z, t);
+        if (region == null) {
+            return ImageRegion.createInstance(0, 0, source.getWidth(), source.getHeight(), z, t);
         }
-        outputBounds = b;
-        return b;
+        double x0 = Double.POSITIVE_INFINITY;
+        double y0 = Double.POSITIVE_INFINITY;
+        double x1 = Double.NEGATIVE_INFINITY;
+        double y1 = Double.NEGATIVE_INFINITY;
+        for (PathObject a : region) {
+            ROI r = a.getROI();
+            x0 = Math.min(x0, r.getBoundsX());
+            y0 = Math.min(y0, r.getBoundsY());
+            x1 = Math.max(x1, r.getBoundsX() + r.getBoundsWidth());
+            y1 = Math.max(y1, r.getBoundsY() + r.getBoundsHeight());
+        }
+        int ix0 = (int) Math.max(0, Math.floor(x0));
+        int iy0 = (int) Math.max(0, Math.floor(y0));
+        int ix1 = (int) Math.min(source.getWidth(), Math.ceil(x1));
+        int iy1 = (int) Math.min(source.getHeight(), Math.ceil(y1));
+        if (ix1 <= ix0 || iy1 <= iy0) {
+            throw new IllegalArgumentException("The selected annotations do not overlap the image.");
+        }
+        return ImageRegion.createInstance(ix0, iy0, ix1 - ix0, iy1 - iy0, z, t);
     }
 
-    private Area regionShape() {
-        if (!"annotations".equals(settings.region())) {
+    private static Area regionShape(List<PathObject> region) {
+        if (region == null) {
             return null;
         }
         Area area = new Area();
-        for (PathObject a : regionAnnotations) {
+        for (PathObject a : region) {
             area.add(new Area(a.getROI().getShape()));
         }
         return area;
     }
 
     private void writeRerun() throws IOException {
-        Map<String, String> v = new LinkedHashMap<>();
-        v.put("RUN_ID", runId);
-        v.put("STARTED_UTC", java.time.Instant.now().toString());
-        v.put("LUMIC_VERSION", engine.lumicVersion());
-        v.put("LUMIC_CITATION", LumicCredits.DOI_URL);
-        v.put(
-                "PROJECT_PATH_LITERAL",
-                ScriptTemplates.groovyString(paths.baseDir().toString()));
-        v.put("ENTRY_ID_LITERAL", ScriptTemplates.groovyString(entry == null ? "" : entry.getID()));
-        v.put("IMAGE_NAME_LITERAL", ScriptTemplates.groovyString(imageName()));
-        v.put("REFERENCES_LITERAL", ScriptTemplates.groovyString(paths.relative(paths.runReferencesCopy(runId))));
-        v.put(
-                "OPTIONS_LITERAL",
-                ScriptTemplates.groovyMap(
-                        settings.withTrigger(RunRecord.TRIGGER_RERUN).toOptions()));
-        List<String> ids = new ArrayList<>();
-        if ("annotations".equals(settings.region())) {
-            regionAnnotations.forEach(a -> ids.add(a.getID().toString()));
+        String refsCopy = paths.relative(paths.runReferencesCopy(runId));
+        Map<String, Object> options =
+                settings.withTrigger(RunRecord.TRIGGER_RERUN).toOptions();
+        String text;
+        Target first = targets.get(0);
+        if (targets.size() == 1) {
+            Map<String, String> v = new LinkedHashMap<>();
+            v.put("RUN_ID", runId);
+            v.put("STARTED_UTC", Instant.now().toString());
+            v.put("LUMIC_VERSION", engine.lumicVersion());
+            v.put("LUMIC_CITATION", LumicCredits.DOI_URL);
+            v.put(
+                    "PROJECT_PATH_LITERAL",
+                    ScriptTemplates.groovyString(paths.baseDir().toString()));
+            v.put(
+                    "ENTRY_ID_LITERAL",
+                    ScriptTemplates.groovyString(
+                            first.entry() == null ? "" : first.entry().getID()));
+            v.put("IMAGE_NAME_LITERAL", ScriptTemplates.groovyString(first.name()));
+            v.put("REFERENCES_LITERAL", ScriptTemplates.groovyString(refsCopy));
+            v.put("OPTIONS_LITERAL", ScriptTemplates.groovyMap(options));
+            List<String> ids = new ArrayList<>();
+            if ("annotations".equals(settings.region()) && !settings.regionByClass()) {
+                first.regionAnnotations().forEach(a -> ids.add(a.getID().toString()));
+            }
+            v.put("REGION_IDS_LITERAL", ScriptTemplates.groovyList(ids));
+            text = ScriptTemplates.render("rerun_unmix.groovy.template", v);
+        } else {
+            List<String> names = new ArrayList<>();
+            targets.forEach(t -> names.add(t.name()));
+            text = ProjectScript.render(
+                    "This script replays run " + runId + " with the run's copy of the reference set.",
+                    names,
+                    refsCopy,
+                    refs.sha256(),
+                    options,
+                    engine.lumicVersion());
         }
-        v.put("REGION_IDS_LITERAL", ScriptTemplates.groovyList(ids));
-        Files.writeString(
-                paths.rerunScript(runId),
-                ScriptTemplates.render("rerun_unmix.groovy.template", v),
-                java.nio.charset.StandardCharsets.UTF_8);
+        Files.writeString(paths.rerunScript(runId), text, StandardCharsets.UTF_8);
     }
 
-    private String imageName() {
-        if (entry != null) {
-            return entry.getImageName();
+    /**
+     * The reference set's name for output names and entry metadata. A run's copy
+     * ({@code runs/<runId>/references.json}, used by {@code rerun.groovy} and workflow steps) keeps
+     * the name of the set that run used, so a rerun updates the same entries.
+     */
+    static String referenceSetName(ReferenceSet refs, UnmixingPaths paths) {
+        Path file = refs.path().toAbsolutePath().normalize();
+        Path dir = file.getParent();
+        if (dir != null
+                && file.getFileName().toString().equals("references.json")
+                && UnmixingPaths.isRunId(dir.getFileName().toString())
+                && dir.getParent() != null
+                && dir.getParent().equals(paths.runs())) {
+            try {
+                RunRecord earlier = RunRecord.read(dir.resolve("run.json"));
+                if (earlier.references != null && earlier.references.name != null) {
+                    return earlier.references.name;
+                }
+                if (earlier.references != null && earlier.references.file != null) {
+                    String name = Path.of(earlier.references.file).getFileName().toString();
+                    return name.toLowerCase(Locale.ROOT).endsWith(".json")
+                            ? name.substring(0, name.length() - 5)
+                            : name;
+                }
+            } catch (IOException | RuntimeException e) {
+                logger.warn(
+                        "Could not read the reference set name from {}: {}", dir.resolve("run.json"), e.getMessage());
+            }
         }
-        String n = imageData.getServer().getMetadata().getName();
-        return n == null || n.isBlank() ? "image" : n;
+        return refs.name();
     }
 
     private static String refusal(PreflightReport report, String image) {
@@ -697,7 +995,8 @@ public final class UnmixImageJob {
         for (var r : report.rows()) {
             if (r.severity() == PreflightReport.Severity.ERROR
                     && (r.image() == null || r.image().equals(image))) {
-                why.add(r.message());
+                String m = r.message();
+                why.add(m.startsWith(image + ": ") ? m.substring(image.length() + 2) : m);
             }
         }
         return String.join(" ", why);
@@ -709,12 +1008,22 @@ public final class UnmixImageJob {
         }
     }
 
+    private static void closeQuietly(ImageServer<?> s) {
+        try {
+            s.close();
+        } catch (Exception e) {
+            logger.debug("Closing {} failed: {}", s.getPath(), e.toString());
+        }
+    }
+
     private static Path imageFolder(ImageData<BufferedImage> imageData) {
-        for (var uri : imageData.getServer().getURIs()) {
-            if ("file".equals(uri.getScheme())) {
-                Path p = Path.of(uri).getParent();
-                if (p != null) {
-                    return p;
+        if (imageData != null) {
+            for (var uri : imageData.getServer().getURIs()) {
+                if ("file".equals(uri.getScheme())) {
+                    Path p = Path.of(uri).getParent();
+                    if (p != null) {
+                        return p;
+                    }
                 }
             }
         }

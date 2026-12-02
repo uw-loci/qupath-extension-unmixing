@@ -21,14 +21,19 @@ import java.util.Map;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import qupath.ext.unmixing.LumicCredits;
+import qupath.ext.unmixing.analysis.BatchOutcome;
 import qupath.ext.unmixing.analysis.PoolEngine;
+import qupath.ext.unmixing.analysis.ProjectScript;
 import qupath.ext.unmixing.analysis.UnmixImageJob;
 import qupath.ext.unmixing.analysis.UnmixOutcome;
 import qupath.ext.unmixing.analysis.UnmixResult;
+import qupath.ext.unmixing.analysis.UnmixedEntry;
 import qupath.ext.unmixing.analysis.UnmixingSettings;
 import qupath.ext.unmixing.check.ImageFacts;
 import qupath.ext.unmixing.check.Preflight;
 import qupath.ext.unmixing.check.PreflightReport;
+import qupath.ext.unmixing.run.RunRecord;
 import qupath.ext.unmixing.run.UnmixingPaths;
 import qupath.ext.unmixing.service.ApposeUnmixingService;
 import qupath.ext.unmixing.spectra.ReferenceSet;
@@ -124,8 +129,78 @@ public final class UnmixingScripts {
             Map<String, ?> options,
             Collection<PathObject> regionAnnotations)
             throws IOException {
-        return createJob(project, entry, imageData, references, options, regionAnnotations, null)
-                .run();
+        UnmixOutcome o = createJob(project, entry, imageData, references, options, regionAnnotations, null)
+                .run()
+                .images()
+                .get(0);
+        if ("failed".equals(o.status())) {
+            throw new IOException("Unmixing " + o.imageName() + " failed: " + o.message());
+        }
+        return o;
+    }
+
+    /**
+     * Unmixes project images, each into a new entry (or measurements), under one run ID with one
+     * run record. The data check runs over all of them first; refused images and images that are
+     * themselves unmixed outputs are skipped with the reason, and a failing image does not stop
+     * the others. With {@code region: 'annotations'}, {@code regionClass} names the annotations.
+     *
+     * @param imageNames image names, or null for every image that is not an unmixed output
+     * @return one outcome per image and the run's status ({@code complete}, {@code partial},
+     *     {@code failed}, {@code canceled})
+     * @throws IllegalArgumentException if a name is not in the project
+     */
+    public static BatchOutcome unmixProject(
+            Project<BufferedImage> project, List<String> imageNames, String references, Map<String, ?> options)
+            throws IOException {
+        List<UnmixImageJob.Target> targets = new ArrayList<>();
+        for (ProjectImageEntry<BufferedImage> e : selectEntries(project, imageNames)) {
+            if (imageNames == null && UnmixedEntry.isOutput(e)) {
+                continue;
+            }
+            targets.add(new UnmixImageJob.Target(e, null, null));
+        }
+        return createJob(project, targets, references, options, null).run();
+    }
+
+    /**
+     * The generated project script (Create script...): it runs {@link #check} and then {@link
+     * #unmixProject} with these settings. Run it once with Run.
+     *
+     * @param imageNames images, in order
+     * @param references reference file, as the dialog names it
+     * @param options settings; {@code trigger} is set to {@code generated_script}
+     */
+    public static String projectScript(
+            Project<BufferedImage> project, List<String> imageNames, String references, Map<String, ?> options)
+            throws IOException {
+        Map<String, Object> o = new LinkedHashMap<>(UnmixingSettings.fromOptions(options)
+                .withTrigger(RunRecord.TRIGGER_GENERATED_SCRIPT)
+                .toOptions());
+        ReferenceSet refs = ReferenceSet.read(UnmixingPaths.forProject(project).resolveReferences(references));
+        return ProjectScript.render(
+                "This script repeats these settings on " + imageNames.size() + " image"
+                        + (imageNames.size() == 1 ? "" : "s") + ".",
+                imageNames,
+                references,
+                refs.sha256(),
+                o,
+                LumicCredits.LUMIC_VERSION);
+    }
+
+    /**
+     * Saves a generated script as {@code unmixing/scripts/unmix_project_<stamp>.groovy}.
+     *
+     * @return the file written
+     */
+    public static Path saveProjectScript(Project<BufferedImage> project, String script) throws IOException {
+        UnmixingPaths paths = UnmixingPaths.forProject(project);
+        java.nio.file.Files.createDirectories(paths.scripts());
+        String stamp = UnmixingPaths.newRunId(
+                java.time.LocalDateTime.now(), Integer.toHexString(script.hashCode() & 0xffffff));
+        Path file = paths.projectScript(stamp);
+        java.nio.file.Files.writeString(file, script, java.nio.charset.StandardCharsets.UTF_8);
+        return file;
     }
 
     /**
@@ -171,21 +246,34 @@ public final class UnmixingScripts {
             Collection<PathObject> regionAnnotations,
             UnmixImageJob.Engine engine)
             throws IOException {
+        List<PathObject> region = regionAnnotations == null ? List.of() : new ArrayList<>(regionAnnotations);
+        return createJob(
+                project, List.of(new UnmixImageJob.Target(entry, imageData, region)), references, options, engine);
+    }
+
+    /**
+     * A job over several images (project mode of the dialog).
+     *
+     * @param targets images in run order; a target without image data is read from its entry
+     * @param engine where tiles are solved; null for the Python processes
+     */
+    public static UnmixImageJob createJob(
+            Project<BufferedImage> project,
+            List<UnmixImageJob.Target> targets,
+            String references,
+            Map<String, ?> options,
+            UnmixImageJob.Engine engine)
+            throws IOException {
         UnmixingSettings settings = UnmixingSettings.fromOptions(options);
         Path refsPath = project != null
                 ? UnmixingPaths.forProject(project).resolveReferences(references)
                 : Path.of(references).toAbsolutePath();
         ReferenceSet refs = ReferenceSet.read(refsPath);
-        List<PathObject> region = "annotations".equals(settings.region())
-                ? new ArrayList<>(regionAnnotations == null ? List.of() : regionAnnotations)
-                : List.of();
         return new UnmixImageJob(
                 project,
-                entry,
-                imageData,
+                targets,
                 refs,
                 settings,
-                region,
                 engine != null ? engine : new PoolEngine(ApposeUnmixingService.getInstance(), null));
     }
 

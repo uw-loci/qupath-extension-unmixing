@@ -42,7 +42,8 @@ installs and their licenses.
 
 ## What it does today
 
-**Extensions > Spectral Unmixing > Unmix images...** unmixes the image that is open.
+**Extensions > Spectral Unmixing > Unmix images...** unmixes the image that is open, or the project
+images you tick (**Unmix: Project images**, with a name filter and Select all / none).
 
 1. Open a multichannel image with one channel per detector band (for example a ZEISS
    lambda stack exported to OME-TIFF).
@@ -54,8 +55,9 @@ installs and their licenses.
 3. Choose how the references are normalized before the fit. The default, **L1**, makes an
    abundance "that component's signal summed over all channels", comparable between
    components; **L2** and **None** are LUMIC's other `normalize_components` choices.
-4. Choose the region (the whole image, or only the pixels inside the selected annotations,
-   with everything else 0) and the output:
+4. Choose the region (the whole image; only the pixels inside the selected annotations, with
+   everything else 0; or, for project images, inside the annotations of a chosen class) and the
+   output:
    - **New image with abundance channels**: a new project image, named
      `<image> [unmixed: <reference set>]` by default, with one 32-bit channel per component
      and a `Residual` channel (root mean square over channels of what the references leave
@@ -68,9 +70,13 @@ installs and their licenses.
      `LUMIC: Unresolved pixels`. An annotation is read in one piece, so one above 2^28 values
      (pixels x channels; about 2,900 x 2,900 pixels at 32 channels) is refused.
 
-The dialog checks the image against the reference set as you change settings (channel
-count, wavelengths, pixel size, saturation, free disk space). A refused image cannot be run;
-warnings must be acknowledged first. LUMIC's `positive_least_squares` (nonnegative least
+The dialog checks the images against the reference set as you change settings (channel
+count, wavelengths, pixel size, saturation on a sample of about 1-4 million pixels, free disk
+space). A refused image is skipped with the reason and the others still run; warnings must be
+acknowledged first. Images that are themselves unmixed outputs are never unmixed again.
+**Create script...** shows a script that repeats the settings on the chosen images (save it in
+`<project>/unmixing/scripts/` or open it in the Script Editor); run it once with Run. Each
+unmixed image also gets a step in its Workflow history that repeats the unmixing. LUMIC's `positive_least_squares` (nonnegative least
 squares) unmixes the image in 512 x 512 tiles, using one or more Python processes
 (**Advanced**), and the result is written as a pyramidal OME-TIFF in
 `<project>/unmixing/images/`. **Cancel run** in the progress window stops it and removes the
@@ -87,12 +93,14 @@ From a script:
 import qupath.ext.unmixing.scripting.UnmixingScripts
 println UnmixingScripts.check(getProject(), null, 'my_refs.json').toText()
 println UnmixingScripts.unmixImage(getCurrentImageData(), 'my_refs.json', [normalization: 'L1'])
+println UnmixingScripts.unmixProject(getProject(), null, 'my_refs.json', [region: 'annotations', regionClass: 'Tumor'])
 println UnmixingScripts.unmixAnnotation(getCurrentImageData(), getSelectedObject(), 'my_refs.json', [:])
 ```
 
 Option keys (unknown keys are an error): `normalization` (`L1`, `L2`, `none`), `residual`
 (`rms`, `relative`, `none`), `nanPolicy` (`zero`, `nan`), `planes` (`all`, `current` with
-`z`, `t`), `region` (`image`, `annotations`: the selected area annotations), `output`
+`z`, `t`), `region` (`image`, `annotations`: the selected area annotations, or with
+`regionClass` every area annotation of that class), `output`
 (`image`, `measurements`), `name` (`{image}`, `{refs}`, `{date}` are filled in),
 `copyAnnotations`, `existing` (`update`, `add`), `workers` (0 = the preference),
 `failOnWarnings`.

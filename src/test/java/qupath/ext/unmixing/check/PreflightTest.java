@@ -101,7 +101,8 @@ class PreflightTest {
                     rgb,
                     sat,
                     satChannels,
-                    error);
+                    error,
+                    null);
         }
     }
 

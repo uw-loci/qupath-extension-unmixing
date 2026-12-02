@@ -45,6 +45,7 @@ import qupath.lib.regions.RegionRequest;
  * @param saturatedFraction fraction of sampled pixels with any channel at the type maximum, or null when not measured
  * @param saturatedChannels names of channels with any pixel at the maximum
  * @param readError why the image could not be read, or null
+ * @param saturationSample what the saturation check read (level and downsample, or tiles), or null
  */
 public record ImageFacts(
         String name,
@@ -63,12 +64,17 @@ public record ImageFacts(
         boolean rgb,
         Double saturatedFraction,
         List<String> saturatedChannels,
-        String readError) {
+        String readError,
+        String saturationSample) {
 
     private static final Logger logger = LoggerFactory.getLogger(ImageFacts.class);
 
-    /** Longest side of the downsampled read used for the saturation check. */
-    static final int SATURATION_SAMPLE_SIDE = 2048;
+    /** The saturation sample reads at least this many pixels when the image has them. */
+    static final long SAMPLE_MIN_PIXELS = 1_000_000;
+    /** ... and at most about this many. */
+    static final long SAMPLE_MAX_PIXELS = 4_000_000;
+    /** Edge of the tiles read when the sampled level is too large to read whole. */
+    static final int SAMPLE_TILE = 512;
 
     public ImageFacts {
         channelNames = channelNames == null ? List.of() : List.copyOf(channelNames);
@@ -94,7 +100,8 @@ public record ImageFacts(
     /** Facts for an image that could not be opened. */
     public static ImageFacts unreadable(String name, String entryId, String error) {
         return new ImageFacts(
-                name, entryId, 0, 0, 0, List.of(), null, null, null, 0, null, 1, 1, false, null, List.of(), error);
+                name, entryId, 0, 0, 0, List.of(), null, null, null, 0, null, 1, 1, false, null, List.of(), error,
+                null);
     }
 
     /**
@@ -120,15 +127,28 @@ public record ImageFacts(
             PixelType type = server.getPixelType();
             Double satFraction = null;
             List<String> satChannels = List.of();
+            String sampleText = null;
             if (measureSaturation && !server.isRGB() && !type.isFloatingPoint()) {
-                double downsample = Math.max(
-                        1.0, Math.max(server.getWidth(), server.getHeight()) / (double) SATURATION_SAMPLE_SIDE);
-                BufferedImage img = server.readRegion(RegionRequest.createInstance(
-                        server.getPath(), downsample, 0, 0, server.getWidth(), server.getHeight()));
-                Saturation s = saturation(img, type.getUpperBound().doubleValue());
-                satFraction = s.fraction();
+                Sample sample = sampleRegions(server);
+                sampleText = sample.description();
+                double max = type.getUpperBound().doubleValue();
+                long hits = 0;
+                long total = 0;
+                java.util.TreeSet<Integer> hitChannels = new java.util.TreeSet<>();
+                for (RegionRequest rr : sample.requests()) {
+                    BufferedImage img = server.readRegion(rr);
+                    if (img == null) {
+                        continue;
+                    }
+                    Saturation s = saturation(img, max);
+                    long n = (long) img.getWidth() * img.getHeight();
+                    hits += Math.round(s.fraction() * n);
+                    total += n;
+                    hitChannels.addAll(s.channels());
+                }
+                satFraction = total == 0 ? 0.0 : hits / (double) total;
                 List<String> sc = new ArrayList<>();
-                for (int c : s.channels()) {
+                for (int c : hitChannels) {
                     sc.add(c < names.size() ? names.get(c) : "channel " + (c + 1));
                 }
                 satChannels = sc;
@@ -150,11 +170,78 @@ public record ImageFacts(
                     server.isRGB(),
                     satFraction,
                     satChannels,
-                    null);
+                    null,
+                    sampleText);
         } catch (Exception | LinkageError e) {
             logger.warn("Could not read image facts of {}: {}", name, e.toString());
             return unreadable(name, entryId, e.getMessage() == null ? e.toString() : e.getMessage());
         }
+    }
+
+    /**
+     * What the saturation check reads.
+     *
+     * @param requests regions to read
+     * @param description for the run record, e.g. "level 2 (downsample 4), 1024 x 1024 pixels"
+     */
+    record Sample(List<RegionRequest> requests, String description) {}
+
+    /**
+     * The lowest-resolution level with at least {@link #SAMPLE_MIN_PIXELS} pixels (plane 0), read
+     * whole when it has at most {@link #SAMPLE_MAX_PIXELS}; otherwise an evenly spread grid of
+     * {@link #SAMPLE_TILE}-pixel tiles from it, up to that many pixels. Without a pyramid that
+     * level is level 0: a downsampled read of it would decode every tile.
+     */
+    static Sample sampleRegions(ImageServer<BufferedImage> server) {
+        int level = 0;
+        for (int l = server.nResolutions() - 1; l >= 0; l--) {
+            var md = server.getMetadata().getLevel(l);
+            if ((long) md.getWidth() * md.getHeight() >= SAMPLE_MIN_PIXELS || l == 0) {
+                level = l;
+                break;
+            }
+        }
+        var lm = server.getMetadata().getLevel(level);
+        double d = server.getDownsampleForResolution(level);
+        String path = server.getPath();
+        long pixels = (long) lm.getWidth() * lm.getHeight();
+        String where = String.format(java.util.Locale.ROOT, "level %d (downsample %s)", level, trim(d));
+        if (pixels <= SAMPLE_MAX_PIXELS) {
+            return new Sample(
+                    List.of(RegionRequest.createInstance(path, d, 0, 0, server.getWidth(), server.getHeight())),
+                    String.format(java.util.Locale.ROOT, "%s, %d x %d pixels", where, lm.getWidth(), lm.getHeight()));
+        }
+        int across = Math.max(1, lm.getWidth() / SAMPLE_TILE);
+        int down = Math.max(1, lm.getHeight() / SAMPLE_TILE);
+        int n = (int)
+                Math.min((long) across * down, Math.max(1, SAMPLE_MAX_PIXELS / ((long) SAMPLE_TILE * SAMPLE_TILE)));
+        List<RegionRequest> requests = new ArrayList<>();
+        int size = (int) Math.round(SAMPLE_TILE * d);
+        for (int i = 0; i < n; i++) {
+            // Every tile column is visited in turn; rows follow a golden-ratio sequence, so the
+            // tiles spread over the whole level without a regular grid's blind stripes.
+            int col = (int) ((long) i * across / n);
+            int row = (int) Math.floor(((i * 0.6180339887498949) % 1.0) * down);
+            int tx = col * size;
+            int ty = row * size;
+            requests.add(RegionRequest.createInstance(
+                    path, d, tx, ty, Math.min(size, server.getWidth() - tx), Math.min(size, server.getHeight() - ty)));
+        }
+        return new Sample(
+                requests,
+                String.format(
+                        java.util.Locale.ROOT,
+                        "%s, %d tiles of %d x %d pixels (%.1f of %.1f M pixels)",
+                        where,
+                        requests.size(),
+                        SAMPLE_TILE,
+                        SAMPLE_TILE,
+                        requests.size() * (double) SAMPLE_TILE * SAMPLE_TILE / 1e6,
+                        pixels / 1e6));
+    }
+
+    private static String trim(double v) {
+        return v == Math.rint(v) ? Long.toString((long) v) : String.format(java.util.Locale.ROOT, "%.2f", v);
     }
 
     /**

@@ -75,7 +75,24 @@ class ImageFactsTest {
     @Test
     void planesFollowTheSetting() {
         ImageFacts f = new ImageFacts(
-                "s", null, 1, 1, 2, List.of("a", "b"), null, null, "UINT16", 16, 0.2, 4, 3, false, null, null, null);
+                "s",
+                null,
+                1,
+                1,
+                2,
+                List.of("a", "b"),
+                null,
+                null,
+                "UINT16",
+                16,
+                0.2,
+                4,
+                3,
+                false,
+                null,
+                null,
+                null,
+                null);
         assertEquals(12, f.planes("all"));
         assertEquals(1, f.planes("current"));
     }

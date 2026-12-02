@@ -68,6 +68,8 @@ public final class UnmixedImageServer extends AbstractTileableImageServer {
     private final AtomicLong tilesFailed = new AtomicLong();
     private TileUnmixer.TileStats stats = TileUnmixer.TileStats.EMPTY; // guarded by this
     private volatile String firstFailure;
+    private final java.util.concurrent.ConcurrentSkipListMap<String, byte[]> tileHashes =
+            new java.util.concurrent.ConcurrentSkipListMap<>();
 
     /**
      * @param source the spectral image
@@ -155,7 +157,9 @@ public final class UnmixedImageServer extends AbstractTileableImageServer {
         int bandsOut = components + (residualBand ? 1 : 0);
         if (mask != null && allZero(mask)) {
             tilesSkipped.incrementAndGet();
-            return image(new float[bandsOut][w * h], w, h);
+            float[][] zeros = new float[bandsOut][w * h];
+            remember(request, zeros);
+            return image(zeros, w, h);
         }
         RegionRequest rr = RegionRequest.createInstance(source.getPath(), 1.0, sx, sy, w, h, z, t);
         BufferedImage img = source.readRegion(rr);
@@ -183,7 +187,49 @@ public final class UnmixedImageServer extends AbstractTileableImageServer {
         }
         float[][] bands = new float[bandsOut][];
         System.arraycopy(result.bands(), 0, bands, 0, bandsOut);
+        remember(request, bands);
         return image(bands, w, h);
+    }
+
+    /** Hashes a tile's output values (float32, little endian, band by band). */
+    private void remember(TileRequest request, float[][] bands) {
+        java.security.MessageDigest md = sha256();
+        java.nio.ByteBuffer buf =
+                java.nio.ByteBuffer.allocate(bands[0].length * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        for (float[] band : bands) {
+            buf.clear();
+            buf.asFloatBuffer().put(band);
+            md.update(buf.array(), 0, band.length * 4);
+        }
+        String key = String.format(
+                java.util.Locale.ROOT,
+                "%05d,%05d,%010d,%010d",
+                request.getT(),
+                request.getZ(),
+                request.getImageY(),
+                request.getImageX());
+        tileHashes.put(key, md.digest());
+    }
+
+    /**
+     * @return SHA-256 over the tiles' hashes in (t, z, y, x) order: equal for equal output
+     *     values, whatever order the tiles were computed in
+     */
+    public String pixelHash() {
+        java.security.MessageDigest md = sha256();
+        tileHashes.forEach((k, v) -> {
+            md.update(k.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            md.update(v);
+        });
+        return java.util.HexFormat.of().formatHex(md.digest());
+    }
+
+    private static java.security.MessageDigest sha256() {
+        try {
+            return java.security.MessageDigest.getInstance("SHA-256");
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private BufferedImage image(float[][] bands, int w, int h) {

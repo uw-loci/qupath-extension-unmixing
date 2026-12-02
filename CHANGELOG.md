@@ -15,7 +15,18 @@ First scaffold.
   the "Mean abundances as annotation measurements" output. A live data check, a progress
   window with Cancel (restarts the busy Python processes, removes partial files), and a run
   folder per run with `rerun.groovy`.
-- Scripting: `UnmixingScripts.unmixImage`, `unmixEntry`, `unmixAnnotation`, `checkImage`;
+- Project runs: **Unmix images...** can unmix ticked project images under one run (one data
+  check, one record; refused images and earlier outputs skipped with the reason, a failing
+  image does not stop the rest); region by annotation class; **Create script...** generates one
+  script that checks and unmixes the images (run once with Run; Run for project and the
+  command line's `-p` no longer repeat it per image); every unmixed image gets a runnable
+  Workflow step; `rerun.groovy` and the step reuse the run's copy of the reference set and
+  update the same output entries. Run records keep a pixel hash per image.
+- The data check's saturation test reads a sample (the lowest pyramid level with at least 1
+  million pixels, or about 4 million pixels of full-resolution tiles without a pyramid): 2.4 s
+  instead of 14.6 s on a 1 GiB image, which before could also run out of memory.
+- Scripting: `UnmixingScripts.unmixImage`, `unmixEntry`, `unmixProject`, `unmixAnnotation`,
+  `checkImage`, `projectScript`, `saveProjectScript`;
   option maps with unknown keys are refused. `UnmixAnnotationCommand` is gone.
 - **Set up Python environment...**, **About LUMIC and how to cite it...**, and an
   environment-location preference.

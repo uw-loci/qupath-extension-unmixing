@@ -1,0 +1,36 @@
+/*
+ * Spectral unmixing with LUMIC ${LUMIC_VERSION} -- generated ${GENERATED_UTC}
+ * ${PURPOSE}
+ * Reference set: ${REFERENCES_DISPLAY} (SHA-256 ${REFERENCES_SHA})
+ *
+ * Unmixing by LUMIC (Linear Unmixing for Microscopy), Centre for Cellular Imaging, University
+ * of Gothenburg. Please cite LUMIC ${LUMIC_VERSION}: ${LUMIC_CITATION}
+ *
+ * Run it once from the Script Editor with Run, with the project open, or headless:
+ *   QuPath script -p "<project.qpproj>" "<this file>"
+ * (Run for project and -p call a script once per image; this one works on the first call and
+ * returns at once on the others.) It runs the data check first; refused images are skipped with
+ * the reason and the others continue. Images that are themselves unmixed outputs are never
+ * unmixed again.
+ */
+import qupath.ext.unmixing.scripting.UnmixingScripts
+
+// QuPath runs a script once per image with "Run for project", and so does the command line with
+// -p. This script handles every listed image itself, so only the first call does the work.
+def batchIndex = binding.hasVariable('qupath.script.batchIndex') ? binding.getVariable('qupath.script.batchIndex') : 0
+if (batchIndex > 0) {
+    println 'Spectral unmixing already ran for this batch; nothing to do for this image.'
+    return
+}
+
+def project = getProject()
+if (project == null)
+    throw new IllegalStateException('Open the project first.')
+
+def imageNames = [${IMAGE_NAMES_LITERAL}]
+def references = ${REFERENCES_LITERAL}
+def options = ${OPTIONS_LITERAL}
+
+println UnmixingScripts.check(project, imageNames, references).toText()
+def outcome = UnmixingScripts.unmixProject(project, imageNames, references, options)
+println outcome

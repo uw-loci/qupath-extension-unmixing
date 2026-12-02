@@ -31,7 +31,9 @@ import qupath.ext.unmixing.run.RunRecord;
  * @param planes "all" (every z-slice and time point) or "current" (plane {@code z}, {@code t})
  * @param z z-slice for {@code planes = "current"}
  * @param t time point for {@code planes = "current"}
- * @param region "image" or "annotations" (the selected annotations' bounding box, 0 outside them)
+ * @param region "image" or "annotations" (the annotations' bounding box, 0 outside them)
+ * @param regionClass with {@code region = "annotations"}: use every area annotation of this class;
+ *     empty = the selected annotations (one image only)
  * @param output "image" (a new image) or "measurements" (mean abundances on the annotations)
  * @param name name of the new image; {@code {image}}, {@code {refs}} and {@code {date}} are filled in
  * @param copyAnnotations copy the source's annotations to the new image
@@ -48,6 +50,7 @@ public record UnmixingSettings(
         int z,
         int t,
         String region,
+        String regionClass,
         String output,
         String name,
         boolean copyAnnotations,
@@ -84,6 +87,7 @@ public record UnmixingSettings(
             "z",
             "t",
             "region",
+            "regionClass",
             "output",
             "name",
             "copyAnnotations",
@@ -108,6 +112,7 @@ public record UnmixingSettings(
         if (workers < 0) {
             throw new IllegalArgumentException("workers must be 0 (automatic) or more");
         }
+        regionClass = regionClass == null ? "" : regionClass.strip();
         if (name == null || name.isBlank()) {
             throw new IllegalArgumentException("name must not be empty");
         }
@@ -143,6 +148,7 @@ public record UnmixingSettings(
                 integer(o, "z", 0),
                 integer(o, "t", 0),
                 str(o, "region", "image"),
+                str(o, "regionClass", ""),
                 str(o, "output", "image"),
                 str(o, "name", DEFAULT_NAME),
                 bool(o, "copyAnnotations", true),
@@ -162,6 +168,7 @@ public record UnmixingSettings(
         m.put("z", z);
         m.put("t", t);
         m.put("region", region);
+        m.put("regionClass", regionClass);
         m.put("output", output);
         m.put("name", name);
         m.put("copyAnnotations", copyAnnotations);
@@ -177,6 +184,11 @@ public record UnmixingSettings(
         Map<String, Object> m = toOptions();
         m.put("trigger", newTrigger);
         return fromOptions(m);
+    }
+
+    /** @return true when the region is every area annotation of {@link #regionClass} */
+    public boolean regionByClass() {
+        return "annotations".equals(region) && !regionClass.isEmpty();
     }
 
     /** @return true when a residual channel is written */
@@ -237,7 +249,7 @@ public record UnmixingSettings(
                 String up = s.toUpperCase(Locale.ROOT);
                 yield "NONE".equals(up) ? "none" : up;
             }
-            case "name" -> s;
+            case "name", "regionClass" -> s;
             default -> s.toLowerCase(Locale.ROOT);
         };
     }

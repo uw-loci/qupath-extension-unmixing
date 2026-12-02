@@ -10,6 +10,8 @@
 package qupath.ext.unmixing.ui;
 
 import java.text.NumberFormat;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
@@ -33,6 +35,7 @@ import javafx.util.Duration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import qupath.ext.unmixing.LumicCredits;
+import qupath.ext.unmixing.analysis.BatchOutcome;
 import qupath.ext.unmixing.analysis.UnmixImageJob;
 import qupath.ext.unmixing.analysis.UnmixOutcome;
 import qupath.fx.dialogs.Dialogs;
@@ -52,7 +55,6 @@ public final class UnmixProgressWindow {
 
     private final QuPathGUI qupath;
     private final UnmixImageJob job;
-    private final String imageName;
     private final Stage stage = new Stage();
     private final Label header = new Label();
     private final Label image = new Label();
@@ -61,6 +63,7 @@ public final class UnmixProgressWindow {
     private final ProgressBar tileBar = new ProgressBar(0);
     private final Label time = new Label();
     private final Label step = new Label();
+    private final Label counts = new Label();
     private final Label file = new Label();
     private final VBox summary = new VBox(4);
     private final Button console = new Button("Show Python console");
@@ -70,13 +73,13 @@ public final class UnmixProgressWindow {
     private final Timeline poll;
     private volatile boolean finished;
 
-    private UnmixProgressWindow(QuPathGUI qupath, UnmixImageJob job, String imageName, String description) {
+    private UnmixProgressWindow(QuPathGUI qupath, UnmixImageJob job, String description) {
         this.qupath = qupath;
         this.job = job;
-        this.imageName = imageName;
         header.setText("Run " + job.runId() + "   " + description);
         header.setStyle("-fx-font-weight: bold;");
-        image.setText("Image 1 of 1: " + imageName);
+        image.setText(
+                "Checking " + job.targets().size() + " image" + (job.targets().size() == 1 ? "" : "s") + "...");
         imageBar.setMaxWidth(Double.MAX_VALUE);
         tileBar.setMaxWidth(Double.MAX_VALUE);
         file.setWrapText(true);
@@ -102,7 +105,8 @@ public final class UnmixProgressWindow {
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
         HBox buttons = new HBox(8, openRecord, spacer, console, cancel, close);
-        VBox root = new VBox(6, header, image, imageBar, tiles, tileBar, time, step, file, summary, credit, buttons);
+        VBox root = new VBox(
+                6, header, image, imageBar, tiles, tileBar, time, step, counts, file, summary, credit, buttons);
         root.setPadding(new Insets(12));
         stage.setScene(new Scene(root, 560, 300));
         stage.setMinWidth(460);
@@ -142,8 +146,8 @@ public final class UnmixProgressWindow {
      *
      * @param description reference set, normalization and image count, for the header
      */
-    public static void start(QuPathGUI qupath, UnmixImageJob job, String imageName, String description) {
-        UnmixProgressWindow w = new UnmixProgressWindow(qupath, job, imageName, description);
+    public static void start(QuPathGUI qupath, UnmixImageJob job, String description) {
+        UnmixProgressWindow w = new UnmixProgressWindow(qupath, job, description);
         current = w;
         w.stage.show();
         w.poll.play();
@@ -153,15 +157,15 @@ public final class UnmixProgressWindow {
     }
 
     private void runJob() {
-        UnmixOutcome outcome = null;
+        BatchOutcome outcome = null;
         String error = null;
         try {
             outcome = job.run();
         } catch (Exception e) {
             error = e.getMessage() == null ? e.toString() : e.getMessage();
-            logger.error("Unmixing {} failed", imageName, e);
+            logger.error("Unmixing run {} failed", job.runId(), e);
         }
-        UnmixOutcome o = outcome;
+        BatchOutcome o = outcome;
         String err = error;
         Platform.runLater(() -> showFinished(o, err));
     }
@@ -169,6 +173,11 @@ public final class UnmixProgressWindow {
     private void refresh() {
         UnmixImageJob.Progress p = job.progress();
         NumberFormat nf = NumberFormat.getIntegerInstance();
+        if (p.imageIndex() > 0) {
+            image.setText("Image " + p.imageIndex() + " of " + p.imageCount() + ": " + p.imageName());
+        }
+        imageBar.setProgress((p.done() + p.failed() + p.skipped()) / (double) Math.max(1, p.imageCount()));
+        counts.setText("Done: " + p.done() + "   Failed: " + p.failed() + "   Skipped: " + p.skipped());
         if (p.tilesTotal() > 0) {
             double f = Math.min(1.0, p.tilesDone() / (double) p.tilesTotal());
             tileBar.setProgress(f);
@@ -176,7 +185,7 @@ public final class UnmixProgressWindow {
                     "Unmixing tiles: %s of %s (%d %%)",
                     nf.format(p.tilesDone()), nf.format(p.tilesTotal()), Math.round(100 * f)));
             if (p.tilesDone() > 0 && p.step() == UnmixImageJob.Step.UNMIXING) {
-                long left = (long) (p.elapsedMs() * (p.tilesTotal() - p.tilesDone()) / (double) p.tilesDone());
+                long left = (long) (p.imageElapsedMs() * (p.tilesTotal() - p.tilesDone()) / (double) p.tilesDone());
                 time.setText(
                         "Elapsed " + duration(p.elapsedMs()) + "; about " + duration(left) + " left for this image");
             } else {
@@ -214,33 +223,45 @@ public final class UnmixProgressWindow {
         });
     }
 
-    private void showFinished(UnmixOutcome outcome, String error) {
+    private void showFinished(BatchOutcome outcome, String error) {
         finished = true;
         poll.stop();
         for (var n : new javafx.scene.Node[] {imageBar, tileBar, tiles, time, step, file, cancel}) {
             n.setVisible(false);
             n.setManaged(false);
         }
-        String line;
+        List<String> lines = new ArrayList<>();
         String notify;
-        if (outcome != null && outcome.isComplete()) {
-            line = "[OK]   " + imageName + " -> "
-                    + (outcome.outputEntryName() != null ? outcome.outputEntryName() : outcome.message());
-            notify = "Unmixed 1 of 1 images (0 failed, 0 skipped). Record: " + outcome.runFolder();
-        } else if (outcome != null && "canceled".equals(outcome.status())) {
-            line = "Stopped by you after 0 of 1 images.";
-            notify = line;
-        } else if (outcome != null && "skipped".equals(outcome.status())) {
-            line = "[SKIP] " + imageName + ": " + outcome.message();
-            notify = "Unmixed 0 of 1 images (0 failed, 1 skipped). Record: " + outcome.runFolder();
+        if (outcome == null) {
+            lines.add("[FAIL] The run could not start: " + error
+                    + " Details: Extensions > Spectral Unmixing > Python console.");
+            notify = "Unmixing failed: " + error;
         } else {
-            line = "[FAIL] " + imageName + ": " + (error != null ? error : outcome == null ? "" : outcome.message())
-                    + " Details: Extensions > Spectral Unmixing > Python console.";
-            notify = "Unmixing " + imageName + " failed: " + (error != null ? error : "");
+            lines.add(outcome.message());
+            for (UnmixOutcome o : outcome.images()) {
+                lines.add(
+                        switch (o.status()) {
+                            case "complete" ->
+                                "[OK]   " + o.imageName()
+                                        + (o.outputEntryName() != null
+                                                ? " -> " + o.outputEntryName()
+                                                : ": " + o.message());
+                            case "skipped" -> "[SKIP] " + o.imageName() + ": " + o.message();
+                            case "canceled" -> "[STOP] " + o.imageName() + ": " + o.message();
+                            default ->
+                                "[FAIL] " + o.imageName() + ": " + o.message()
+                                        + " Details: Extensions > Spectral Unmixing > Python console.";
+                        });
+            }
+            notify = outcome.message() + " Record: " + outcome.runFolder();
         }
-        Label row = new Label(line);
-        row.setWrapText(true);
-        summary.getChildren().setAll(row);
+        summary.getChildren().clear();
+        for (String line : lines) {
+            Label row = new Label(line);
+            row.setWrapText(true);
+            summary.getChildren().add(row);
+        }
+        image.setText(outcome != null && "canceled".equals(outcome.status()) ? "Stopped by you." : "Finished.");
         summary.setVisible(true);
         summary.setManaged(true);
         openRecord.setVisible(true);

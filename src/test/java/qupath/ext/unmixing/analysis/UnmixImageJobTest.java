@@ -132,7 +132,9 @@ class UnmixImageJobTest {
     private UnmixOutcome run(Map<String, Object> options, FakeEngine engine, List<PathObject> region)
             throws IOException {
         return UnmixingScripts.createJob(project, entry, imageData, refsName, options, region, engine)
-                .run();
+                .run()
+                .images()
+                .get(0);
     }
 
     private static Map<String, Object> opts(Object... kv) {
@@ -150,7 +152,7 @@ class UnmixImageJobTest {
         UnmixImageJob job = UnmixingScripts.createJob(
                 project, entry, imageData, refsName, opts("normalization", "none"), List.of(), engine);
 
-        UnmixOutcome outcome = job.run();
+        UnmixOutcome outcome = job.run().images().get(0);
 
         assertTrue(outcome.isComplete(), outcome.toString());
         UnmixedImageServer computed = job.server();
@@ -211,7 +213,7 @@ class UnmixImageJobTest {
         assertEquals(W * H, rec.images.get(0).solvedPixels);
         assertNotNull(rec.images.get(0).outputEntryId);
         assertTrue(Files.isRegularFile(paths.runText(id)));
-        assertTrue(Files.readString(paths.runLog(id)).contains("Pass 1 done"));
+        assertTrue(Files.readString(paths.runLog(id)).contains("pass 1 done"));
         assertEquals(
                 refs.sha256(), ReferenceSet.read(paths.runReferencesCopy(id)).sha256());
         String rerun = Files.readString(paths.rerunScript(id), StandardCharsets.UTF_8);
@@ -245,6 +247,43 @@ class UnmixImageJobTest {
     }
 
     @Test
+    void aRerunFromTheRunsCopyOfTheReferencesUpdatesTheSameEntry() throws Exception {
+        UnmixOutcome first = run(opts(), new FakeEngine(refs.values()), List.of());
+        String copy = "unmixing/runs/" + first.runId() + "/references.json";
+
+        UnmixOutcome again = UnmixingScripts.createJob(
+                        project,
+                        entry,
+                        imageData,
+                        copy,
+                        opts("trigger", "rerun"),
+                        List.of(),
+                        new FakeEngine(refs.values()))
+                .run()
+                .images()
+                .get(0);
+
+        assertEquals(first.outputEntryId(), again.outputEntryId(), "the rerun added a new entry");
+        assertEquals("bands_32ch.ome.tif [unmixed: egfp_mcherry]", again.outputEntryName());
+        assertTrue(again.outputFile().contains("__egfp_mcherry__"), again.outputFile());
+
+        // A rerun of the rerun (its record names a run copy as the file) keeps the name too.
+        String copy2 = "unmixing/runs/" + again.runId() + "/references.json";
+        UnmixOutcome third = UnmixingScripts.createJob(
+                        project,
+                        entry,
+                        imageData,
+                        copy2,
+                        opts("trigger", "rerun"),
+                        List.of(),
+                        new FakeEngine(refs.values()))
+                .run()
+                .images()
+                .get(0);
+        assertEquals(first.outputEntryId(), third.outputEntryId());
+    }
+
+    @Test
     void aRegionRunCoversTheAnnotationsBoundingBoxWithZerosOutside() throws Exception {
         List<PathObject> region = new ArrayList<>(imageData.getHierarchy().getAnnotationObjects());
         FakeEngine engine = new FakeEngine(refs.values());
@@ -257,7 +296,7 @@ class UnmixImageJobTest {
                 region,
                 engine);
 
-        UnmixOutcome outcome = job.run();
+        UnmixOutcome outcome = job.run().images().get(0);
 
         assertTrue(outcome.isComplete(), outcome.toString());
         var out = project.getImageList().stream()
@@ -326,7 +365,7 @@ class UnmixImageJobTest {
         });
         canceler.start();
 
-        UnmixOutcome outcome = job.run();
+        UnmixOutcome outcome = job.run().images().get(0);
         canceler.join(10_000);
 
         assertEquals(RunRecord.STATUS_CANCELED, outcome.status());
@@ -374,7 +413,7 @@ class UnmixImageJobTest {
 
         UnmixImageJob job =
                 UnmixingScripts.createJob(project, entry, imageData, "short.json", opts(), List.of(), engine);
-        UnmixOutcome outcome = job.run();
+        UnmixOutcome outcome = job.run().images().get(0);
 
         assertEquals(RunRecord.STATUS_SKIPPED, outcome.status());
         assertTrue(outcome.message().contains("31"), outcome.message());
@@ -385,6 +424,129 @@ class UnmixImageJobTest {
         assertEquals(RunRecord.STATUS_FAILED, rec.status);
         assertEquals(RunRecord.STATUS_SKIPPED, rec.images.get(0).status);
         assertEquals("E3", rec.preflight.get(0).get("code"));
+    }
+
+    /** Adds an image written from the bands server with {@code channels} channels. */
+    private ProjectImageEntry<BufferedImage> addImage(String name, int channels) throws Exception {
+        Path file = tmp.resolve("images/" + name);
+        try (var s = new BandsServer(refs.values(), channels)) {
+            new OMEPyramidWriter.Builder(s)
+                    .downsamples(1.0)
+                    .tileSize(256)
+                    .channelsInterleaved()
+                    .uncompressed()
+                    .build()
+                    .writeSeries(file.toString());
+        }
+        try (ImageServer<BufferedImage> server = ImageServers.buildServer(file.toUri())) {
+            ProjectImageEntry<BufferedImage> e = project.addImage(server.getBuilder());
+            e.setImageName(name);
+            ImageData<BufferedImage> d = new ImageData<>(server);
+            d.getHierarchy()
+                    .addObject(PathObjects.createAnnotationObject(
+                            ROIs.createRectangleROI(10, 10, 50, 50, ImagePlane.getDefaultPlane()),
+                            qupath.lib.objects.classes.PathClass.fromString("Tumor")));
+            e.saveImageData(d);
+        }
+        project.syncChanges();
+        return e2(name);
+    }
+
+    private ProjectImageEntry<BufferedImage> e2(String name) {
+        return project.getImageList().stream()
+                .filter(e -> e.getImageName().equals(name))
+                .findFirst()
+                .orElseThrow();
+    }
+
+    @Test
+    void aProjectRunUnmixesTheGoodImagesAndSkipsTheRefusedOneWithItsReason() throws Exception {
+        addImage("second_32ch.ome.tif", 32);
+        addImage("short_31ch.ome.tif", 31);
+        FakeEngine engine = new FakeEngine(refs.values());
+
+        BatchOutcome batch = UnmixingScripts.createJob(
+                        project,
+                        project.getImageList().stream()
+                                .map(e -> new UnmixImageJob.Target(e, null, null))
+                                .toList(),
+                        refsName,
+                        opts(),
+                        engine)
+                .run();
+
+        assertEquals(RunRecord.STATUS_PARTIAL, batch.status(), batch.toString());
+        assertEquals(2, batch.withStatus("complete").size(), batch.toString());
+        UnmixOutcome refused = batch.withStatus("skipped").get(0);
+        assertEquals("short_31ch.ome.tif", refused.imageName());
+        assertTrue(refused.message().contains("31 channels"), refused.message());
+        RunRecord rec = RunRecord.read(UnmixingPaths.forProject(project).runJson(batch.runId()));
+        assertEquals(3, rec.images.size());
+        assertTrue(
+                rec.preflight.stream()
+                        .anyMatch(r -> "E3".equals(r.get("code")) && "short_31ch.ome.tif".equals(r.get("image"))),
+                rec.preflight.toString());
+        assertEquals(5, project.getImageList().size());
+        // The two outputs hold the same pixels: same source pixels, same settings.
+        assertEquals(rec.images.get(0).pixelSha256, rec.images.get(1).pixelSha256);
+        assertNotNull(rec.images.get(0).saturationSample);
+
+        // Each source got a runnable workflow step, saved with its data.
+        var steps =
+                e2("second_32ch.ome.tif").readImageData().getHistoryWorkflow().getSteps();
+        var step = steps.get(steps.size() - 1);
+        assertEquals(UnmixImageJob.WORKFLOW_STEP_NAME, step.getName());
+        String cmd = ((qupath.lib.plugins.workflow.ScriptableWorkflowStep) step).getScript();
+        assertTrue(
+                cmd.startsWith("qupath.ext.unmixing.scripting.UnmixingScripts.unmixImage(getCurrentImageData(), "),
+                cmd);
+        assertTrue(cmd.contains("runs/" + batch.runId() + "/references.json"), cmd);
+
+        // A second run over the whole project (names null) leaves the outputs alone.
+        BatchOutcome again = UnmixingScripts.createJob(
+                        project,
+                        project.getImageList().stream()
+                                .map(e -> new UnmixImageJob.Target(e, null, null))
+                                .toList(),
+                        refsName,
+                        opts(),
+                        new FakeEngine(refs.values()))
+                .run();
+        long outputsSkipped = again.images().stream()
+                .filter(o -> o.message() != null && o.message().contains("an unmixed image"))
+                .count();
+        assertEquals(2, outputsSkipped, again.toString());
+        assertEquals(5, project.getImageList().size(), "refreshed, not added");
+        RunRecord rec2 = RunRecord.read(UnmixingPaths.forProject(project).runJson(again.runId()));
+        assertEquals(rec.images.get(0).pixelSha256, rec2.images.get(0).pixelSha256, "same pixels on a repeat run");
+    }
+
+    @Test
+    void aClassRegionUsesEachImagesAnnotationsOfThatClass() throws Exception {
+        addImage("second_32ch.ome.tif", 32);
+        FakeEngine engine = new FakeEngine(refs.values());
+
+        BatchOutcome batch = UnmixingScripts.createJob(
+                        project,
+                        List.of(
+                                new UnmixImageJob.Target(entry, null, null),
+                                new UnmixImageJob.Target(e2("second_32ch.ome.tif"), null, null)),
+                        refsName,
+                        opts("region", "annotations", "regionClass", "Tumor"),
+                        engine)
+                .run();
+
+        // The first image has no Tumor annotation: that image fails with the reason, the second runs.
+        assertEquals(RunRecord.STATUS_PARTIAL, batch.status(), batch.toString());
+        assertTrue(batch.images().get(0).message().contains("No annotations of class Tumor"), batch.toString());
+        var out = project.getImageList().stream()
+                .filter(UnmixedEntry::isOutput)
+                .findFirst()
+                .orElseThrow();
+        try (var s = out.getServerBuilder().build()) {
+            assertEquals(50, s.getWidth());
+            assertEquals(50, s.getHeight());
+        }
     }
 
     private static List<String> channelNames(ImageServer<?> s) {
@@ -497,12 +659,20 @@ class UnmixImageJobTest {
         private final ImageServerMetadata metadata;
 
         BandsServer(double[][] refs) {
-            this.refs = refs;
+            this(refs, refs[0].length);
+        }
+
+        /** Only the first {@code channels} channels (a short image for rule E3). */
+        BandsServer(double[][] refs, int nChannels) {
+            this.refs = new double[refs.length][];
+            for (int k = 0; k < refs.length; k++) {
+                this.refs[k] = java.util.Arrays.copyOf(refs[k], nChannels);
+            }
             List<ImageChannel> channels = new ArrayList<>();
-            for (int c = 0; c < refs[0].length; c++) {
+            for (int c = 0; c < this.refs[0].length; c++) {
                 channels.add(ImageChannel.getInstance("Ch" + c, ImageChannel.getDefaultChannelColor(c)));
             }
-            metadata = new ImageServerMetadata.Builder(BandsServer.class, "bands", W, H)
+            metadata = new ImageServerMetadata.Builder(BandsServer.class, "bands" + nChannels, W, H)
                     .pixelType(PixelType.UINT16)
                     .channels(channels)
                     .rgb(false)
@@ -539,7 +709,7 @@ class UnmixImageJobTest {
 
         @Override
         protected String createID() {
-            return "bands-test";
+            return "bands-test-" + refs[0].length;
         }
 
         @Override

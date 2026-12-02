@@ -106,6 +106,9 @@ public final class RunRecord {
 
     /** The reference set used. */
     public static final class References {
+        /** The set's name (file name without .json; a run copy keeps the original name). */
+        public String name;
+
         public String file;
         public String sha256;
         public List<String> names;
@@ -142,6 +145,7 @@ public final class RunRecord {
         public String message;
         public String outputFile;
         public String outputEntryId;
+        public String outputEntryName;
         public String supersededFile;
         public long tiles;
         public double seconds;
@@ -150,6 +154,10 @@ public final class RunRecord {
         public long nanPixels;
         public long bvlsFallbackPixels;
         public Double relativeResidual;
+        /** SHA-256 of the computed level-0 values (see UnmixedImageServer.pixelHash), or null. */
+        public String pixelSha256;
+        /** What the data check's saturation sample read, or null. */
+        public String saturationSample;
     }
 
     /** A download from fpbase.org the run used. */

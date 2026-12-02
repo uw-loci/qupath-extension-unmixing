@@ -10,6 +10,14 @@
  */
 import qupath.ext.unmixing.scripting.UnmixingScripts
 
+// QuPath runs a script once per image with "Run for project", and so does the command line with
+// -p. This script handles every listed image itself, so only the first call does the work.
+def batchIndex = binding.hasVariable('qupath.script.batchIndex') ? binding.getVariable('qupath.script.batchIndex') : 0
+if (batchIndex > 0) {
+    println 'Spectral unmixing already ran for this batch; nothing to do for this image.'
+    return
+}
+
 def project = getProject()
 if (project == null)
     throw new IllegalStateException('Open the project first: ' + ${PROJECT_PATH_LITERAL})

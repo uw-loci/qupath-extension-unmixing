@@ -70,7 +70,6 @@ import qupath.fx.dialogs.Dialogs;
 import qupath.fx.dialogs.FileChoosers;
 import qupath.lib.gui.QuPathGUI;
 import qupath.lib.images.ImageData;
-import qupath.lib.objects.PathObject;
 import qupath.lib.objects.hierarchy.events.PathObjectSelectionListener;
 import qupath.lib.projects.Project;
 import qupath.lib.projects.ProjectImageEntry;
@@ -94,8 +93,16 @@ public final class UnmixImagesDialog {
     private final Label refsSummary = new Label();
     private final ComboBox<String> normCombo = new ComboBox<>();
     private final Label normHelp = new Label();
+    private final RadioButton scopeCurrent = new RadioButton("Current image");
+    private final RadioButton scopeProject = new RadioButton("Project images");
+    private final VBox selectorBox = new VBox();
+    private ProjectImageSelector selector;
+    private Project<BufferedImage> selectorProject;
     private final RadioButton regionImage = new RadioButton("Whole image");
     private final RadioButton regionAnnotations = new RadioButton("Inside selected annotations");
+    private final RadioButton regionClass = new RadioButton("Inside annotations of class");
+    private final ComboBox<String> classCombo = new ComboBox<>();
+    private final Button scriptButton = new Button("Create script...");
     private final RadioButton planesCurrent = new RadioButton("Current plane");
     private final RadioButton planesAll = new RadioButton("All z-slices and time points");
     private final HBox planesRow;
@@ -187,14 +194,27 @@ public final class UnmixImagesDialog {
         normCombo.valueProperty().addListener((v, o, n) -> normHelp.setText(NORM_HELP.get(normKey())));
         normHelp.setWrapText(true);
 
+        // Scope
+        ToggleGroup scopeGroup = new ToggleGroup();
+        scopeCurrent.setToggleGroup(scopeGroup);
+        scopeProject.setToggleGroup(scopeGroup);
+        scopeCurrent.setTooltip(new Tooltip("Unmix the open image."));
+        scopeProject.setTooltip(new Tooltip("Unmix the images ticked below."));
+        scopeCurrent.setSelected(true);
+        scopeGroup.selectedToggleProperty().addListener((v, o, n) -> scopeChanged());
+
         // Region, planes, output
         ToggleGroup regionGroup = new ToggleGroup();
         regionImage.setToggleGroup(regionGroup);
         regionAnnotations.setToggleGroup(regionGroup);
+        regionClass.setToggleGroup(regionGroup);
         Tooltip regionTip =
                 new Tooltip("Unmix the whole image, or only the pixels inside these annotations (the rest is 0).");
         regionImage.setTooltip(regionTip);
         regionAnnotations.setTooltip(regionTip);
+        regionClass.setTooltip(regionTip);
+        classCombo.setPromptText("class");
+        classCombo.valueProperty().addListener((v, o, n) -> validate());
         regionGroup.selectedToggleProperty().addListener((v, o, n) -> validate());
 
         ToggleGroup planesGroup = new ToggleGroup();
@@ -274,7 +294,12 @@ public final class UnmixImagesDialog {
         form.add(refsSummary, 1, r++);
         form.addRow(r++, new Label("Normalize references:"), normCombo);
         form.add(normHelp, 1, r++);
-        form.addRow(r++, new Label("Region:"), new HBox(12, regionImage, regionAnnotations));
+        form.addRow(r++, new Label("Unmix:"), new HBox(12, scopeCurrent, scopeProject));
+        form.add(selectorBox, 1, r++);
+        form.addRow(
+                r++,
+                new Label("Region:"),
+                new VBox(4, new HBox(12, regionImage, regionAnnotations), new HBox(8, regionClass, classCombo)));
         form.addRow(r++, planesLabel, planesRow);
         form.addRow(r++, new Label("Output:"), new VBox(4, outputImage, outputMeasurements));
         form.addRow(r++, new Label("Name:"), new VBox(2, nameField, nameExample));
@@ -304,7 +329,9 @@ public final class UnmixImagesDialog {
         runButton.setOnAction(e -> run());
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
-        HBox buttons = new HBox(8, spacer, cancel, runButton);
+        scriptButton.setTooltip(new Tooltip("Make a script that repeats these settings, to save or run later."));
+        scriptButton.setOnAction(e -> createScript());
+        HBox buttons = new HBox(8, scriptButton, spacer, cancel, runButton);
         VBox bottom = new VBox(6, creditRow, runOff, buttons);
         bottom.setPadding(new Insets(8, 10, 10, 10));
 
@@ -380,6 +407,7 @@ public final class UnmixImagesDialog {
     private void followImage(ImageData<BufferedImage> data) {
         setImage(data);
         refreshReferenceList();
+        refreshProjectParts();
         boolean stack = data != null
                 && (data.getServer().nZSlices() > 1 || data.getServer().nTimepoints() > 1);
         planesRow.setVisible(stack);
@@ -511,6 +539,36 @@ public final class UnmixImagesDialog {
         acknowledge.setSelected(false);
         acknowledge.setVisible(false);
         acknowledge.setManaged(false);
+        if (isProjectMode()) {
+            List<String> names = selectedNames();
+            if (refsValue == null || refsValue.isBlank() || names.isEmpty()) {
+                showRows(List.of(names.isEmpty() ? "Select at least one image." : "Choose a reference set."));
+                validate();
+                return;
+            }
+            showRows(List.of("Checking " + names.size() + " images..."));
+            validate();
+            Project<BufferedImage> proj = project();
+            Thread t = new Thread(
+                    () -> {
+                        PreflightReport r;
+                        try {
+                            r = UnmixingScripts.check(proj, names, refsValue);
+                        } catch (RuntimeException ex) {
+                            logger.warn("Data check failed: {}", ex.getMessage());
+                            return;
+                        }
+                        Platform.runLater(() -> {
+                            if (gen == checkGeneration.get()) {
+                                showReport(r);
+                            }
+                        });
+                    },
+                    "unmixing-data-check");
+            t.setDaemon(true);
+            t.start();
+            return;
+        }
         if (data == null || refsValue == null || refsValue.isBlank()) {
             showRows(List.of(data == null ? "Open an image or a project first." : "Choose a reference set."));
             validate();
@@ -540,7 +598,22 @@ public final class UnmixImagesDialog {
         List<String> lines = new ArrayList<>(List.of(r.toText().split("\n")));
         ProjectImageEntry<BufferedImage> e = entry(imageData);
         Project<BufferedImage> p = project();
-        if (outputImage.isSelected()
+        if (isProjectMode() && outputImage.isSelected() && refs != null) {
+            long n = selector.getSelectedEntries().stream()
+                    .filter(x -> UnmixedEntry.findExisting(p, x.getID(), refs.name()) != null)
+                    .count();
+            if (n > 0) {
+                lines.add(String.format(
+                        "[NOTE]    %d image%s already ha%s an unmixed image; %s.",
+                        n,
+                        n == 1 ? "" : "s",
+                        n == 1 ? "s" : "ve",
+                        existingCombo.getSelectionModel().getSelectedIndex() == 1
+                                ? "another will be added"
+                                : (n == 1 ? "it" : "they") + " will be updated"));
+            }
+        } else if (!isProjectMode()
+                && outputImage.isSelected()
                 && p != null
                 && e != null
                 && refs != null
@@ -588,15 +661,21 @@ public final class UnmixImagesDialog {
         runOff.setText(why == null ? "" : "Run is off: " + why);
         String imageName = imageData == null ? null : imageName(imageData);
         boolean warn = report != null && report.hasWarnings() && !acknowledge.isSelected();
-        banner.setText(
-                imageName == null
-                        ? "Open an image or a project first."
-                        : "Current image: " + imageName
-                                + (warn ? "   [WARNING] Warnings need your acknowledgment" : ""));
-        banner.setStyle(
-                warn
-                        ? "-fx-background-color: #f0c36d; -fx-text-fill: black;"
-                        : "-fx-background-color: #9cc3e6; -fx-text-fill: black;");
+        String warnText = warn ? "   [WARNING] Warnings need your acknowledgment" : "";
+        if (isProjectMode()) {
+            banner.setText("Project: " + selector.getSelectedCount() + " of " + selector.getTotalCount()
+                    + " images selected" + warnText);
+        } else {
+            banner.setText(
+                    imageName == null ? "Open an image or a project first." : "Current image: " + imageName + warnText);
+        }
+        String color = warn ? "#f0c36d" : isProjectMode() ? "#a8d5a2" : "#9cc3e6";
+        banner.setStyle("-fx-background-color: " + color + "; -fx-text-fill: black;");
+        scriptButton.setDisable(whyNoScript() != null);
+        scriptButton.setTooltip(new Tooltip(
+                whyNoScript() == null
+                        ? "Make a script that repeats these settings, to save or run later."
+                        : "Create script is off: " + whyNoScript()));
         String template = nameField.getText() == null ? "" : nameField.getText();
         nameExample.setText(
                 imageName == null
@@ -611,6 +690,22 @@ public final class UnmixImagesDialog {
     private String whyOff() {
         if (UnmixProgressWindow.isRunning()) {
             return "a run is in progress (see Unmixing Progress).";
+        }
+        if (isProjectMode()) {
+            String why = whyNoScript();
+            if (why != null) {
+                return why;
+            }
+            if (report == null) {
+                return "the data check is running.";
+            }
+            if (report.imagesToRun().isEmpty()) {
+                return "every selected image is refused by the data check.";
+            }
+            if (report.hasWarnings() && !acknowledge.isSelected()) {
+                return "tick the box to confirm you have read the warnings.";
+            }
+            return null;
         }
         if (imageData == null) {
             return "open an image first.";
@@ -631,6 +726,10 @@ public final class UnmixImagesDialog {
                 && UnmixingScripts.selectedAreaAnnotations(imageData).isEmpty()) {
             return "Select at least one area annotation, or choose Whole image.";
         }
+        if (regionClass.isSelected()
+                && (classCombo.getValue() == null || classCombo.getValue().isBlank())) {
+            return "choose the annotation class.";
+        }
         if (outputImage.isSelected()
                 && (nameField.getText() == null || nameField.getText().isBlank())) {
             return "enter a name for the new image.";
@@ -647,7 +746,8 @@ public final class UnmixImagesDialog {
         var viewer = qupath.getViewer();
         o.put("z", viewer == null ? 0 : Math.max(0, viewer.getZPosition()));
         o.put("t", viewer == null ? 0 : Math.max(0, viewer.getTPosition()));
-        o.put("region", regionAnnotations.isSelected() ? "annotations" : "image");
+        o.put("region", regionImage.isSelected() ? "image" : "annotations");
+        o.put("regionClass", regionClass.isSelected() && classCombo.getValue() != null ? classCombo.getValue() : "");
         o.put("output", outputMeasurements.isSelected() ? "measurements" : "image");
         o.put("name", nameField.getText());
         o.put("copyAnnotations", copyBox.isSelected());
@@ -667,17 +767,29 @@ public final class UnmixImagesDialog {
         }
         ImageData<BufferedImage> data = imageData;
         Map<String, Object> options = options();
-        List<PathObject> region = UnmixingScripts.selectedAreaAnnotations(data);
         UnmixImageJob job;
+        int count = 1;
         try {
-            job = UnmixingScripts.createJob(
-                    project() != null && entry(data) != null ? project() : null,
-                    entry(data),
-                    data,
-                    refsCombo.getValue(),
-                    options,
-                    region,
-                    null);
+            if (isProjectMode()) {
+                // The open image runs on its live data (not saved behind the viewer); the others are
+                // read, unmixed and saved one by one.
+                ProjectImageEntry<BufferedImage> open = data == null ? null : entry(data);
+                List<UnmixImageJob.Target> targets = new ArrayList<>();
+                for (ProjectImageEntry<BufferedImage> e : selector.getSelectedEntries()) {
+                    targets.add(new UnmixImageJob.Target(e, e.equals(open) ? data : null, null));
+                }
+                count = targets.size();
+                job = UnmixingScripts.createJob(project(), targets, refsCombo.getValue(), options, null);
+            } else {
+                job = UnmixingScripts.createJob(
+                        project() != null && entry(data) != null ? project() : null,
+                        entry(data),
+                        data,
+                        refsCombo.getValue(),
+                        options,
+                        UnmixingScripts.selectedAreaAnnotations(data),
+                        null);
+            }
         } catch (IOException | IllegalArgumentException e) {
             Dialogs.builder()
                     .owner(stage)
@@ -691,9 +803,134 @@ public final class UnmixImagesDialog {
             UnmixingPreferences.setWorkers(workersSpinner.getValue());
         }
         saveSettings();
-        String description = refs.name() + ", " + normKey() + ", 1 image";
+        String description = refs.name() + ", " + normKey() + ", " + count + " image" + (count == 1 ? "" : "s");
         stage.close();
-        UnmixProgressWindow.start(qupath, job, imageName(data), description);
+        UnmixProgressWindow.start(qupath, job, description);
+    }
+
+    private boolean isProjectMode() {
+        return scopeProject.isSelected() && project() != null && selector != null;
+    }
+
+    private List<String> selectedNames() {
+        List<String> names = new ArrayList<>();
+        if (selector != null) {
+            selector.getSelectedEntries().forEach(e -> names.add(e.getImageName()));
+        }
+        return names;
+    }
+
+    /** Settings problems that also stop Create script; null when the settings are complete. */
+    private String whyNoScript() {
+        if (project() == null) {
+            return "open a project first.";
+        }
+        if (refs == null) {
+            return refsError != null ? "the reference set cannot be read." : "choose a reference set.";
+        }
+        if (isProjectMode()) {
+            if (selector.getSelectedCount() == 0) {
+                return "select at least one image.";
+            }
+            if (regionAnnotations.isSelected()) {
+                return "for project images, choose Whole image or Inside annotations of class.";
+            }
+        } else if (imageData == null || entry(imageData) == null) {
+            return "the open image is not in the project.";
+        }
+        if (regionClass.isSelected()
+                && (classCombo.getValue() == null || classCombo.getValue().isBlank())) {
+            return "choose the annotation class.";
+        }
+        if (outputImage.isSelected()
+                && (nameField.getText() == null || nameField.getText().isBlank())) {
+            return "enter a name for the new image.";
+        }
+        if (isProjectMode() && outputImage.isSelected() && !nameField.getText().contains("{image}")) {
+            return "the name must contain {image}, or the new images would share one name.";
+        }
+        return null;
+    }
+
+    private void scopeChanged() {
+        applyScope();
+        runCheck();
+    }
+
+    private void applyScope() {
+        boolean project = scopeProject.isSelected();
+        selectorBox.setVisible(project);
+        selectorBox.setManaged(project);
+        regionAnnotations.setDisable(project);
+        regionClass.setDisable(!project);
+        classCombo.setDisable(!project);
+        if (project && regionAnnotations.isSelected()) {
+            regionImage.setSelected(true);
+        }
+        if (!project && regionClass.isSelected()) {
+            regionImage.setSelected(true);
+        }
+    }
+
+    /** Rebuilds the image list when the project changed, and the class list. */
+    private void refreshProjectParts() {
+        Project<BufferedImage> p = project();
+        scopeProject.setDisable(p == null);
+        if (p == null && scopeProject.isSelected()) {
+            scopeCurrent.setSelected(true);
+        }
+        if (p != selectorProject) {
+            selectorProject = p;
+            selector = null;
+            selectorBox.getChildren().clear();
+            if (p != null) {
+                List<ProjectImageEntry<BufferedImage>> inputs = new ArrayList<>();
+                for (ProjectImageEntry<BufferedImage> e : p.getImageList()) {
+                    if (!UnmixedEntry.isOutput(e)) {
+                        inputs.add(e);
+                    }
+                }
+                selector = new ProjectImageSelector(p, inputs);
+                selector.selectedCountProperty().addListener((v, o, n) -> scheduleCheck());
+                selectorBox.getChildren().add(selector);
+            }
+        }
+        String keep = classCombo.getValue();
+        List<String> classes = new ArrayList<>();
+        qupath.getAvailablePathClasses().forEach(pc -> {
+            if (pc != null && pc.getName() != null) {
+                classes.add(pc.toString());
+            }
+        });
+        classCombo.getItems().setAll(classes);
+        classCombo.setValue(keep);
+        applyScope();
+    }
+
+    private void createScript() {
+        String why = whyNoScript();
+        if (why != null) {
+            return;
+        }
+        List<String> names =
+                isProjectMode() ? selectedNames() : List.of(entry(imageData).getImageName());
+        Map<String, Object> options = options();
+        if (!isProjectMode() && regionAnnotations.isSelected()) {
+            Dialogs.showWarningNotification(
+                    TITLE, "A script cannot reuse a selection; it unmixes the whole image unless a class is chosen.");
+            options.put("region", "image");
+        }
+        try {
+            String script = UnmixingScripts.projectScript(project(), names, refsCombo.getValue(), options);
+            ProjectScriptWindow.show(qupath, project(), script, names.size());
+        } catch (IOException | IllegalArgumentException e) {
+            Dialogs.builder()
+                    .owner(stage)
+                    .title(TITLE)
+                    .contentText(e.getMessage())
+                    .alertType(Alert.AlertType.ERROR)
+                    .show();
+        }
     }
 
     private boolean confirmSetup() {
