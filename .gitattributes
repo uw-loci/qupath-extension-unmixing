@@ -1,3 +1,4 @@
 # Reference-set fixtures are compared byte for byte (SHA-256) with the files LUMIC wrote;
 # never convert their line endings on checkout.
 src/test/resources/qupath/ext/unmixing/spectra/** -text
+src/test/resources/qupath/ext/unmixing/fpbase/** -text
