@@ -42,6 +42,9 @@ public final class WorkerSlot implements ApposeTaskRunner.WorkerSource {
     private final Logger logger;
 
     private volatile Service service;
+    /** A process being stopped (restart or stop); the shutdown hook stops it if QuPath exits first. */
+    private volatile Service stopping;
+
     private volatile long pid = -1;
     private Thread shutdownHook;
 
@@ -71,6 +74,12 @@ public final class WorkerSlot implements ApposeTaskRunner.WorkerSource {
         return service;
     }
 
+    /** @return the process to stop when the JVM exits: the current one, else one still being stopped */
+    Service toStopAtExit() {
+        Service s = service;
+        return s != null ? s : stopping;
+    }
+
     /** @return true when a process is running */
     public boolean isAlive() {
         Service s = service;
@@ -87,7 +96,7 @@ public final class WorkerSlot implements ApposeTaskRunner.WorkerSource {
         service = started.service();
         pid = started.pid();
         if (shutdownHook == null) {
-            shutdownHook = ApposeSupport.registerShutdownHook("unmixing-worker-" + index, this::current, logger);
+            shutdownHook = ApposeSupport.registerShutdownHook("unmixing-worker-" + index, this::toStopAtExit, logger);
         }
         logger.info("Python process w{} started (PID {}) in {} ms", index, pid, ApposeSupport.elapsedMs(t0));
     }
@@ -96,19 +105,29 @@ public final class WorkerSlot implements ApposeTaskRunner.WorkerSource {
     synchronized void restart(long graceMs) throws IOException {
         Service old = service;
         long oldPid = pid;
+        stopping = old; // before service is cleared, so the shutdown hook always sees one of them
         service = null;
         pid = -1;
         logger.info("Restarting Python process w{} (PID {})", index, oldPid);
-        ApposeSupport.stopWorker(old, graceMs, logger);
+        try {
+            ApposeSupport.stopWorker(old, graceMs, logger);
+        } finally {
+            stopping = null;
+        }
         start();
     }
 
     /** Stops the process and removes the shutdown hook. */
     synchronized void stop(long graceMs) {
         Service old = service;
+        stopping = old;
         service = null;
         pid = -1;
-        ApposeSupport.stopWorker(old, graceMs, logger);
+        try {
+            ApposeSupport.stopWorker(old, graceMs, logger);
+        } finally {
+            stopping = null;
+        }
         ApposeSupport.removeShutdownHook(shutdownHook);
         shutdownHook = null;
     }

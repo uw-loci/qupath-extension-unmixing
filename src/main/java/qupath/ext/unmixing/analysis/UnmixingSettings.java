@@ -1,0 +1,277 @@
+/*
+ * Copyright 2026 Mike Nelson and contributors.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ */
+package qupath.ext.unmixing.analysis;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import qupath.ext.unmixing.run.RunRecord;
+
+/**
+ * Settings of one unmixing run, parsed from the option map the scripting methods take. Unknown
+ * keys and values are errors, so a mistyped option is never silently ignored.
+ *
+ * @param normalization "none", "L1" or "L2": how the references are scaled before the fit
+ * @param residual "rms", "relative" or "none" (no residual channel)
+ * @param nanPolicy "zero" or "nan": what pixels that cannot be fit become
+ * @param planes "all" (every z-slice and time point) or "current" (plane {@code z}, {@code t})
+ * @param z z-slice for {@code planes = "current"}
+ * @param t time point for {@code planes = "current"}
+ * @param region "image" or "annotations" (the selected annotations' bounding box, 0 outside them)
+ * @param output "image" (a new image) or "measurements" (mean abundances on the annotations)
+ * @param name name of the new image; {@code {image}}, {@code {refs}} and {@code {date}} are filled in
+ * @param copyAnnotations copy the source's annotations to the new image
+ * @param existing "update" (refresh an earlier output entry) or "add" (always a new entry)
+ * @param workers Python processes; 0 = the preference
+ * @param failOnWarnings stop when the data check has warnings
+ * @param trigger what started the run, recorded in the run record
+ */
+public record UnmixingSettings(
+        String normalization,
+        String residual,
+        String nanPolicy,
+        String planes,
+        int z,
+        int t,
+        String region,
+        String output,
+        String name,
+        boolean copyAnnotations,
+        String existing,
+        int workers,
+        boolean failOnWarnings,
+        String trigger) {
+
+    /** Tile edge in pixels; QuPath's preferred size. */
+    public static final int TILE_SIZE = 512;
+
+    /** Default name of the new image (02_design: {@code <source> [unmixed: <refs>]}). */
+    public static final String DEFAULT_NAME = "{image} [unmixed: {refs}]";
+
+    static final List<String> NORMALIZATIONS = List.of("none", "L1", "L2");
+    static final List<String> RESIDUALS = List.of("rms", "relative", "none");
+    static final List<String> NAN_POLICIES = List.of("zero", "nan");
+    static final List<String> PLANES = List.of("all", "current");
+    static final List<String> REGIONS = List.of("image", "annotations");
+    static final List<String> OUTPUTS = List.of("image", "measurements");
+    static final List<String> EXISTING = List.of("update", "add");
+    static final List<String> TRIGGERS = List.of(
+            RunRecord.TRIGGER_SCRIPT,
+            RunRecord.TRIGGER_DIALOG,
+            RunRecord.TRIGGER_GENERATED_SCRIPT,
+            RunRecord.TRIGGER_RERUN);
+
+    /** Every option key, in the order scripts list them. */
+    public static final List<String> KEYS = List.of(
+            "normalization",
+            "residual",
+            "nanPolicy",
+            "planes",
+            "z",
+            "t",
+            "region",
+            "output",
+            "name",
+            "copyAnnotations",
+            "existing",
+            "workers",
+            "failOnWarnings",
+            "trigger");
+
+    /** Validates every field. */
+    public UnmixingSettings {
+        check("normalization", normalization, NORMALIZATIONS);
+        check("residual", residual, RESIDUALS);
+        check("nanPolicy", nanPolicy, NAN_POLICIES);
+        check("planes", planes, PLANES);
+        check("region", region, REGIONS);
+        check("output", output, OUTPUTS);
+        check("existing", existing, EXISTING);
+        check("trigger", trigger, TRIGGERS);
+        if (z < 0 || t < 0) {
+            throw new IllegalArgumentException("z and t must be 0 or more");
+        }
+        if (workers < 0) {
+            throw new IllegalArgumentException("workers must be 0 (automatic) or more");
+        }
+        if (name == null || name.isBlank()) {
+            throw new IllegalArgumentException("name must not be empty");
+        }
+        if ("measurements".equals(output) && !"annotations".equals(region)) {
+            throw new IllegalArgumentException(
+                    "output 'measurements' needs region 'annotations': the measurements go on the annotations");
+        }
+    }
+
+    /** The defaults: L1, RMS residual, unfit pixels 0, every plane, whole image, new image. */
+    public static UnmixingSettings defaults() {
+        return fromOptions(Map.of());
+    }
+
+    /**
+     * Parses an option map. Values may be strings, numbers or booleans as a Groovy map gives them.
+     *
+     * @throws IllegalArgumentException for an unknown key or value
+     */
+    public static UnmixingSettings fromOptions(Map<String, ?> options) {
+        Map<String, ?> o = options == null ? Map.of() : options;
+        Set<String> unknown = new TreeSet<>(o.keySet());
+        KEYS.forEach(unknown::remove);
+        if (!unknown.isEmpty()) {
+            throw new IllegalArgumentException(
+                    "Unknown option(s): " + String.join(", ", unknown) + ". Known: " + String.join(", ", KEYS));
+        }
+        return new UnmixingSettings(
+                str(o, "normalization", "L1"),
+                str(o, "residual", "rms"),
+                str(o, "nanPolicy", "zero"),
+                str(o, "planes", "all"),
+                integer(o, "z", 0),
+                integer(o, "t", 0),
+                str(o, "region", "image"),
+                str(o, "output", "image"),
+                str(o, "name", DEFAULT_NAME),
+                bool(o, "copyAnnotations", true),
+                str(o, "existing", "update"),
+                integer(o, "workers", 0),
+                bool(o, "failOnWarnings", false),
+                str(o, "trigger", RunRecord.TRIGGER_SCRIPT));
+    }
+
+    /** @return these settings as an option map, every key present, in {@link #KEYS} order */
+    public Map<String, Object> toOptions() {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("normalization", normalization);
+        m.put("residual", residual);
+        m.put("nanPolicy", nanPolicy);
+        m.put("planes", planes);
+        m.put("z", z);
+        m.put("t", t);
+        m.put("region", region);
+        m.put("output", output);
+        m.put("name", name);
+        m.put("copyAnnotations", copyAnnotations);
+        m.put("existing", existing);
+        m.put("workers", workers);
+        m.put("failOnWarnings", failOnWarnings);
+        m.put("trigger", trigger);
+        return m;
+    }
+
+    /** @return a copy with another trigger */
+    public UnmixingSettings withTrigger(String newTrigger) {
+        Map<String, Object> m = toOptions();
+        m.put("trigger", newTrigger);
+        return fromOptions(m);
+    }
+
+    /** @return true when a residual channel is written */
+    public boolean hasResidual() {
+        return !"none".equals(residual);
+    }
+
+    /** @return the residual mode sent to Python ("rms" when no channel is written) */
+    public String pythonResidual() {
+        return hasResidual() ? residual : "rms";
+    }
+
+    /** @return the LUMIC solver for {@code k} components, as {@code init_unmixing.solver_for} picks it */
+    public static String solverFor(int k) {
+        return k <= 6 ? "auto" : "nnls";
+    }
+
+    /**
+     * The new image's name.
+     *
+     * @param image source image name
+     * @param refs reference set name
+     * @param date run date, e.g. {@code 2026-12-02}
+     */
+    public String outputName(String image, String refs, String date) {
+        return name.replace("{image}", image).replace("{refs}", refs).replace("{date}", date);
+    }
+
+    /**
+     * @return SHA-256 hex of these settings, the reference hash, the source and the clock, for run
+     *     IDs (two runs started in the same second get different IDs)
+     */
+    public String hash(String referencesSha256, String source) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            String text = toOptions() + "|" + referencesSha256 + "|" + source + "|" + System.nanoTime();
+            return HexFormat.of().formatHex(md.digest(text.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static void check(String key, String value, List<String> allowed) {
+        if (value == null || !allowed.contains(value)) {
+            throw new IllegalArgumentException(
+                    "Option " + key + " must be one of " + String.join(", ", allowed) + ", not " + value);
+        }
+    }
+
+    private static String str(Map<String, ?> o, String key, String dflt) {
+        Object v = o.get(key);
+        if (v == null) {
+            return dflt;
+        }
+        String s = v.toString();
+        return switch (key) {
+            case "normalization" -> {
+                String up = s.toUpperCase(Locale.ROOT);
+                yield "NONE".equals(up) ? "none" : up;
+            }
+            case "name" -> s;
+            default -> s.toLowerCase(Locale.ROOT);
+        };
+    }
+
+    private static int integer(Map<String, ?> o, String key, int dflt) {
+        Object v = o.get(key);
+        if (v == null) {
+            return dflt;
+        }
+        if (v instanceof Number n) {
+            if (n.doubleValue() != Math.rint(n.doubleValue())) {
+                throw new IllegalArgumentException("Option " + key + " must be a whole number, not " + v);
+            }
+            return n.intValue();
+        }
+        try {
+            return Integer.parseInt(v.toString().strip());
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("Option " + key + " must be a whole number, not " + v);
+        }
+    }
+
+    private static boolean bool(Map<String, ?> o, String key, boolean dflt) {
+        Object v = o.get(key);
+        if (v == null) {
+            return dflt;
+        }
+        if (v instanceof Boolean b) {
+            return b;
+        }
+        String s = v.toString().strip().toLowerCase(Locale.ROOT);
+        if ("true".equals(s) || "false".equals(s)) {
+            return Boolean.parseBoolean(s);
+        }
+        throw new IllegalArgumentException("Option " + key + " must be true or false, not " + v);
+    }
+}

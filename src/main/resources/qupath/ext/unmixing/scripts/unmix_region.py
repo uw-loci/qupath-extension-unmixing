@@ -5,8 +5,8 @@ using LUMIC's positive (nonnegative) least squares.
 Inputs (Appose injects them as Python variables):
     image         : NDArray float32 (C, H, W), the region's channels in image order
     mask          : NDArray uint8 (H, W), nonzero = pixel belongs to the region
-    spectra_json  : str, path to a LUMIC SpectrumCollection JSON file
-                    (SpectrumCollection.save_json), K components x C channels
+    basis         : NDArray float64 (K, C), reference spectra as stored (raw)
+    names         : list of K str, component names in row order
     normalization : str, "none" | "L1" | "L2", applied to the reference rows
                     before the fit (LUMIC normalize_components)
 
@@ -62,14 +62,10 @@ def run_unmix(pixels, spectra, normalization):
 
 
 try:
-    from lumic import SpectrumCollection
-
     t0 = time.time()
     img = image.ndarray()
     msk = mask.ndarray()
-    with unmix_lock:
-        refs = SpectrumCollection.load_json(spectra_json)
-    values = np.asarray(refs.values, dtype=float)
+    values = np.asarray(basis.ndarray(), dtype=float)
     if values.ndim != 2:
         raise ValueError(
             "Reference spectra must be a 2-D table (components x channels); got shape %s"
@@ -88,7 +84,7 @@ try:
     pixels = img.reshape(n_channels, -1).T[inside].astype(float)
     with unmix_lock:
         result = run_unmix(pixels, values, normalization)
-    names = list(refs.names) if getattr(refs, "names", None) else []
+    names = list(names) if names else []
     if len(names) != values.shape[0]:
         names = ["Component %d" % (i + 1) for i in range(values.shape[0])]
     result["names"] = [str(n) for n in names]

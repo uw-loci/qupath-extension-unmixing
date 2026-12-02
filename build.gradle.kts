@@ -46,10 +46,16 @@ dependencies {
     // NOT shadowed -- Appose is on QuPath's classpath at runtime (DL classifier precedent).
     implementation("org.apposed:appose:0.12.0")
 
+    // OMEPyramidWriter (the unmixed image's two-pass write). QuPath provides the Bio-Formats
+    // extension at runtime, so it is compiled against, not bundled.
+    compileOnly("io.github.qupath:qupath-extension-bioformats:0.7.0")
+
 
     // For testing
     testImplementation(libs.bundles.qupath)
     testImplementation("io.github.qupath:qupath-app:0.7.0")
+    // The two-pass write and the output entry are tested with the real writer and reader.
+    testImplementation("io.github.qupath:qupath-extension-bioformats:0.7.0")
     testImplementation("org.junit.jupiter:junit-jupiter:5.13.4")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.13.4")
     testImplementation("org.assertj:assertj-core:3.27.7")

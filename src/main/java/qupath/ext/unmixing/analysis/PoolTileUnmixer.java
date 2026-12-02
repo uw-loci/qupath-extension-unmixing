@@ -1,0 +1,81 @@
+/*
+ * Copyright 2026 Mike Nelson and contributors.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ */
+package qupath.ext.unmixing.analysis;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import java.io.IOException;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import org.apposed.appose.NDArray;
+import org.apposed.appose.Service.Task;
+import qupath.ext.unmixing.service.ApposeArrays;
+import qupath.ext.unmixing.service.ApposeUnmixingService;
+
+/** Runs {@code unmix_tile.py} on the next free Python process. */
+public final class PoolTileUnmixer implements TileUnmixer {
+
+    private final ApposeUnmixingService service;
+    private final double[][] basis;
+    private final UnmixingSettings settings;
+
+    /**
+     * @param service the started service
+     * @param basis reference spectra as stored, {@code [K][C]}
+     * @param settings normalization, residual and unfit-pixel policy
+     */
+    public PoolTileUnmixer(ApposeUnmixingService service, double[][] basis, UnmixingSettings settings) {
+        this.service = service;
+        this.basis = basis;
+        this.settings = settings;
+    }
+
+    @Override
+    public Result unmix(float[] chw, int channels, int height, int width) throws IOException {
+        int k = basis.length;
+        NDArray image = null;
+        NDArray out = null;
+        NDArray refs = null;
+        try {
+            image = ApposeArrays.allocate(NDArray.DType.FLOAT32, channels, height, width);
+            ApposeArrays.bytes(image).asFloatBuffer().put(chw);
+            out = ApposeArrays.allocate(NDArray.DType.FLOAT32, k + 1, height, width);
+            refs = ApposeArrays.float64Matrix(basis, k, channels);
+            Map<String, Object> inputs = new LinkedHashMap<>();
+            inputs.put("image", image);
+            inputs.put("out", out);
+            inputs.put("basis", refs);
+            inputs.put("normalization", settings.normalization());
+            inputs.put("residual", settings.pythonResidual());
+            inputs.put("nan_policy", settings.nanPolicy());
+            Task task = service.runTask("unmix_tile", inputs);
+            float[] flat = ApposeArrays.toFloats(out);
+            int n = height * width;
+            float[][] bands = new float[k + 1][n];
+            for (int b = 0; b <= k; b++) {
+                System.arraycopy(flat, b * n, bands[b], 0, n);
+            }
+            return new Result(bands, parseStats(String.valueOf(task.outputs.get("stats"))));
+        } finally {
+            ApposeArrays.closeQuietly(image, out, refs);
+        }
+    }
+
+    static TileStats parseStats(String json) {
+        JsonObject o = JsonParser.parseString(json).getAsJsonObject();
+        return new TileStats(
+                o.get("solved_pixels").getAsLong(),
+                o.get("zero_pixels").getAsLong(),
+                o.get("nan_pixels").getAsLong(),
+                o.get("bvls_fallback").getAsLong(),
+                o.get("sum_sq_res").getAsDouble(),
+                o.get("sum_sq_x").getAsDouble());
+    }
+}

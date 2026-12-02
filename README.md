@@ -42,40 +42,60 @@ installs and their licenses.
 
 ## What it does today
 
-**Extensions > Spectral Unmixing > Unmix selected annotation...**
+**Extensions > Spectral Unmixing > Unmix images...** unmixes the image that is open.
 
 1. Open a multichannel image with one channel per detector band (for example a ZEISS
-   lambda stack exported to OME-TIFF), and select one area annotation.
-2. Choose a reference-spectra file: a LUMIC `SpectrumCollection` JSON, made in Python
-   with `SpectrumCollection.save_json(...)` (see LUMIC's
+   lambda stack exported to OME-TIFF).
+2. Choose a reference set: a LUMIC `SpectrumCollection` JSON, made in Python with
+   `SpectrumCollection.save_json(...)` (see LUMIC's
    [Load spectra](https://cci-gu-sweden.github.io/lumic/backend/load-spectra/) page).
-   It must have the same detector channels, in the same order, as the image.
-3. Choose how the reference spectra are normalized before the fit (`none`, `L1`,
-   `L2`; LUMIC's `normalize_components`).
+   Sets saved in `<project>/unmixing/references/` are listed; **Browse...** opens any other.
+   The set must have the same detector channels, in the same order, as the image.
+3. Choose how the references are normalized before the fit. The default, **L1**, makes an
+   abundance "that component's signal summed over all channels", comparable between
+   components; **L2** and **None** are LUMIC's other `normalize_components` choices.
+4. Choose the region (the whole image, or only the pixels inside the selected annotations,
+   with everything else 0) and the output:
+   - **New image with abundance channels**: a new project image, named
+     `<image> [unmixed: <reference set>]` by default, with one 32-bit channel per component
+     and a `Residual` channel (root mean square over channels of what the references leave
+     unexplained, in the image's intensity units). The image's annotations are copied to it.
+     Running again with the same reference set updates that image; the earlier file stays on
+     disk.
+   - **Mean abundances as annotation measurements**: no new image; each selected annotation
+     gets `LUMIC: <component> mean abundance`, `LUMIC: Relative residual`
+     (`‖X − A·S‖ / ‖X‖` over the region), `LUMIC: Unmixed pixels` and
+     `LUMIC: Unresolved pixels`. An annotation is read in one piece, so one above 2^28 values
+     (pixels x channels; about 2,900 x 2,900 pixels at 32 channels) is refused.
 
-LUMIC's `positive_least_squares` (nonnegative least squares) unmixes every pixel
-inside the annotation at full resolution, and these measurements are added to the
-annotation:
+The dialog checks the image against the reference set as you change settings (channel
+count, wavelengths, pixel size, saturation, free disk space). A refused image cannot be run;
+warnings must be acknowledged first. LUMIC's `positive_least_squares` (nonnegative least
+squares) unmixes the image in 512 x 512 tiles, using one or more Python processes
+(**Advanced**), and the result is written as a pyramidal OME-TIFF in
+`<project>/unmixing/images/`. **Cancel run** in the progress window stops it and removes the
+partial files.
 
-| Measurement | Meaning |
-|---|---|
-| `LUMIC: <component> mean abundance` | Mean abundance of that component over the annotation's pixels, on the scale of the (normalized) reference spectra |
-| `LUMIC: Relative residual` | `‖X − A·S‖ / ‖X‖` over the region: 0 means the references explain the pixels exactly |
-| `LUMIC: Unmixed pixels` | Pixels inside the annotation |
-| `LUMIC: Unresolved pixels` | Pixels LUMIC's solver could not fit (NaN abundance) |
-
-The region is read in one piece, so an annotation above 2^28 values (pixels x
-channels, 1 GiB as 32-bit floats) is refused; for a 32-channel image that is about
-2,900 x 2,900 pixels.
+Every run gets a folder `<project>/unmixing/runs/<run ID>/` with `run.json` and `run.txt`
+(settings, software versions, the data check, pixel counts), `run.log`, a copy of the
+reference set, and `rerun.groovy`, which repeats the run from the Script editor or headless.
+`<project>/unmixing/runs/index.tsv` lists every run.
 
 From a script:
 
 ```groovy
-import qupath.ext.unmixing.analysis.UnmixAnnotationCommand
-def r = UnmixAnnotationCommand.unmixAndMeasure(getCurrentImageData(), getSelectedObject(),
-        new File('/path/to/references.json'), 'none')
-println r.measurements()
+import qupath.ext.unmixing.scripting.UnmixingScripts
+println UnmixingScripts.check(getProject(), null, 'my_refs.json').toText()
+println UnmixingScripts.unmixImage(getCurrentImageData(), 'my_refs.json', [normalization: 'L1'])
+println UnmixingScripts.unmixAnnotation(getCurrentImageData(), getSelectedObject(), 'my_refs.json', [:])
 ```
+
+Option keys (unknown keys are an error): `normalization` (`L1`, `L2`, `none`), `residual`
+(`rms`, `relative`, `none`), `nanPolicy` (`zero`, `nan`), `planes` (`all`, `current` with
+`z`, `t`), `region` (`image`, `annotations`: the selected area annotations), `output`
+(`image`, `measurements`), `name` (`{image}`, `{refs}`, `{date}` are filled in),
+`copyAnnotations`, `existing` (`update`, `add`), `workers` (0 = the preference),
+`failOnWarnings`.
 
 ## Installation
 
@@ -108,14 +128,11 @@ plus `pytest`). Without it the Python tests are skipped with a message.
 
 In rough order; all of it is LUMIC functionality this extension does not expose yet:
 
-- Abundance maps as image channels (a per-pixel result, not only the region mean),
-  plus reconstruction and residual images.
 - Building reference spectra in QuPath: from annotations drawn on single-label
   regions, and from LUMIC's bundled FPbase spectra for a chosen detector profile.
 - Finding candidate spectra in the image (`essential_spectral_pixels`,
   `unique_profiles`, `spectral_uniqueness_map`) and refining them with MCR-ALS.
-- Tiled processing of whole images and batch runs over a project.
-- A workflow step so a run can be replayed as a script.
+- Batch runs over a project (with a generated script), and a workflow step.
 
 ## License
 

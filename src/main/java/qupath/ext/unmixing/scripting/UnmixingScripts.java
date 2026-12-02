@@ -13,28 +13,43 @@ import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import qupath.ext.unmixing.analysis.PoolEngine;
+import qupath.ext.unmixing.analysis.UnmixImageJob;
+import qupath.ext.unmixing.analysis.UnmixOutcome;
+import qupath.ext.unmixing.analysis.UnmixResult;
+import qupath.ext.unmixing.analysis.UnmixingSettings;
 import qupath.ext.unmixing.check.ImageFacts;
 import qupath.ext.unmixing.check.Preflight;
 import qupath.ext.unmixing.check.PreflightReport;
 import qupath.ext.unmixing.run.UnmixingPaths;
+import qupath.ext.unmixing.service.ApposeUnmixingService;
 import qupath.ext.unmixing.spectra.ReferenceSet;
+import qupath.lib.images.ImageData;
 import qupath.lib.images.servers.ImageServer;
+import qupath.lib.objects.PathObject;
 import qupath.lib.projects.Project;
 import qupath.lib.projects.ProjectImageEntry;
+import qupath.lib.scripting.QP;
 
 /**
  * Scripting entry points of the Spectral Unmixing extension. Every dialog action goes through
  * these methods, so a dialog run and a script run share one code path.
  *
  * <pre>{@code
- * def report = qupath.ext.unmixing.scripting.UnmixingScripts.check(getProject(), null, 'my_refs.json')
- * println report.toText()
+ * import qupath.ext.unmixing.scripting.UnmixingScripts
+ * println UnmixingScripts.check(getProject(), null, 'my_refs.json').toText()
+ * println UnmixingScripts.unmixImage(getCurrentImageData(), 'my_refs.json', [normalization: 'L1'])
  * }</pre>
+ *
+ * <p>Option keys are listed in {@link UnmixingSettings}; an unknown key is an error.
  */
 public final class UnmixingScripts {
 
@@ -72,6 +87,155 @@ public final class UnmixingScripts {
         }
         logger.info("Data check of {} image(s) against {}:\n{}", facts.size(), references, report.toText());
         return report;
+    }
+
+    /**
+     * Unmixes an image of the current project into a new entry with one channel per component
+     * (plus a residual channel). With {@code region: 'annotations'} the selected area annotations
+     * set the region. Sets up the Python environment first if needed.
+     *
+     * @param imageData the image; it must belong to the current project, or be a local file
+     * @param references reference file: absolute, or relative to {@code <project>/unmixing/references/}
+     *     or the project folder
+     * @param options see {@link UnmixingSettings}; null for the defaults
+     * @return what the run did; canceled and refused runs return, failed runs throw
+     */
+    public static UnmixOutcome unmixImage(ImageData<BufferedImage> imageData, String references, Map<String, ?> options)
+            throws IOException {
+        Project<BufferedImage> project = QP.getProject();
+        ProjectImageEntry<BufferedImage> entry = project == null ? null : project.getEntry(imageData);
+        if (entry == null) {
+            project = null;
+        }
+        return unmixEntry(project, entry, imageData, references, options, selectedAreaAnnotations(imageData));
+    }
+
+    /**
+     * Unmixes one project entry (used by the dialog and by {@code rerun.groovy}).
+     *
+     * @param imageData the entry's image data, read by the caller (its hierarchy gives the annotations)
+     * @param regionAnnotations area annotations for {@code region: 'annotations'}, or empty
+     */
+    public static UnmixOutcome unmixEntry(
+            Project<BufferedImage> project,
+            ProjectImageEntry<BufferedImage> entry,
+            ImageData<BufferedImage> imageData,
+            String references,
+            Map<String, ?> options,
+            Collection<PathObject> regionAnnotations)
+            throws IOException {
+        return createJob(project, entry, imageData, references, options, regionAnnotations, null)
+                .run();
+    }
+
+    /**
+     * Unmixes one area annotation and writes the mean abundance of each component, the relative
+     * residual and the pixel counts as its measurements (no new image).
+     *
+     * @return the measurements written
+     */
+    public static Map<String, Number> unmixAnnotation(
+            ImageData<BufferedImage> imageData, PathObject annotation, String references, Map<String, ?> options)
+            throws IOException {
+        Map<String, Object> opts = new LinkedHashMap<>(options == null ? Map.of() : options);
+        opts.put("output", "measurements");
+        opts.put("region", "annotations");
+        Project<BufferedImage> project = QP.getProject();
+        ProjectImageEntry<BufferedImage> entry = project == null ? null : project.getEntry(imageData);
+        UnmixOutcome outcome =
+                unmixEntry(entry == null ? null : project, entry, imageData, references, opts, List.of(annotation));
+        if (!outcome.isComplete()) {
+            throw new IOException(outcome.message());
+        }
+        Map<String, Number> out = new LinkedHashMap<>();
+        var ml = annotation.getMeasurementList();
+        for (String key : ml.getNames()) {
+            if (key.startsWith(UnmixResult.PREFIX)) {
+                out.put(key, ml.get(key));
+            }
+        }
+        return out;
+    }
+
+    /**
+     * A job the caller runs and can cancel, for the dialog; {@link #unmixEntry} runs one directly.
+     *
+     * @param engine where tiles are solved; null for the Python processes
+     */
+    public static UnmixImageJob createJob(
+            Project<BufferedImage> project,
+            ProjectImageEntry<BufferedImage> entry,
+            ImageData<BufferedImage> imageData,
+            String references,
+            Map<String, ?> options,
+            Collection<PathObject> regionAnnotations,
+            UnmixImageJob.Engine engine)
+            throws IOException {
+        UnmixingSettings settings = UnmixingSettings.fromOptions(options);
+        Path refsPath = project != null
+                ? UnmixingPaths.forProject(project).resolveReferences(references)
+                : Path.of(references).toAbsolutePath();
+        ReferenceSet refs = ReferenceSet.read(refsPath);
+        List<PathObject> region = "annotations".equals(settings.region())
+                ? new ArrayList<>(regionAnnotations == null ? List.of() : regionAnnotations)
+                : List.of();
+        return new UnmixImageJob(
+                project,
+                entry,
+                imageData,
+                refs,
+                settings,
+                region,
+                engine != null ? engine : new PoolEngine(ApposeUnmixingService.getInstance(), null));
+    }
+
+    /**
+     * The data check for one open image, as the Unmix Images dialog shows it.
+     *
+     * @param project the project, or null for an image opened alone
+     * @param entry the image's entry, or null
+     * @param references reference file, resolved as in {@link #unmixImage}
+     * @param planes "all" or "current"
+     */
+    public static PreflightReport checkImage(
+            Project<BufferedImage> project,
+            ProjectImageEntry<BufferedImage> entry,
+            ImageData<BufferedImage> imageData,
+            String references,
+            String planes) {
+        String name = entry != null
+                ? entry.getImageName()
+                : imageData.getServer().getMetadata().getName();
+        ImageFacts facts;
+        try {
+            facts = ImageFacts.read(name, entry == null ? null : entry.getID(), imageData.getServer(), true);
+        } catch (Exception e) {
+            facts = ImageFacts.unreadable(name, entry == null ? null : entry.getID(), String.valueOf(e.getMessage()));
+        }
+        UnmixingPaths paths = project != null ? UnmixingPaths.forProject(project) : null;
+        Preflight.Options opts = new Preflight.Options(planes, paths == null ? -1 : paths.freeBytes(), paths);
+        Path refsPath = paths != null
+                ? paths.resolveReferences(references)
+                : Path.of(references).toAbsolutePath();
+        try {
+            return Preflight.check(List.of(facts), ReferenceSet.read(refsPath), opts);
+        } catch (IOException e) {
+            String why = e instanceof ReferenceSet.InvalidReferenceSetException
+                    ? e.getMessage()
+                    : "cannot open " + refsPath + " (" + e.getClass().getSimpleName() + ")";
+            return Preflight.checkUnreadableReferences(List.of(facts), references, why, opts);
+        }
+    }
+
+    /** @return the selected annotations with an area, in selection order */
+    public static List<PathObject> selectedAreaAnnotations(ImageData<BufferedImage> imageData) {
+        List<PathObject> out = new ArrayList<>();
+        for (PathObject p : imageData.getHierarchy().getSelectionModel().getSelectedObjects()) {
+            if (p.isAnnotation() && p.getROI() != null && p.getROI().isArea()) {
+                out.add(p);
+            }
+        }
+        return out;
     }
 
     /** Facts for one entry; an image that cannot be opened becomes an E5 row, not an exception. */

@@ -52,11 +52,14 @@ def reference_collection():
 
 def run_script(image, mask, spectra_json, normalization="none", lock=None):
     task = FakeTask()
+    refs = SpectrumCollection.load_json(spectra_json)
     scope = {
         "task": task,
         "image": FakeNDArray(image),
         "mask": FakeNDArray(mask),
-        "spectra_json": str(spectra_json),
+        # Java reads the reference file (ReferenceSet) and passes its rows and names.
+        "basis": FakeNDArray(np.asarray(refs.values, dtype=np.float64)),
+        "names": list(refs.names),
         "normalization": normalization,
         "lumic_version": "test",
         "unmix_lock": lock if lock is not None else threading.Lock(),

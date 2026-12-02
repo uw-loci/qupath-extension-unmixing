@@ -1,0 +1,80 @@
+/*
+ * Copyright 2026 Mike Nelson and contributors.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ */
+package qupath.ext.unmixing.analysis;
+
+import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.util.function.Consumer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import qupath.ext.unmixing.LumicCredits;
+import qupath.ext.unmixing.service.ApposeUnmixingService;
+import qupath.ext.unmixing.spectra.ReferenceSet;
+import qupath.lib.images.ImageData;
+import qupath.lib.objects.PathObject;
+
+/** {@link UnmixImageJob.Engine} on the extension's pool of Python processes running LUMIC. */
+public final class PoolEngine implements UnmixImageJob.Engine {
+
+    private static final Logger logger = LoggerFactory.getLogger(PoolEngine.class);
+
+    private final ApposeUnmixingService service;
+    private final Consumer<String> status;
+
+    /**
+     * @param service the service (set up on first use)
+     * @param status receives set-up progress; may be null
+     */
+    public PoolEngine(ApposeUnmixingService service, Consumer<String> status) {
+        this.service = service;
+        this.status = status;
+    }
+
+    @Override
+    public int start(int wanted) throws IOException {
+        if (!service.isAvailable()) {
+            service.initialize(msg -> {
+                logger.info("[setup] {}", msg);
+                if (status != null) {
+                    status.accept(msg);
+                }
+            });
+        }
+        return service.ensureWorkers(wanted);
+    }
+
+    @Override
+    public TileUnmixer unmixer(double[][] basis, UnmixingSettings settings) {
+        return new PoolTileUnmixer(service, basis, settings);
+    }
+
+    @Override
+    public UnmixResult measure(
+            ImageData<BufferedImage> imageData, PathObject annotation, ReferenceSet refs, String norm)
+            throws IOException {
+        return RegionMeasurements.measure(service, imageData, annotation, refs, norm);
+    }
+
+    @Override
+    public void cancelRunning() {
+        service.restartBusy();
+    }
+
+    @Override
+    public void finish() {
+        service.shrinkToCore();
+    }
+
+    @Override
+    public String lumicVersion() {
+        String v = service.getLumicVersion();
+        return v == null ? LumicCredits.LUMIC_VERSION : v;
+    }
+}

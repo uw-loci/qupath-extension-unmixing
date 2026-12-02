@@ -1,0 +1,289 @@
+/*
+ * Copyright 2026 Mike Nelson and contributors.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ */
+package qupath.ext.unmixing.analysis;
+
+import java.awt.Graphics2D;
+import java.awt.Shape;
+import java.awt.image.BandedSampleModel;
+import java.awt.image.BufferedImage;
+import java.awt.image.ColorModel;
+import java.awt.image.DataBuffer;
+import java.awt.image.DataBufferFloat;
+import java.awt.image.Raster;
+import java.awt.image.WritableRaster;
+import java.io.IOException;
+import java.net.URI;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
+import qupath.lib.color.ColorModelFactory;
+import qupath.lib.images.servers.AbstractTileableImageServer;
+import qupath.lib.images.servers.ImageChannel;
+import qupath.lib.images.servers.ImageServer;
+import qupath.lib.images.servers.ImageServerBuilder.ServerBuilder;
+import qupath.lib.images.servers.ImageServerMetadata;
+import qupath.lib.images.servers.PixelType;
+import qupath.lib.images.servers.TileRequest;
+import qupath.lib.regions.ImageRegion;
+import qupath.lib.regions.RegionRequest;
+
+/**
+ * Abundance channels (plus a residual channel) computed tile by tile from a spectral image.
+ * Full resolution only; every {@link #readTile} reads the source tile and unmixes it once.
+ * Tiles are not kept in QuPath's tile cache, so a tile read twice is computed twice and shows up
+ * in {@link #tilesComputed()}.
+ *
+ * <p>With a region, the server covers the region's bounding box and source pixels outside the
+ * region's shape are set to 0 (which unmixes to 0 without a fit); a tile entirely outside it is
+ * never sent to Python.
+ */
+public final class UnmixedImageServer extends AbstractTileableImageServer {
+
+    private final ImageServer<BufferedImage> source;
+    private final TileUnmixer unmixer;
+    private final int components;
+    private final boolean residualBand;
+    private final ImageRegion bounds;
+    private final Shape region;
+    private final int sourceZ;
+    private final int sourceT;
+    private final boolean singlePlane;
+    private final BooleanSupplier canceled;
+    private final String id;
+    private final ImageServerMetadata metadata;
+    private final ColorModel colorModel;
+
+    private final AtomicLong tilesComputed = new AtomicLong();
+    private final AtomicLong tilesSkipped = new AtomicLong();
+    private final AtomicLong tilesFailed = new AtomicLong();
+    private TileUnmixer.TileStats stats = TileUnmixer.TileStats.EMPTY; // guarded by this
+    private volatile String firstFailure;
+
+    /**
+     * @param source the spectral image
+     * @param names component names; output channels in this order
+     * @param residualBand add a {@code Residual} channel
+     * @param unmixer solves each tile
+     * @param bounds part of the source to cover (level 0); its z and t are used when {@code singlePlane}
+     * @param region pixels to keep inside {@code bounds}, in source coordinates, or null for all
+     * @param singlePlane cover only the plane of {@code bounds}, else every z and t of the source
+     * @param canceled checked before each tile; true makes the tile fail
+     * @param runId makes the server ID unique
+     */
+    public UnmixedImageServer(
+            ImageServer<BufferedImage> source,
+            List<String> names,
+            boolean residualBand,
+            TileUnmixer unmixer,
+            ImageRegion bounds,
+            Shape region,
+            boolean singlePlane,
+            BooleanSupplier canceled,
+            String runId) {
+        this.source = source;
+        this.unmixer = unmixer;
+        this.components = names.size();
+        this.residualBand = residualBand;
+        this.bounds = bounds;
+        this.region = region;
+        this.sourceZ = bounds.getZ();
+        this.sourceT = bounds.getT();
+        this.singlePlane = singlePlane;
+        this.canceled = canceled == null ? () -> false : canceled;
+        this.id = "qupath-unmixing:" + source.getPath() + "#" + runId;
+        List<ImageChannel> channels = new ArrayList<>();
+        for (String n : names) {
+            channels.add(ImageChannel.getInstance(n, ImageChannel.getDefaultChannelColor(channels.size())));
+        }
+        if (residualBand) {
+            channels.add(ImageChannel.getInstance("Residual", ImageChannel.getDefaultChannelColor(channels.size())));
+        }
+        var cal = source.getPixelCalibration();
+        var builder = new ImageServerMetadata.Builder(source.getMetadata())
+                .width(bounds.getWidth())
+                .height(bounds.getHeight())
+                .pixelType(PixelType.FLOAT32)
+                .rgb(false)
+                .channels(channels)
+                .preferredTileSize(UnmixingSettings.TILE_SIZE, UnmixingSettings.TILE_SIZE)
+                .levelsFromDownsamples(1.0)
+                .name(source.getMetadata().getName() + " (unmixed)");
+        if (singlePlane) {
+            builder.sizeZ(1).sizeT(1);
+        }
+        if (cal.hasPixelSizeMicrons()) {
+            builder.pixelSizeMicrons(cal.getPixelWidthMicrons(), cal.getPixelHeightMicrons());
+        }
+        this.metadata = builder.build();
+        this.colorModel = ColorModelFactory.createColorModel(PixelType.FLOAT32, channels);
+    }
+
+    @Override
+    protected BufferedImage readTile(TileRequest request) throws IOException {
+        if (canceled.getAsBoolean()) {
+            throw new IOException("Canceled");
+        }
+        tilesComputed.incrementAndGet();
+        try {
+            return computeTile(request);
+        } catch (IOException | RuntimeException e) {
+            if (tilesFailed.incrementAndGet() == 1) {
+                firstFailure = e.getMessage() == null ? e.toString() : e.getMessage();
+            }
+            throw e;
+        }
+    }
+
+    private BufferedImage computeTile(TileRequest request) throws IOException {
+        int w = request.getTileWidth();
+        int h = request.getTileHeight();
+        int sx = bounds.getX() + request.getImageX();
+        int sy = bounds.getY() + request.getImageY();
+        int z = singlePlane ? sourceZ : request.getZ();
+        int t = singlePlane ? sourceT : request.getT();
+        byte[] mask = regionMask(sx, sy, w, h);
+        int bandsOut = components + (residualBand ? 1 : 0);
+        if (mask != null && allZero(mask)) {
+            tilesSkipped.incrementAndGet();
+            return image(new float[bandsOut][w * h], w, h);
+        }
+        RegionRequest rr = RegionRequest.createInstance(source.getPath(), 1.0, sx, sy, w, h, z, t);
+        BufferedImage img = source.readRegion(rr);
+        int c = source.nChannels();
+        float[] chw = new float[c * w * h];
+        Raster raster = img.getRaster();
+        for (int b = 0; b < c; b++) {
+            float[] band = raster.getSamples(0, 0, w, h, b, (float[]) null);
+            if (mask != null) {
+                for (int i = 0; i < band.length; i++) {
+                    if (mask[i] == 0) {
+                        band[i] = 0f;
+                    }
+                }
+            }
+            System.arraycopy(band, 0, chw, b * w * h, w * h);
+        }
+        TileUnmixer.Result result = unmixer.unmix(chw, c, h, w);
+        if (result.bands().length != components + 1) {
+            throw new IOException("Unmixing returned " + result.bands().length + " bands for " + components
+                    + " components plus the residual");
+        }
+        synchronized (this) {
+            stats = stats.plus(result.stats());
+        }
+        float[][] bands = new float[bandsOut][];
+        System.arraycopy(result.bands(), 0, bands, 0, bandsOut);
+        return image(bands, w, h);
+    }
+
+    private BufferedImage image(float[][] bands, int w, int h) {
+        WritableRaster raster = Raster.createWritableRaster(
+                new BandedSampleModel(DataBuffer.TYPE_FLOAT, w, h, bands.length),
+                new DataBufferFloat(bands, w * h),
+                null);
+        return new BufferedImage(colorModel, raster, false, null);
+    }
+
+    /** @return 1 = keep, 0 = outside the region, per pixel of the tile; null when there is no region */
+    private byte[] regionMask(int x, int y, int w, int h) {
+        if (region == null) {
+            return null;
+        }
+        if (!region.intersects(x, y, w, h)) {
+            return new byte[w * h];
+        }
+        BufferedImage m = new BufferedImage(w, h, BufferedImage.TYPE_BYTE_GRAY);
+        Graphics2D g = m.createGraphics();
+        try {
+            g.translate(-x, -y);
+            g.setColor(java.awt.Color.WHITE);
+            g.fill(region);
+        } finally {
+            g.dispose();
+        }
+        byte[] px = (byte[]) m.getRaster().getDataElements(0, 0, w, h, null);
+        return px;
+    }
+
+    private static boolean allZero(byte[] mask) {
+        for (byte b : mask) {
+            if (b != 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** @return {@link #readTile} calls so far, including failed and skipped tiles */
+    public long tilesComputed() {
+        return tilesComputed.get();
+    }
+
+    /** @return tiles outside the region, written as 0 without Python */
+    public long tilesSkipped() {
+        return tilesSkipped.get();
+    }
+
+    /** @return tiles that failed (the writer logs and skips them, so the caller must check) */
+    public long tilesFailed() {
+        return tilesFailed.get();
+    }
+
+    /** @return the first tile failure's message, or null */
+    public String firstFailure() {
+        return firstFailure;
+    }
+
+    /** @return the counts summed over every tile so far */
+    public synchronized TileUnmixer.TileStats stats() {
+        return stats;
+    }
+
+    /** @return level-0 tiles over every plane this server covers */
+    public long tileCount() {
+        long across = (metadata.getWidth() + UnmixingSettings.TILE_SIZE - 1) / UnmixingSettings.TILE_SIZE;
+        long down = (metadata.getHeight() + UnmixingSettings.TILE_SIZE - 1) / UnmixingSettings.TILE_SIZE;
+        return across * down * metadata.getSizeZ() * metadata.getSizeT();
+    }
+
+    /** Computed tiles are not cached: each is read once by the writer, and a repeat must be visible. */
+    @Override
+    protected Map<RegionRequest, BufferedImage> getCache() {
+        return null;
+    }
+
+    @Override
+    protected ServerBuilder<BufferedImage> createServerBuilder() {
+        return null;
+    }
+
+    @Override
+    protected String createID() {
+        return id;
+    }
+
+    @Override
+    public Collection<URI> getURIs() {
+        return source.getURIs();
+    }
+
+    @Override
+    public String getServerType() {
+        return "Spectral unmixing (LUMIC)";
+    }
+
+    @Override
+    public ImageServerMetadata getOriginalMetadata() {
+        return metadata;
+    }
+}

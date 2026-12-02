@@ -6,10 +6,17 @@ First scaffold.
 
 - Appose environment: Python 3.12 + LUMIC 0.1.0 from PyPI, installed `--frozen` from a
   bundled lockfile (Windows x64, Linux x64, macOS arm64; no Intel Mac, see README).
-- **Unmix selected annotation...**: nonnegative least-squares unmixing with LUMIC of
-  one area annotation against reference spectra in a LUMIC `SpectrumCollection` JSON;
-  writes mean abundance per component, relative residual and pixel counts as
-  measurements. Also callable from scripts (`UnmixAnnotationCommand.unmixAndMeasure`).
+- **Unmix images...** (replaces the scaffold's "Unmix selected annotation..."): unmixes the
+  open image with LUMIC into a new project image with one abundance channel per component
+  plus a residual channel (RMS over channels, in intensity units), written tile by tile as a
+  pyramidal OME-TIFF in `<project>/unmixing/images/`. Region option (whole image, or only
+  inside the selected annotations), current plane or every plane, L1 normalization by default,
+  annotations copied, a re-run updates the earlier image. The old per-annotation result is
+  the "Mean abundances as annotation measurements" output. A live data check, a progress
+  window with Cancel (restarts the busy Python processes, removes partial files), and a run
+  folder per run with `rerun.groovy`.
+- Scripting: `UnmixingScripts.unmixImage`, `unmixEntry`, `unmixAnnotation`, `checkImage`;
+  option maps with unknown keys are refused. `UnmixAnnotationCommand` is gone.
 - **Set up Python environment...**, **About LUMIC and how to cite it...**, and an
   environment-location preference.
 - **Python console** (Extensions > Spectral Unmixing): live output of the Python

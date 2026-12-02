@@ -9,6 +9,7 @@
  */
 package qupath.ext.unmixing.preferences;
 
+import javafx.beans.property.BooleanProperty;
 import javafx.beans.property.IntegerProperty;
 import javafx.beans.property.StringProperty;
 import qupath.fx.prefs.controlsfx.PropertyItemBuilder;
@@ -23,7 +24,15 @@ public final class UnmixingPreferences {
 
     private static StringProperty envBaseDir;
     private static StringProperty envLastBuiltDir;
-    private static StringProperty lastSpectraFile;
+    private static StringProperty lastReferenceSet;
+    private static StringProperty region;
+    private static StringProperty planes;
+    private static StringProperty output;
+    private static StringProperty nameTemplate;
+    private static BooleanProperty addResidual;
+    private static BooleanProperty copyAnnotations;
+    private static StringProperty existingPolicy;
+    private static StringProperty unresolvedPolicy;
     private static StringProperty normalization;
     private static IntegerProperty workers;
     private static boolean installed;
@@ -41,8 +50,16 @@ public final class UnmixingPreferences {
         }
         envBaseDir = PathPrefs.createPersistentPreference(PREFIX + "env.baseDir", "");
         envLastBuiltDir = PathPrefs.createPersistentPreference(PREFIX + "env.lastBuiltDir", "");
-        lastSpectraFile = PathPrefs.createPersistentPreference(PREFIX + "lastSpectraFile", "");
-        normalization = PathPrefs.createPersistentPreference(PREFIX + "normalization", "none");
+        lastReferenceSet = PathPrefs.createPersistentPreference(PREFIX + "lastReferenceSet", "");
+        normalization = PathPrefs.createPersistentPreference(PREFIX + "normalization", "L1");
+        region = PathPrefs.createPersistentPreference(PREFIX + "region", "image");
+        planes = PathPrefs.createPersistentPreference(PREFIX + "planes", "current");
+        output = PathPrefs.createPersistentPreference(PREFIX + "outputKind", "image");
+        nameTemplate = PathPrefs.createPersistentPreference(PREFIX + "nameTemplate", "{image} [unmixed: {refs}]");
+        addResidual = PathPrefs.createPersistentPreference(PREFIX + "addResidual", true);
+        copyAnnotations = PathPrefs.createPersistentPreference(PREFIX + "copyAnnotations", true);
+        existingPolicy = PathPrefs.createPersistentPreference(PREFIX + "existingOutputPolicy", "update");
+        unresolvedPolicy = PathPrefs.createPersistentPreference(PREFIX + "unresolvedPolicy", "zero");
         workers = PathPrefs.createPersistentPreference(PREFIX + "workers", 0);
         installed = true;
     }
@@ -98,15 +115,51 @@ public final class UnmixingPreferences {
         envLastBuiltDir.set(v == null ? "" : v);
     }
 
-    /** @return the reference-spectra file chosen last, or "" */
-    public static String getLastSpectraFile() {
+    /** @return the reference set chosen last (as typed or browsed), or "" */
+    public static String getLastReferenceSet() {
         installPreferences();
-        return lastSpectraFile.get();
+        return lastReferenceSet.get();
     }
 
-    public static void setLastSpectraFile(String v) {
+    public static void setLastReferenceSet(String v) {
         installPreferences();
-        lastSpectraFile.set(v == null ? "" : v);
+        lastReferenceSet.set(v == null ? "" : v);
+    }
+
+    /** @return the Unmix Images dialog's remembered settings, as option values */
+    public static java.util.Map<String, Object> getDialogSettings() {
+        installPreferences();
+        java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
+        m.put("region", region.get());
+        m.put("planes", planes.get());
+        m.put("output", output.get());
+        m.put("name", nameTemplate.get());
+        m.put("residual", addResidual.get());
+        m.put("copyAnnotations", copyAnnotations.get());
+        m.put("existing", existingPolicy.get());
+        m.put("nanPolicy", unresolvedPolicy.get());
+        return m;
+    }
+
+    /** Remembers the Unmix Images dialog's settings. */
+    public static void setDialogSettings(
+            String regionValue,
+            String planesValue,
+            String outputValue,
+            String name,
+            boolean residual,
+            boolean copy,
+            String existing,
+            String nanPolicy) {
+        installPreferences();
+        region.set(regionValue);
+        planes.set(planesValue);
+        output.set(outputValue);
+        nameTemplate.set(name);
+        addResidual.set(residual);
+        copyAnnotations.set(copy);
+        existingPolicy.set(existing);
+        unresolvedPolicy.set(nanPolicy);
     }
 
     /** @return "none", "L1" or "L2" */
@@ -117,7 +170,7 @@ public final class UnmixingPreferences {
 
     public static void setNormalization(String v) {
         installPreferences();
-        normalization.set(v == null ? "none" : v);
+        normalization.set(v == null ? "L1" : v);
     }
 
     /** @return requested number of Python processes; 0 = automatic */

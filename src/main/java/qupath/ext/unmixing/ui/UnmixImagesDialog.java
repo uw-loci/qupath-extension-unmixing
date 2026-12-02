@@ -1,0 +1,714 @@
+/*
+ * Copyright 2026 Mike Nelson and contributors.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ */
+package qupath.ext.unmixing.ui;
+
+import java.awt.image.BufferedImage;
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.DirectoryStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
+import javafx.animation.PauseTransition;
+import javafx.application.Platform;
+import javafx.geometry.Insets;
+import javafx.geometry.Pos;
+import javafx.scene.Scene;
+import javafx.scene.control.Alert;
+import javafx.scene.control.Button;
+import javafx.scene.control.ButtonBar;
+import javafx.scene.control.ButtonType;
+import javafx.scene.control.CheckBox;
+import javafx.scene.control.ComboBox;
+import javafx.scene.control.Hyperlink;
+import javafx.scene.control.Label;
+import javafx.scene.control.RadioButton;
+import javafx.scene.control.ScrollPane;
+import javafx.scene.control.Spinner;
+import javafx.scene.control.TextField;
+import javafx.scene.control.TitledPane;
+import javafx.scene.control.ToggleGroup;
+import javafx.scene.control.Tooltip;
+import javafx.scene.input.Clipboard;
+import javafx.scene.input.ClipboardContent;
+import javafx.scene.layout.BorderPane;
+import javafx.scene.layout.GridPane;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
+import javafx.scene.layout.VBox;
+import javafx.stage.Modality;
+import javafx.stage.Stage;
+import javafx.util.Duration;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import qupath.ext.unmixing.LumicCredits;
+import qupath.ext.unmixing.UnmixingExtension;
+import qupath.ext.unmixing.analysis.UnmixImageJob;
+import qupath.ext.unmixing.analysis.UnmixedEntry;
+import qupath.ext.unmixing.check.PreflightReport;
+import qupath.ext.unmixing.preferences.UnmixingPreferences;
+import qupath.ext.unmixing.run.RunRecord;
+import qupath.ext.unmixing.run.UnmixingPaths;
+import qupath.ext.unmixing.scripting.UnmixingScripts;
+import qupath.ext.unmixing.service.ApposeUnmixingService;
+import qupath.ext.unmixing.service.WorkerSizing;
+import qupath.ext.unmixing.spectra.ReferenceSet;
+import qupath.fx.dialogs.Dialogs;
+import qupath.fx.dialogs.FileChoosers;
+import qupath.lib.gui.QuPathGUI;
+import qupath.lib.images.ImageData;
+import qupath.lib.objects.PathObject;
+import qupath.lib.objects.hierarchy.events.PathObjectSelectionListener;
+import qupath.lib.projects.Project;
+import qupath.lib.projects.ProjectImageEntry;
+
+/**
+ * Unmix Images: the current image, its reference set and settings, the live data check, and
+ * Run. Not modal, so the viewer stays usable (selecting annotations for the region); it follows
+ * the active image. Every action goes through {@link UnmixingScripts}.
+ */
+public final class UnmixImagesDialog {
+
+    private static final Logger logger = LoggerFactory.getLogger(UnmixImagesDialog.class);
+    static final String TITLE = "Unmix Images";
+
+    private static UnmixImagesDialog instance;
+
+    private final QuPathGUI qupath;
+    private final Stage stage = new Stage();
+    private final Label banner = new Label();
+    private final ComboBox<String> refsCombo = new ComboBox<>();
+    private final Label refsSummary = new Label();
+    private final ComboBox<String> normCombo = new ComboBox<>();
+    private final Label normHelp = new Label();
+    private final RadioButton regionImage = new RadioButton("Whole image");
+    private final RadioButton regionAnnotations = new RadioButton("Inside selected annotations");
+    private final RadioButton planesCurrent = new RadioButton("Current plane");
+    private final RadioButton planesAll = new RadioButton("All z-slices and time points");
+    private final HBox planesRow;
+    private final Label planesLabel = new Label("Planes:");
+    private final RadioButton outputImage = new RadioButton("New image with abundance channels (recommended)");
+    private final RadioButton outputMeasurements = new RadioButton("Mean abundances as annotation measurements");
+    private final TextField nameField = new TextField();
+    private final Label nameExample = new Label();
+    private final CheckBox residualBox = new CheckBox("Add a residual channel");
+    private final CheckBox copyBox = new CheckBox("Copy annotations to the new image");
+    private final ComboBox<String> existingCombo = new ComboBox<>();
+    private final Spinner<Integer> workersSpinner;
+    private final Label workersNote = new Label();
+    private final ComboBox<String> unfitCombo = new ComboBox<>();
+    private final VBox checkRows = new VBox(3);
+    private final CheckBox acknowledge = new CheckBox();
+    private final Label runOff = new Label();
+    private final Button runButton = new Button("Run");
+    private final PauseTransition debounce = new PauseTransition(Duration.millis(300));
+    private final AtomicLong checkGeneration = new AtomicLong();
+    private final PathObjectSelectionListener selectionListener =
+            (selected, previous, all) -> Platform.runLater(this::validate);
+
+    private ImageData<BufferedImage> imageData;
+    private PreflightReport report;
+    private ReferenceSet refs;
+    private String refsError;
+
+    private static final Map<String, String> NORMS = new LinkedHashMap<>();
+    private static final Map<String, String> NORM_HELP = new LinkedHashMap<>();
+
+    static {
+        NORMS.put("L1", "L1 (sum to 1)");
+        NORMS.put("L2", "L2 (length 1)");
+        NORMS.put("none", "None (as stored)");
+        NORM_HELP.put(
+                "L1", "Abundance = that component's signal summed over all channels. Comparable between components.");
+        NORM_HELP.put(
+                "L2",
+                "Each reference has length 1; abundance = signal along that spectrum. Comparable between components.");
+        NORM_HELP.put(
+                "none",
+                "Abundance 1 = as bright as the reference as stored (for annotation references: that region's mean).");
+    }
+
+    /** Opens the dialog, or brings it to the front. Call on the FX thread. */
+    public static void show(QuPathGUI qupath) {
+        if (instance == null) {
+            instance = new UnmixImagesDialog(qupath);
+        }
+        instance.stage.show();
+        instance.stage.toFront();
+        instance.followImage(qupath.getImageData());
+    }
+
+    private UnmixImagesDialog(QuPathGUI qupath) {
+        this.qupath = qupath;
+        int maxWorkers = Math.max(1, Runtime.getRuntime().availableProcessors() - 1);
+        int initialWorkers = Math.min(
+                maxWorkers,
+                WorkerSizing.resolve(UnmixingPreferences.getWorkers()).count());
+        workersSpinner = new Spinner<>(1, maxWorkers, Math.max(1, initialWorkers));
+        workersSpinner.setEditable(true);
+        workersSpinner.setPrefWidth(80);
+
+        banner.setMaxWidth(Double.MAX_VALUE);
+        banner.setPadding(new Insets(6, 10, 6, 10));
+        banner.setWrapText(true);
+
+        // Reference set
+        refsCombo.setEditable(true);
+        refsCombo.setPrefWidth(320);
+        refsCombo.setTooltip(
+                new Tooltip("Choose the reference spectra to unmix with. Sets saved in this project are listed."));
+        refsCombo.valueProperty().addListener((v, o, n) -> {
+            readReferences();
+            scheduleCheck();
+        });
+        Button browse = new Button("Browse...");
+        browse.setTooltip(
+                new Tooltip("Open a reference set from a file, such as one made in LUMIC or another project."));
+        browse.setOnAction(e -> browseReferences());
+        refsSummary.setWrapText(true);
+
+        // Normalization
+        normCombo.getItems().addAll(NORMS.values());
+        normCombo.setTooltip(
+                new Tooltip("Scale each reference before the fit. This sets what an abundance value means."));
+        normCombo.valueProperty().addListener((v, o, n) -> normHelp.setText(NORM_HELP.get(normKey())));
+        normHelp.setWrapText(true);
+
+        // Region, planes, output
+        ToggleGroup regionGroup = new ToggleGroup();
+        regionImage.setToggleGroup(regionGroup);
+        regionAnnotations.setToggleGroup(regionGroup);
+        Tooltip regionTip =
+                new Tooltip("Unmix the whole image, or only the pixels inside these annotations (the rest is 0).");
+        regionImage.setTooltip(regionTip);
+        regionAnnotations.setTooltip(regionTip);
+        regionGroup.selectedToggleProperty().addListener((v, o, n) -> validate());
+
+        ToggleGroup planesGroup = new ToggleGroup();
+        planesCurrent.setToggleGroup(planesGroup);
+        planesAll.setToggleGroup(planesGroup);
+        Tooltip planesTip = new Tooltip("Unmix the plane shown, or every z-slice and time point.");
+        planesCurrent.setTooltip(planesTip);
+        planesAll.setTooltip(planesTip);
+        planesGroup.selectedToggleProperty().addListener((v, o, n) -> scheduleCheck());
+        planesRow = new HBox(12, planesCurrent, planesAll);
+
+        ToggleGroup outputGroup = new ToggleGroup();
+        outputImage.setToggleGroup(outputGroup);
+        outputMeasurements.setToggleGroup(outputGroup);
+        outputImage.setTooltip(
+                new Tooltip("Add a new project image with one channel per component, ready for cell detection."));
+        outputMeasurements.setTooltip(
+                new Tooltip("Add each component's mean abundance to the annotations; no new image."));
+        outputGroup.selectedToggleProperty().addListener((v, o, n) -> {
+            boolean measurements = outputMeasurements.isSelected();
+            if (measurements) {
+                regionAnnotations.setSelected(true);
+            }
+            regionImage.setDisable(measurements);
+            nameField.setDisable(measurements);
+            residualBox.setDisable(measurements);
+            copyBox.setDisable(measurements);
+            existingCombo.setDisable(measurements);
+            rerender();
+        });
+
+        nameField.setTooltip(new Tooltip("Name of the new image. {image}, {refs} and {date} are filled in."));
+        nameField.textProperty().addListener((v, o, n) -> validate());
+        nameExample.setStyle("-fx-opacity: 0.75;");
+        residualBox.setTooltip(new Tooltip("Add a channel showing what the references could not explain."));
+        copyBox.setTooltip(new Tooltip("Copy this image's annotations to the new image."));
+        existingCombo.getItems().addAll("Update it (old file kept)", "Add another");
+        existingCombo.setTooltip(
+                new Tooltip("Update the earlier unmixed image (its file is kept on disk) or add another."));
+        existingCombo.valueProperty().addListener((v, o, n) -> rerender());
+
+        // Advanced
+        workersSpinner.setTooltip(
+                new Tooltip("Run several Python processes at once. Faster above 6 components; uses more memory."));
+        workersSpinner.valueProperty().addListener((v, o, n) -> updateWorkersNote());
+        workersNote.setWrapText(true);
+        unfitCombo.getItems().addAll("Write 0 and count them", "Leave them empty (NaN)");
+        unfitCombo.setTooltip(new Tooltip("Write these pixels as 0 (counted in the record) or leave them empty."));
+        GridPane adv = grid();
+        adv.addRow(0, new Label("Python processes"), new HBox(8, workersSpinner, workersNote));
+        adv.addRow(1, new Label("Pixels that cannot be fit:"), unfitCombo);
+        TitledPane advanced = new TitledPane("Advanced", adv);
+        advanced.setExpanded(false);
+
+        // Data check
+        Button recheck = new Button("Re-check");
+        recheck.setTooltip(new Tooltip("Run the data check again."));
+        recheck.setOnAction(e -> runCheck());
+        Button copy = new Button("Copy report");
+        copy.setTooltip(new Tooltip("Copy the data check to the clipboard."));
+        copy.setOnAction(e -> {
+            ClipboardContent c = new ClipboardContent();
+            c.putString(report == null ? "" : report.toText());
+            Clipboard.getSystemClipboard().setContent(c);
+        });
+        acknowledge.setTooltip(new Tooltip("Required to run while the data check shows warnings."));
+        acknowledge.selectedProperty().addListener((v, o, n) -> validate());
+        acknowledge.setWrapText(true);
+        VBox checkBox = new VBox(6, new HBox(8, recheck, copy), checkRows, acknowledge);
+        TitledPane check = new TitledPane("Data check", checkBox);
+        check.setCollapsible(false);
+
+        // Layout
+        GridPane form = grid();
+        int r = 0;
+        form.addRow(r++, new Label("Reference set:"), new HBox(8, refsCombo, browse));
+        form.add(refsSummary, 1, r++);
+        form.addRow(r++, new Label("Normalize references:"), normCombo);
+        form.add(normHelp, 1, r++);
+        form.addRow(r++, new Label("Region:"), new HBox(12, regionImage, regionAnnotations));
+        form.addRow(r++, planesLabel, planesRow);
+        form.addRow(r++, new Label("Output:"), new VBox(4, outputImage, outputMeasurements));
+        form.addRow(r++, new Label("Name:"), new VBox(2, nameField, nameExample));
+        form.add(new HBox(16, residualBox, copyBox), 1, r++);
+        form.addRow(r++, new Label("If an unmixed image already exists:"), existingCombo);
+
+        VBox center = new VBox(10, form, advanced, check);
+        center.setPadding(new Insets(10));
+        ScrollPane scroll = new ScrollPane(center);
+        scroll.setFitToWidth(true);
+
+        Label credit = new Label(
+                "Unmixing by LUMIC (CCI, Univ. of Gothenburg). Please cite LUMIC " + LumicCredits.LUMIC_VERSION + " ");
+        credit.setStyle("-fx-font-size: 90%;");
+        Hyperlink about = new Hyperlink("(About...)");
+        about.setOnAction(e -> UnmixingExtension.showAbout());
+        HBox creditRow = new HBox(0, credit, about);
+        creditRow.setAlignment(Pos.CENTER_LEFT);
+
+        runOff.setWrapText(true);
+        runOff.setStyle("-fx-text-fill: -fx-accent;");
+        Button cancel = new Button("Cancel");
+        cancel.setCancelButton(true);
+        cancel.setOnAction(e -> stage.close());
+        runButton.setDefaultButton(true);
+        runButton.setTooltip(new Tooltip("Start unmixing. Progress opens in its own window."));
+        runButton.setOnAction(e -> run());
+        Region spacer = new Region();
+        HBox.setHgrow(spacer, Priority.ALWAYS);
+        HBox buttons = new HBox(8, spacer, cancel, runButton);
+        VBox bottom = new VBox(6, creditRow, runOff, buttons);
+        bottom.setPadding(new Insets(8, 10, 10, 10));
+
+        BorderPane root = new BorderPane(scroll, banner, null, bottom, null);
+        stage.setScene(new Scene(root, 720, 760));
+        stage.setMinWidth(600);
+        stage.setMinHeight(560);
+        stage.setTitle(TITLE);
+        stage.initOwner(qupath.getStage());
+        stage.initModality(Modality.NONE);
+        stage.setOnHidden(e -> setImage(null));
+
+        debounce.setOnFinished(e -> runCheck());
+        qupath.imageDataProperty().addListener((v, o, n) -> {
+            if (stage.isShowing()) {
+                followImage(n);
+            }
+        });
+        loadSettings();
+    }
+
+    private static GridPane grid() {
+        GridPane g = new GridPane();
+        g.setHgap(8);
+        g.setVgap(6);
+        return g;
+    }
+
+    private void loadSettings() {
+        Map<String, Object> s = UnmixingPreferences.getDialogSettings();
+        normCombo.setValue(NORMS.getOrDefault(UnmixingPreferences.getNormalization(), NORMS.get("L1")));
+        normHelp.setText(NORM_HELP.get(normKey()));
+        ("annotations".equals(s.get("region")) ? regionAnnotations : regionImage).setSelected(true);
+        ("all".equals(s.get("planes")) ? planesAll : planesCurrent).setSelected(true);
+        ("measurements".equals(s.get("output")) ? outputMeasurements : outputImage).setSelected(true);
+        nameField.setText(String.valueOf(s.get("name")));
+        residualBox.setSelected(Boolean.TRUE.equals(s.get("residual")));
+        copyBox.setSelected(Boolean.TRUE.equals(s.get("copyAnnotations")));
+        existingCombo.getSelectionModel().select("add".equals(s.get("existing")) ? 1 : 0);
+        unfitCombo.getSelectionModel().select("nan".equals(s.get("nanPolicy")) ? 1 : 0);
+        updateWorkersNote();
+    }
+
+    private void saveSettings() {
+        UnmixingPreferences.setNormalization(normKey());
+        UnmixingPreferences.setLastReferenceSet(refsCombo.getValue());
+        UnmixingPreferences.setDialogSettings(
+                regionAnnotations.isSelected() ? "annotations" : "image",
+                planesAll.isSelected() ? "all" : "current",
+                outputMeasurements.isSelected() ? "measurements" : "image",
+                nameField.getText(),
+                residualBox.isSelected(),
+                copyBox.isSelected(),
+                existingCombo.getSelectionModel().getSelectedIndex() == 1 ? "add" : "update",
+                unfitCombo.getSelectionModel().getSelectedIndex() == 1 ? "nan" : "zero");
+    }
+
+    private String normKey() {
+        for (var e : NORMS.entrySet()) {
+            if (e.getValue().equals(normCombo.getValue())) {
+                return e.getKey();
+            }
+        }
+        return "L1";
+    }
+
+    private void updateWorkersNote() {
+        int n = workersSpinner.getValue() == null ? 1 : workersSpinner.getValue();
+        workersNote.setText("(suggested: 1 for up to 6 components, 4 above)"
+                + (n > 1 ? " Each Python process uses about 0.3-0.7 GB." : ""));
+    }
+
+    private void followImage(ImageData<BufferedImage> data) {
+        setImage(data);
+        refreshReferenceList();
+        boolean stack = data != null
+                && (data.getServer().nZSlices() > 1 || data.getServer().nTimepoints() > 1);
+        planesRow.setVisible(stack);
+        planesRow.setManaged(stack);
+        planesLabel.setVisible(stack);
+        planesLabel.setManaged(stack);
+        String name = data == null ? null : imageName(data);
+        banner.setText(name == null ? "Open an image or a project first." : "Current image: " + name);
+        runCheck();
+    }
+
+    private void setImage(ImageData<BufferedImage> data) {
+        if (imageData != null) {
+            imageData.getHierarchy().getSelectionModel().removePathObjectSelectionListener(selectionListener);
+        }
+        imageData = data;
+        if (data != null) {
+            data.getHierarchy().getSelectionModel().addPathObjectSelectionListener(selectionListener);
+        }
+    }
+
+    private String imageName(ImageData<BufferedImage> data) {
+        ProjectImageEntry<BufferedImage> e = entry(data);
+        return e != null ? e.getImageName() : data.getServer().getMetadata().getName();
+    }
+
+    private Project<BufferedImage> project() {
+        return qupath.getProject();
+    }
+
+    private ProjectImageEntry<BufferedImage> entry(ImageData<BufferedImage> data) {
+        Project<BufferedImage> p = project();
+        return p == null || data == null ? null : p.getEntry(data);
+    }
+
+    private void refreshReferenceList() {
+        String keep = refsCombo.getValue();
+        if (keep == null || keep.isBlank()) {
+            keep = UnmixingPreferences.getLastReferenceSet();
+        }
+        List<String> items = new ArrayList<>();
+        Project<BufferedImage> p = project();
+        if (p != null) {
+            Path dir = UnmixingPaths.forProject(p).references();
+            if (Files.isDirectory(dir)) {
+                try (DirectoryStream<Path> files = Files.newDirectoryStream(dir, "*.json")) {
+                    files.forEach(f -> items.add(f.getFileName().toString()));
+                } catch (IOException e) {
+                    logger.warn("Could not list {}: {}", dir, e.getMessage());
+                }
+            }
+        }
+        items.sort(String::compareToIgnoreCase);
+        if (keep != null && !keep.isBlank() && !items.contains(keep)) {
+            items.add(0, keep);
+        }
+        refsCombo.getItems().setAll(items);
+        refsCombo.setValue(keep == null || keep.isBlank() ? null : keep);
+        readReferences();
+    }
+
+    private void browseReferences() {
+        Project<BufferedImage> p = project();
+        File dir = p != null ? UnmixingPaths.forProject(p).references().toFile() : null;
+        File f = FileChoosers.promptForFile(
+                stage,
+                "Reference set",
+                dir != null && dir.isDirectory() ? dir : null,
+                FileChoosers.createExtensionFilter("Reference sets (*.json)", "*.json"));
+        if (f == null) {
+            return;
+        }
+        String value = f.getAbsolutePath();
+        if (dir != null
+                && f.toPath()
+                        .toAbsolutePath()
+                        .normalize()
+                        .getParent()
+                        .equals(dir.toPath().toAbsolutePath().normalize())) {
+            value = f.getName();
+        }
+        if (!refsCombo.getItems().contains(value)) {
+            refsCombo.getItems().add(0, value);
+        }
+        refsCombo.setValue(value);
+    }
+
+    private Path resolveReferences(String value) {
+        Project<BufferedImage> p = project();
+        return p != null
+                ? UnmixingPaths.forProject(p).resolveReferences(value)
+                : Path.of(value).toAbsolutePath();
+    }
+
+    private void readReferences() {
+        String v = refsCombo.getValue();
+        refs = null;
+        refsError = null;
+        if (v == null || v.isBlank()) {
+            refsSummary.setText("No reference set chosen.");
+        } else {
+            try {
+                refs = ReferenceSet.read(resolveReferences(v));
+                List<String> names = new ArrayList<>();
+                for (int i = 0; i < refs.nComponents(); i++) {
+                    names.add(refs.displayName(i));
+                }
+                refsSummary.setText(String.format(
+                        "%d components: %s; %d channels",
+                        refs.nComponents(), String.join(", ", names), refs.nChannels()));
+            } catch (IOException | RuntimeException e) {
+                refsError = e.getMessage();
+                refsSummary.setText("Could not read the reference set " + v + ": " + e.getMessage()
+                        + ". Is it a LUMIC reference file?");
+            }
+        }
+        validate();
+    }
+
+    private void scheduleCheck() {
+        debounce.playFromStart();
+    }
+
+    private void runCheck() {
+        long gen = checkGeneration.incrementAndGet();
+        ImageData<BufferedImage> data = imageData;
+        String refsValue = refsCombo.getValue();
+        report = null;
+        acknowledge.setSelected(false);
+        acknowledge.setVisible(false);
+        acknowledge.setManaged(false);
+        if (data == null || refsValue == null || refsValue.isBlank()) {
+            showRows(List.of(data == null ? "Open an image or a project first." : "Choose a reference set."));
+            validate();
+            return;
+        }
+        showRows(List.of("Checking..."));
+        validate();
+        Project<BufferedImage> p = project();
+        ProjectImageEntry<BufferedImage> e = entry(data);
+        String planes = planesAll.isSelected() ? "all" : "current";
+        Thread t = new Thread(
+                () -> {
+                    PreflightReport r = UnmixingScripts.checkImage(p, e, data, refsValue, planes);
+                    Platform.runLater(() -> {
+                        if (gen == checkGeneration.get()) {
+                            showReport(r);
+                        }
+                    });
+                },
+                "unmixing-data-check");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void showReport(PreflightReport r) {
+        report = r;
+        List<String> lines = new ArrayList<>(List.of(r.toText().split("\n")));
+        ProjectImageEntry<BufferedImage> e = entry(imageData);
+        Project<BufferedImage> p = project();
+        if (outputImage.isSelected()
+                && p != null
+                && e != null
+                && refs != null
+                && UnmixedEntry.findExisting(p, e.getID(), refs.name()) != null) {
+            lines.add(
+                    existingCombo.getSelectionModel().getSelectedIndex() == 1
+                            ? "[NOTE]    This image already has an unmixed image; another will be added."
+                            : "[NOTE]    This image already has an unmixed image; it will be updated.");
+        }
+        showRows(lines);
+        long warnings = r.rows().stream()
+                .filter(row -> row.severity() == PreflightReport.Severity.WARNING)
+                .count();
+        acknowledge.setText(
+                "I have read the " + warnings + " warning" + (warnings == 1 ? "" : "s") + " and want to run anyway");
+        acknowledge.setVisible(warnings > 0);
+        acknowledge.setManaged(warnings > 0);
+        validate();
+    }
+
+    /** Shows the current report again after a setting that only changes its notes. */
+    private void rerender() {
+        if (report != null) {
+            boolean ack = acknowledge.isSelected();
+            showReport(report);
+            acknowledge.setSelected(ack);
+        } else {
+            validate();
+        }
+    }
+
+    private void showRows(List<String> lines) {
+        checkRows.getChildren().clear();
+        for (String line : lines) {
+            Label l = new Label(line);
+            l.setWrapText(true);
+            checkRows.getChildren().add(l);
+        }
+    }
+
+    /** Sets Run on or off and says why it is off. */
+    private void validate() {
+        String why = whyOff();
+        runButton.setDisable(why != null);
+        runOff.setText(why == null ? "" : "Run is off: " + why);
+        String imageName = imageData == null ? null : imageName(imageData);
+        boolean warn = report != null && report.hasWarnings() && !acknowledge.isSelected();
+        banner.setText(
+                imageName == null
+                        ? "Open an image or a project first."
+                        : "Current image: " + imageName
+                                + (warn ? "   [WARNING] Warnings need your acknowledgment" : ""));
+        banner.setStyle(
+                warn
+                        ? "-fx-background-color: #f0c36d; -fx-text-fill: black;"
+                        : "-fx-background-color: #9cc3e6; -fx-text-fill: black;");
+        String template = nameField.getText() == null ? "" : nameField.getText();
+        nameExample.setText(
+                imageName == null
+                        ? ""
+                        : "e.g. \""
+                                + template.replace("{image}", imageName)
+                                        .replace("{refs}", refs == null ? "refs" : refs.name())
+                                        .replace("{date}", LocalDate.now().toString())
+                                + "\"");
+    }
+
+    private String whyOff() {
+        if (UnmixProgressWindow.isRunning()) {
+            return "a run is in progress (see Unmixing Progress).";
+        }
+        if (imageData == null) {
+            return "open an image first.";
+        }
+        if (refs == null) {
+            return refsError != null ? "the reference set cannot be read." : "choose a reference set.";
+        }
+        if (report == null) {
+            return "the data check is running.";
+        }
+        if (report.isRefused(imageName(imageData))) {
+            return "this image is refused by the data check.";
+        }
+        if (report.hasWarnings() && !acknowledge.isSelected()) {
+            return "tick the box to confirm you have read the warnings.";
+        }
+        if (regionAnnotations.isSelected()
+                && UnmixingScripts.selectedAreaAnnotations(imageData).isEmpty()) {
+            return "Select at least one area annotation, or choose Whole image.";
+        }
+        if (outputImage.isSelected()
+                && (nameField.getText() == null || nameField.getText().isBlank())) {
+            return "enter a name for the new image.";
+        }
+        return null;
+    }
+
+    private Map<String, Object> options() {
+        Map<String, Object> o = new LinkedHashMap<>();
+        o.put("normalization", normKey());
+        o.put("residual", residualBox.isSelected() ? "rms" : "none");
+        o.put("nanPolicy", unfitCombo.getSelectionModel().getSelectedIndex() == 1 ? "nan" : "zero");
+        o.put("planes", planesAll.isSelected() ? "all" : "current");
+        var viewer = qupath.getViewer();
+        o.put("z", viewer == null ? 0 : Math.max(0, viewer.getZPosition()));
+        o.put("t", viewer == null ? 0 : Math.max(0, viewer.getTPosition()));
+        o.put("region", regionAnnotations.isSelected() ? "annotations" : "image");
+        o.put("output", outputMeasurements.isSelected() ? "measurements" : "image");
+        o.put("name", nameField.getText());
+        o.put("copyAnnotations", copyBox.isSelected());
+        o.put("existing", existingCombo.getSelectionModel().getSelectedIndex() == 1 ? "add" : "update");
+        o.put("workers", workersSpinner.getValue());
+        o.put("trigger", RunRecord.TRIGGER_DIALOG);
+        return o;
+    }
+
+    private void run() {
+        validate();
+        if (runButton.isDisabled()) {
+            return;
+        }
+        if (!ApposeUnmixingService.isEnvironmentBuilt() && !confirmSetup()) {
+            return;
+        }
+        ImageData<BufferedImage> data = imageData;
+        Map<String, Object> options = options();
+        List<PathObject> region = UnmixingScripts.selectedAreaAnnotations(data);
+        UnmixImageJob job;
+        try {
+            job = UnmixingScripts.createJob(
+                    project() != null && entry(data) != null ? project() : null,
+                    entry(data),
+                    data,
+                    refsCombo.getValue(),
+                    options,
+                    region,
+                    null);
+        } catch (IOException | IllegalArgumentException e) {
+            Dialogs.builder()
+                    .owner(stage)
+                    .title(TITLE)
+                    .contentText(e.getMessage())
+                    .alertType(Alert.AlertType.ERROR)
+                    .show();
+            return;
+        }
+        if (workersSpinner.getValue() != null) {
+            UnmixingPreferences.setWorkers(workersSpinner.getValue());
+        }
+        saveSettings();
+        String description = refs.name() + ", " + normKey() + ", 1 image";
+        stage.close();
+        UnmixProgressWindow.start(qupath, job, imageName(data), description);
+    }
+
+    private boolean confirmSetup() {
+        Alert alert = new Alert(
+                Alert.AlertType.CONFIRMATION,
+                "Unmixing needs its Python environment, which is not set up yet. Download about 700 MB now "
+                        + "(several minutes, once)?",
+                new ButtonType("Set up and run", ButtonBar.ButtonData.OK_DONE),
+                ButtonType.CANCEL);
+        alert.initOwner(stage);
+        alert.initModality(Modality.WINDOW_MODAL);
+        alert.setTitle("Spectral Unmixing Setup");
+        alert.setHeaderText(null);
+        return alert.showAndWait()
+                .map(b -> b.getButtonData() == ButtonBar.ButtonData.OK_DONE)
+                .orElse(false);
+    }
+}

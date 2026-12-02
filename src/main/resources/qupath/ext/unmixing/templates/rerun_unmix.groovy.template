@@ -1,0 +1,32 @@
+/*
+ * Replays spectral unmixing run ${RUN_ID} (${STARTED_UTC}).
+ * Unmixing by LUMIC ${LUMIC_VERSION} (Linear Unmixing for Microscopy, CCI, University of
+ * Gothenburg). Please cite: ${LUMIC_CITATION}
+ *
+ * Run it from the Script editor with this project open, or headless:
+ *   QuPath script -p "<project.qpproj>" "<this file>"
+ * It uses the copy of the reference set saved with the run, so later edits to the reference
+ * set do not change the result.
+ */
+import qupath.ext.unmixing.scripting.UnmixingScripts
+
+def project = getProject()
+if (project == null)
+    throw new IllegalStateException('Open the project first: ' + ${PROJECT_PATH_LITERAL})
+def entry = project.getImageList().find { it.getID() == ${ENTRY_ID_LITERAL} }
+if (entry == null)
+    entry = project.getImageList().find { it.getImageName() == ${IMAGE_NAME_LITERAL} }
+if (entry == null)
+    throw new IllegalStateException('Image not in the project: ' + ${IMAGE_NAME_LITERAL})
+
+def references = ${REFERENCES_LITERAL}
+def options = ${OPTIONS_LITERAL}
+// Annotations the region was made from (region 'annotations'), found again by ID.
+def regionIds = [${REGION_IDS_LITERAL}] as Set
+
+def imageData = entry.readImageData()
+def region = imageData.getHierarchy().getAnnotationObjects().findAll { regionIds.contains(it.getID().toString()) }
+if (regionIds && region.size() != regionIds.size())
+    throw new IllegalStateException('Only ' + region.size() + ' of ' + regionIds.size() + ' region annotations were found')
+def outcome = UnmixingScripts.unmixEntry(project, entry, imageData, references, options, region)
+println outcome

@@ -197,6 +197,38 @@ class WorkerPoolTest {
     }
 
     @Test
+    void aProcessBeingRestartedIsStillStoppedIfQuPathExitsMeanwhile() throws Exception {
+        pool.startCore();
+        WorkerSlot slot = pool.slots().get(0);
+        Service old = slot.current();
+        CountDownLatch started = new CountDownLatch(1);
+        Thread runner = new Thread(() -> {
+            try {
+                pool.run("hold", "#fake: hold\n", null, new ApposeTaskRunner.Options().listener(e -> {
+                            if (e.responseType == ResponseType.UPDATE) {
+                                started.countDown();
+                            }
+                        }));
+            } catch (IOException e) {
+                // expected: the restart kills it
+            }
+        });
+        runner.start();
+        assertTrue(started.await(10, TimeUnit.SECONDS), "task started");
+
+        assertEquals(1, pool.restartBusy());
+        // A busy process ignores the closed stdin, so it lives for the whole stop grace period
+        // (as LUMIC does mid-tile). If QuPath exits now, the shutdown hook must still stop it.
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        while (slot.current() == old && System.nanoTime() < deadline) {
+            Thread.sleep(10);
+        }
+        assertTrue(old.isAlive(), "the old process is still being stopped");
+        assertTrue(slot.toStopAtExit() == old, "the shutdown hook would leave the process being stopped running");
+        runner.join(15_000);
+    }
+
+    @Test
     void shutdownStopsEveryProcessAndRefusesTasks() throws Exception {
         pool.startCore();
         assertEquals(3, pool.grow(3));

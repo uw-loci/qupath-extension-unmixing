@@ -15,10 +15,10 @@ import javafx.scene.control.SeparatorMenuItem;
 import javafx.scene.control.TextArea;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import qupath.ext.unmixing.analysis.UnmixAnnotationCommand;
 import qupath.ext.unmixing.preferences.UnmixingPreferences;
 import qupath.ext.unmixing.ui.PythonConsoleWindow;
 import qupath.ext.unmixing.ui.SetupEnvironmentDialog;
+import qupath.ext.unmixing.ui.UnmixImagesDialog;
 import qupath.fx.dialogs.Dialogs;
 import qupath.lib.common.Version;
 import qupath.lib.gui.QuPathGUI;
@@ -72,8 +72,8 @@ public class UnmixingExtension implements QuPathExtension, GitHubProject {
 
         Menu menu = qupath.getMenu("Extensions>" + MENU, true);
 
-        MenuItem unmix = new MenuItem("Unmix selected annotation...");
-        unmix.setOnAction(e -> UnmixAnnotationCommand.run(qupath));
+        MenuItem unmix = new MenuItem("Unmix images...");
+        unmix.setOnAction(e -> UnmixImagesDialog.show(qupath));
         unmix.disableProperty().bind(qupath.imageDataProperty().isNull());
 
         MenuItem setup = new MenuItem("Set up Python environment...");
@@ -90,7 +90,8 @@ public class UnmixingExtension implements QuPathExtension, GitHubProject {
         logger.info("Installed {} (LUMIC {})", NAME, LumicCredits.LUMIC_VERSION);
     }
 
-    private static void showAbout() {
+    /** Shows the About LUMIC text. Call on the FX thread. */
+    public static void showAbout() {
         TextArea text = new TextArea(LumicCredits.ABOUT_TEXT);
         text.setEditable(false);
         text.setWrapText(true);

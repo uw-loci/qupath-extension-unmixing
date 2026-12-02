@@ -1,0 +1,553 @@
+/*
+ * Copyright 2026 Mike Nelson and contributors.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ */
+package qupath.ext.unmixing.analysis;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.image.BandedSampleModel;
+import java.awt.image.BufferedImage;
+import java.awt.image.DataBuffer;
+import java.awt.image.DataBufferUShort;
+import java.awt.image.Raster;
+import java.awt.image.WritableRaster;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import qupath.ext.unmixing.run.RunLog;
+import qupath.ext.unmixing.run.RunRecord;
+import qupath.ext.unmixing.run.UnmixingPaths;
+import qupath.ext.unmixing.scripting.UnmixingScripts;
+import qupath.ext.unmixing.spectra.ReferenceSet;
+import qupath.lib.color.ColorModelFactory;
+import qupath.lib.images.ImageData;
+import qupath.lib.images.servers.AbstractTileableImageServer;
+import qupath.lib.images.servers.ImageChannel;
+import qupath.lib.images.servers.ImageServer;
+import qupath.lib.images.servers.ImageServerBuilder.ServerBuilder;
+import qupath.lib.images.servers.ImageServerMetadata;
+import qupath.lib.images.servers.ImageServers;
+import qupath.lib.images.servers.PixelType;
+import qupath.lib.images.servers.TileRequest;
+import qupath.lib.images.writers.ome.OMEPyramidWriter;
+import qupath.lib.objects.PathObject;
+import qupath.lib.objects.PathObjects;
+import qupath.lib.projects.Project;
+import qupath.lib.projects.ProjectImageEntry;
+import qupath.lib.projects.Projects;
+import qupath.lib.regions.ImagePlane;
+import qupath.lib.regions.RegionRequest;
+import qupath.lib.roi.ROIs;
+
+/**
+ * The two-pass write, the output entry and the run folder, with the real QuPath writer and reader
+ * and a Java stand-in for the Python solver (exact least squares for two components).
+ */
+class UnmixImageJobTest {
+
+    static final int W = 600;
+    static final int H = 530;
+    /** Abundances per band (EGFP, mCherry), as in harness/make_test_image.py. */
+    static final double[][] BANDS = {{1000, 0}, {0, 2000}, {600, 900}};
+
+    @TempDir
+    Path tmp;
+
+    Project<BufferedImage> project;
+    ProjectImageEntry<BufferedImage> entry;
+    ImageData<BufferedImage> imageData;
+    ReferenceSet refs;
+    String refsName;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        Path refsDir = tmp.resolve("project/unmixing/references");
+        Files.createDirectories(refsDir);
+        Path refsFile = refsDir.resolve("egfp_mcherry.json");
+        try (InputStream in =
+                getClass().getResourceAsStream("/qupath/ext/unmixing/spectra/egfp_mcherry_980_32ch.json")) {
+            Files.copy(in, refsFile);
+        }
+        refs = ReferenceSet.read(refsFile);
+        refsName = refsFile.getFileName().toString();
+
+        Path source = tmp.resolve("images/bands_32ch.ome.tif");
+        Files.createDirectories(source.getParent());
+        try (var server = new BandsServer(refs.values())) {
+            new OMEPyramidWriter.Builder(server)
+                    .downsamples(1.0)
+                    .tileSize(256)
+                    .channelsInterleaved()
+                    .uncompressed()
+                    .build()
+                    .writeSeries(source.toString());
+        }
+        project = Projects.createProject(tmp.resolve("project").toFile(), BufferedImage.class);
+        ImageServer<BufferedImage> server = ImageServers.buildServer(source.toUri());
+        entry = project.addImage(server.getBuilder());
+        entry.setImageName("bands_32ch.ome.tif");
+        imageData = new ImageData<>(server);
+        PathObject a = PathObjects.createAnnotationObject(
+                ROIs.createRectangleROI(20, 20, 100, 100, ImagePlane.getDefaultPlane()));
+        a.setName("EGFP region");
+        PathObject b = PathObjects.createAnnotationObject(
+                ROIs.createRectangleROI(450, 300, 100, 150, ImagePlane.getDefaultPlane()));
+        b.setName("Mix region");
+        imageData.getHierarchy().addObjects(List.of(a, b));
+        entry.saveImageData(imageData);
+        project.syncChanges();
+    }
+
+    private UnmixOutcome run(Map<String, Object> options, FakeEngine engine, List<PathObject> region)
+            throws IOException {
+        return UnmixingScripts.createJob(project, entry, imageData, refsName, options, region, engine)
+                .run();
+    }
+
+    private static Map<String, Object> opts(Object... kv) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("workers", 2);
+        for (int i = 0; i < kv.length; i += 2) {
+            m.put((String) kv[i], kv[i + 1]);
+        }
+        return m;
+    }
+
+    @Test
+    void everyTileIsComputedOnceAndTheOutputHoldsTheBands() throws Exception {
+        FakeEngine engine = new FakeEngine(refs.values());
+        UnmixImageJob job = UnmixingScripts.createJob(
+                project, entry, imageData, refsName, opts("normalization", "none"), List.of(), engine);
+
+        UnmixOutcome outcome = job.run();
+
+        assertTrue(outcome.isComplete(), outcome.toString());
+        UnmixedImageServer computed = job.server();
+        // 600 x 530 at 512: 2 x 2 tiles. Interleaved pass 1 + pyramid from the file in pass 2.
+        assertEquals(4, computed.tileCount());
+        assertEquals(computed.tileCount(), computed.tilesComputed(), "a tile was computed more than once");
+        assertEquals(4, engine.tiles.get());
+
+        ProjectImageEntry<BufferedImage> out = project.getImageList().stream()
+                .filter(UnmixedEntry::isOutput)
+                .findFirst()
+                .orElseThrow();
+        assertEquals("bands_32ch.ome.tif [unmixed: egfp_mcherry]", out.getImageName());
+        Map<String, String> meta = out.getMetadata();
+        for (String key : List.of(
+                UnmixedEntry.KEY_KIND,
+                UnmixedEntry.KEY_SOURCE_IMAGE,
+                UnmixedEntry.KEY_SOURCE_ID,
+                UnmixedEntry.KEY_REFERENCE_SET,
+                UnmixedEntry.KEY_REFERENCES,
+                UnmixedEntry.KEY_REFERENCES_SHA,
+                UnmixedEntry.KEY_RUN,
+                UnmixedEntry.KEY_LUMIC,
+                UnmixedEntry.KEY_NORMALIZATION,
+                UnmixedEntry.KEY_RESIDUAL,
+                UnmixedEntry.KEY_UNMIXED_WITH)) {
+            assertNotNull(meta.get(key), key);
+        }
+        assertEquals(entry.getID(), meta.get(UnmixedEntry.KEY_SOURCE_ID));
+        assertEquals(refs.sha256(), meta.get(UnmixedEntry.KEY_REFERENCES_SHA));
+        assertEquals(outcome.runId(), meta.get(UnmixedEntry.KEY_RUN));
+
+        ImageData<BufferedImage> outData = out.readImageData();
+        ImageServer<BufferedImage> s = outData.getServer();
+        assertEquals(W, s.getWidth());
+        assertEquals(H, s.getHeight());
+        assertEquals(List.of("EGFP", "mCherry", "Residual"), channelNames(s));
+        assertTrue(s.nResolutions() >= 2, "pyramid levels: " + s.nResolutions());
+        assertEquals(2, outData.getHierarchy().getAnnotationObjects().size());
+        for (int band = 0; band < 3; band++) {
+            BufferedImage px = s.readRegion(RegionRequest.createInstance(s.getPath(), 1, band * 200 + 100, 265, 1, 1));
+            for (int k = 0; k < 2; k++) {
+                double got = px.getRaster().getSampleDouble(0, 0, k);
+                assertEquals(
+                        BANDS[band][k], got, 0.001 * (BANDS[band][0] + BANDS[band][1]), "band " + band + " k " + k);
+            }
+            assertTrue(px.getRaster().getSampleDouble(0, 0, 2) < 1.0, "residual of rounded data");
+        }
+        s.close();
+
+        // Run folder: record, readable record, log, references copy, rerun script, index row.
+        UnmixingPaths paths = UnmixingPaths.forProject(project);
+        String id = outcome.runId();
+        RunRecord rec = RunRecord.read(paths.runJson(id));
+        assertEquals(RunRecord.STATUS_COMPLETE, rec.status);
+        assertEquals(1, rec.images.size());
+        assertEquals(4, rec.images.get(0).tiles);
+        assertEquals(W * H, rec.images.get(0).solvedPixels);
+        assertNotNull(rec.images.get(0).outputEntryId);
+        assertTrue(Files.isRegularFile(paths.runText(id)));
+        assertTrue(Files.readString(paths.runLog(id)).contains("Pass 1 done"));
+        assertEquals(
+                refs.sha256(), ReferenceSet.read(paths.runReferencesCopy(id)).sha256());
+        String rerun = Files.readString(paths.rerunScript(id), StandardCharsets.UTF_8);
+        assertTrue(rerun.contains("trigger: 'rerun'"), rerun);
+        assertTrue(rerun.contains("runs/" + id + "/references.json"), rerun);
+        assertEquals(id, RunLog.readIndex(paths).get(0)[0]);
+        assertFalse(Files.exists(paths.tempRun(id)), "temporary folder left behind");
+        assertTrue(Files.isRegularFile(paths.baseDir().resolve(rec.images.get(0).outputFile)));
+    }
+
+    @Test
+    void aSecondRunUpdatesTheSameEntryAndKeepsTheOldFile() throws Exception {
+        UnmixOutcome first = run(opts(), new FakeEngine(refs.values()), List.of());
+        UnmixOutcome second = run(opts(), new FakeEngine(refs.values()), List.of());
+
+        assertEquals(first.outputEntryId(), second.outputEntryId());
+        assertEquals(2, project.getImageList().size());
+        assertTrue(Files.exists(Path.of(first.outputFile())), "earlier file is kept");
+        RunRecord rec = RunRecord.read(UnmixingPaths.forProject(project).runJson(second.runId()));
+        assertNotNull(rec.images.get(0).supersededFile);
+        var out = project.getImageList().stream()
+                .filter(UnmixedEntry::isOutput)
+                .findFirst()
+                .orElseThrow();
+        assertEquals(
+                2, out.readImageData().getHierarchy().getAnnotationObjects().size(), "annotations doubled");
+
+        UnmixOutcome third = run(opts("existing", "add"), new FakeEngine(refs.values()), List.of());
+        assertFalse(third.outputEntryId().equals(first.outputEntryId()));
+        assertEquals(3, project.getImageList().size());
+    }
+
+    @Test
+    void aRegionRunCoversTheAnnotationsBoundingBoxWithZerosOutside() throws Exception {
+        List<PathObject> region = new ArrayList<>(imageData.getHierarchy().getAnnotationObjects());
+        FakeEngine engine = new FakeEngine(refs.values());
+        UnmixImageJob job = UnmixingScripts.createJob(
+                project,
+                entry,
+                imageData,
+                refsName,
+                opts("region", "annotations", "normalization", "none"),
+                region,
+                engine);
+
+        UnmixOutcome outcome = job.run();
+
+        assertTrue(outcome.isComplete(), outcome.toString());
+        var out = project.getImageList().stream()
+                .filter(UnmixedEntry::isOutput)
+                .findFirst()
+                .orElseThrow();
+        ImageData<BufferedImage> d = out.readImageData();
+        ImageServer<BufferedImage> s = d.getServer();
+        assertEquals(530, s.getWidth()); // x 20..550
+        assertEquals(430, s.getHeight()); // y 20..450
+        BufferedImage inside = s.readRegion(RegionRequest.createInstance(s.getPath(), 1, 50, 50, 1, 1));
+        assertEquals(1000, inside.getRaster().getSampleDouble(0, 0, 0), 1.0);
+        BufferedImage outside = s.readRegion(RegionRequest.createInstance(s.getPath(), 1, 300, 200, 1, 1));
+        for (int b = 0; b < 3; b++) {
+            assertEquals(0.0, outside.getRaster().getSampleDouble(0, 0, b), 0.0);
+        }
+        // Annotations shifted into the new image's frame.
+        var copied = d.getHierarchy().getAnnotationObjects().stream()
+                .filter(p -> "EGFP region".equals(p.getName()))
+                .findFirst()
+                .orElseThrow();
+        assertEquals(0.0, copied.getROI().getBoundsX(), 1e-9);
+        assertEquals(0.0, copied.getROI().getBoundsY(), 1e-9);
+        assertEquals(job.server().tileCount(), job.server().tilesComputed());
+        s.close();
+    }
+
+    @Test
+    void cancelHalfwayLeavesNoFilesAndRecordsCanceled() throws Exception {
+        CountDownLatch secondTile = new CountDownLatch(1);
+        CountDownLatch released = new CountDownLatch(1);
+        FakeEngine engine = new FakeEngine(refs.values()) {
+            @Override
+            float[][] solve(float[] chw, int c, int h, int w) throws IOException {
+                if (tiles.get() >= 2) {
+                    secondTile.countDown();
+                    try {
+                        // Stand-in for an uninterruptible LUMIC call: only the restart ends it.
+                        if (!released.await(30, TimeUnit.SECONDS)) {
+                            throw new IOException("never released");
+                        }
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new IOException("interrupted", e);
+                    }
+                    throw new IOException("Python process restarted");
+                }
+                return super.solve(chw, c, h, w);
+            }
+
+            @Override
+            public void cancelRunning() {
+                super.cancelRunning();
+                released.countDown();
+            }
+        };
+        UnmixImageJob job =
+                UnmixingScripts.createJob(project, entry, imageData, refsName, opts("workers", 1), List.of(), engine);
+        Thread canceler = new Thread(() -> {
+            try {
+                secondTile.await(30, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                return;
+            }
+            job.cancel();
+        });
+        canceler.start();
+
+        UnmixOutcome outcome = job.run();
+        canceler.join(10_000);
+
+        assertEquals(RunRecord.STATUS_CANCELED, outcome.status());
+        assertEquals(1, engine.cancels.get(), "busy processes were not restarted");
+        assertTrue(job.server().tilesComputed() < job.server().tileCount(), "every tile ran despite cancel");
+        UnmixingPaths paths = UnmixingPaths.forProject(project);
+        assertFalse(Files.exists(paths.tempRun(outcome.runId())), "temporary folder left behind");
+        try (var files = Files.list(paths.images())) {
+            assertEquals(0, files.count(), "partial output left behind");
+        }
+        assertEquals(1, project.getImageList().size(), "an entry was added");
+        RunRecord rec = RunRecord.read(paths.runJson(outcome.runId()));
+        assertEquals(RunRecord.STATUS_CANCELED, rec.status);
+        assertEquals(RunRecord.STATUS_CANCELED, rec.images.get(0).status);
+        assertNull(rec.images.get(0).outputFile);
+        assertEquals("canceled", RunLog.readIndex(paths).get(0)[4]);
+    }
+
+    @Test
+    void staleTemporaryFoldersAreRemovedAtTheNextRun() throws Exception {
+        UnmixingPaths paths = UnmixingPaths.forProject(project);
+        Path stale = paths.tempRun("20260101-000000-abcdef");
+        Files.createDirectories(stale);
+        Files.writeString(stale.resolve("level0.ome.tif"), "x");
+
+        run(opts(), new FakeEngine(refs.values()), List.of());
+
+        assertFalse(Files.exists(stale));
+    }
+
+    @Test
+    void aRefusedImageIsRecordedAndNothingIsWritten() throws Exception {
+        // A 31-channel copy of the reference set: rule E3 refuses the 32-channel image.
+        var json = com.google.gson.JsonParser.parseString(Files.readString(refs.path()))
+                .getAsJsonObject();
+        for (var row : json.getAsJsonObject("values").getAsJsonArray("data")) {
+            row.getAsJsonArray().remove(31);
+        }
+        json.getAsJsonObject("wavelengths_nm").getAsJsonArray("data").remove(31);
+        json.getAsJsonObject("detection_bands_nm").getAsJsonArray("data").remove(31);
+        json.getAsJsonObject("provenance").remove("image");
+        Path shortRefs = UnmixingPaths.forProject(project).references().resolve("short.json");
+        Files.writeString(shortRefs, json.toString());
+        FakeEngine engine = new FakeEngine(refs.values());
+
+        UnmixImageJob job =
+                UnmixingScripts.createJob(project, entry, imageData, "short.json", opts(), List.of(), engine);
+        UnmixOutcome outcome = job.run();
+
+        assertEquals(RunRecord.STATUS_SKIPPED, outcome.status());
+        assertTrue(outcome.message().contains("31"), outcome.message());
+        assertEquals(0, engine.tiles.get());
+        assertNull(job.server());
+        assertEquals(1, project.getImageList().size());
+        RunRecord rec = RunRecord.read(UnmixingPaths.forProject(project).runJson(outcome.runId()));
+        assertEquals(RunRecord.STATUS_FAILED, rec.status);
+        assertEquals(RunRecord.STATUS_SKIPPED, rec.images.get(0).status);
+        assertEquals("E3", rec.preflight.get(0).get("code"));
+    }
+
+    private static List<String> channelNames(ImageServer<?> s) {
+        List<String> names = new ArrayList<>();
+        for (int i = 0; i < s.nChannels(); i++) {
+            names.add(s.getChannel(i).getName());
+        }
+        return names;
+    }
+
+    /** Exact least squares for two components, with L1 scaling when asked. */
+    static class FakeEngine implements UnmixImageJob.Engine {
+        final double[][] basis;
+        final AtomicInteger tiles = new AtomicInteger();
+        final AtomicInteger cancels = new AtomicInteger();
+        UnmixingSettings settings;
+
+        FakeEngine(double[][] basis) {
+            this.basis = basis;
+        }
+
+        @Override
+        public int start(int wanted) {
+            return wanted;
+        }
+
+        @Override
+        public TileUnmixer unmixer(double[][] b, UnmixingSettings s) {
+            settings = s;
+            return (chw, c, h, w) -> {
+                tiles.incrementAndGet();
+                float[][] bands = solve(chw, c, h, w);
+                return new TileUnmixer.Result(bands, new TileUnmixer.TileStats((long) h * w, 0, 0, 0, 0, 1));
+            };
+        }
+
+        float[][] solve(float[] chw, int c, int h, int w) throws IOException {
+            double[] s0 = basis[0];
+            double[] s1 = basis[1];
+            double n0 = 1;
+            double n1 = 1;
+            if ("L1".equals(settings.normalization())) {
+                n0 = sum(s0);
+                n1 = sum(s1);
+            }
+            double a = dot(s0, s0) / (n0 * n0);
+            double b = dot(s0, s1) / (n0 * n1);
+            double d = dot(s1, s1) / (n1 * n1);
+            double det = a * d - b * b;
+            int n = h * w;
+            float[][] out = new float[3][n];
+            for (int i = 0; i < n; i++) {
+                double y0 = 0;
+                double y1 = 0;
+                double xx = 0;
+                for (int ch = 0; ch < c; ch++) {
+                    double x = chw[ch * n + i];
+                    y0 += x * s0[ch] / n0;
+                    y1 += x * s1[ch] / n1;
+                    xx += x * x;
+                }
+                double c0 = (d * y0 - b * y1) / det;
+                double c1 = (a * y1 - b * y0) / det;
+                out[0][i] = (float) c0;
+                out[1][i] = (float) c1;
+                double fit = c0 * y0 + c1 * y1; // |proj|^2 for least squares
+                out[2][i] = (float) Math.sqrt(Math.max(0, xx - fit) / c);
+            }
+            return out;
+        }
+
+        private static double dot(double[] p, double[] q) {
+            double s = 0;
+            for (int i = 0; i < p.length; i++) {
+                s += p[i] * q[i];
+            }
+            return s;
+        }
+
+        private static double sum(double[] p) {
+            double s = 0;
+            for (double v : p) {
+                s += Math.abs(v);
+            }
+            return s;
+        }
+
+        @Override
+        public UnmixResult measure(ImageData<BufferedImage> d, PathObject a, ReferenceSet r, String norm) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void cancelRunning() {
+            cancels.incrementAndGet();
+        }
+
+        @Override
+        public void finish() {}
+
+        @Override
+        public String lumicVersion() {
+            return "0.1.0-test";
+        }
+    }
+
+    /** 32-channel uint16 source with the three harness bands across x. */
+    static final class BandsServer extends AbstractTileableImageServer {
+        private final double[][] refs;
+        private final ImageServerMetadata metadata;
+
+        BandsServer(double[][] refs) {
+            this.refs = refs;
+            List<ImageChannel> channels = new ArrayList<>();
+            for (int c = 0; c < refs[0].length; c++) {
+                channels.add(ImageChannel.getInstance("Ch" + c, ImageChannel.getDefaultChannelColor(c)));
+            }
+            metadata = new ImageServerMetadata.Builder(BandsServer.class, "bands", W, H)
+                    .pixelType(PixelType.UINT16)
+                    .channels(channels)
+                    .rgb(false)
+                    .pixelSizeMicrons(0.2, 0.2)
+                    .preferredTileSize(256, 256)
+                    .levelsFromDownsamples(1.0)
+                    .build();
+        }
+
+        @Override
+        protected BufferedImage readTile(TileRequest t) {
+            int w = t.getTileWidth();
+            int h = t.getTileHeight();
+            int c = refs[0].length;
+            short[][] banks = new short[c][w * h];
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++) {
+                    double[] ab = BANDS[Math.min(2, (t.getImageX() + x) / 200)];
+                    for (int ch = 0; ch < c; ch++) {
+                        banks[ch][y * w + x] = (short) Math.round(ab[0] * refs[0][ch] + ab[1] * refs[1][ch]);
+                    }
+                }
+            }
+            WritableRaster raster = Raster.createWritableRaster(
+                    new BandedSampleModel(DataBuffer.TYPE_USHORT, w, h, c), new DataBufferUShort(banks, w * h), null);
+            return new BufferedImage(
+                    ColorModelFactory.createColorModel(PixelType.UINT16, metadata.getChannels()), raster, false, null);
+        }
+
+        @Override
+        protected ServerBuilder<BufferedImage> createServerBuilder() {
+            return null;
+        }
+
+        @Override
+        protected String createID() {
+            return "bands-test";
+        }
+
+        @Override
+        public Collection<URI> getURIs() {
+            return List.of();
+        }
+
+        @Override
+        public String getServerType() {
+            return "test";
+        }
+
+        @Override
+        public ImageServerMetadata getOriginalMetadata() {
+            return metadata;
+        }
+    }
+}
