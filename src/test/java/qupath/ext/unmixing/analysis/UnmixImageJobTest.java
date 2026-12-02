@@ -35,6 +35,7 @@ import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -120,6 +121,12 @@ class UnmixImageJobTest {
         imageData.getHierarchy().addObjects(List.of(a, b));
         entry.saveImageData(imageData);
         project.syncChanges();
+    }
+
+    /** Windows cannot delete the temp folder while the source image is open. */
+    @AfterEach
+    void closeSource() throws Exception {
+        imageData.getServer().close();
     }
 
     private UnmixOutcome run(Map<String, Object> options, FakeEngine engine, List<PathObject> region)
