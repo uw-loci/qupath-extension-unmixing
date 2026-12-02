@@ -99,7 +99,7 @@ public final class ProjectScriptWindow {
                 saved.setText("Saved to: " + file);
             } catch (IOException ex) {
                 logger.error("Could not save the script: {}", ex.getMessage(), ex);
-                Dialogs.showErrorMessage(TITLE, "Could not save the script: " + ex.getMessage());
+                Dialogs.showErrorMessage(TITLE + " - Error", "Could not save the script: " + ex.getMessage());
             }
         });
         Button open = new Button("Open in Script Editor");

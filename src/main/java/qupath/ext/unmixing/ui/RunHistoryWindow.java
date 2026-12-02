@@ -297,7 +297,7 @@ public final class RunHistoryWindow {
                     false);
         } catch (IOException e) {
             logger.error("Could not read the rerun script {}: {}", r.rerunScript(), e.getMessage(), e);
-            Dialogs.showErrorMessage(TITLE, "Could not read the rerun script: " + e.getMessage());
+            Dialogs.showErrorMessage(TITLE + " - Error", "Could not read the rerun script: " + e.getMessage());
         }
     }
 

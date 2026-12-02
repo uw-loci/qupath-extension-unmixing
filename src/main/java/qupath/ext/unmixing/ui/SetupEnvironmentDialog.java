@@ -80,6 +80,7 @@ public class SetupEnvironmentDialog {
                 "Delete the environment and install it again, for example after an " + "interrupted download."));
         rebuildButton.setOnAction(e -> runBuild(true));
         closeButton.setOnAction(e -> stage.close());
+        closeButton.setCancelButton(true);
 
         HBox buttons = new HBox(8, buildButton, rebuildButton, closeButton);
         buttons.setAlignment(Pos.CENTER_RIGHT);

@@ -279,7 +279,7 @@ public final class UnmixProgressWindow {
     private void openRecord() {
         var txt = job.paths().runText(job.runId()).toFile();
         if (!txt.exists() || !GuiTools.openFile(txt)) {
-            Dialogs.showPlainMessage(TITLE, "Run record: " + txt);
+            Dialogs.showPlainMessage("Unmixing Run Record", "Run record: " + txt);
         }
     }
 

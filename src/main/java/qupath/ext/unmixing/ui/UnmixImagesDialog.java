@@ -1068,7 +1068,7 @@ public final class UnmixImagesDialog {
         logger.error("{}: {}", TITLE, msg, e);
         Dialogs.builder()
                 .owner(stage)
-                .title(TITLE)
+                .title(TITLE + " - Error")
                 .contentText(msg)
                 .alertType(Alert.AlertType.ERROR)
                 .show();

@@ -1575,7 +1575,7 @@ public final class ReferenceSpectraWindow {
             logger.error("Could not read the reference set {}: {}", file, e.getMessage(), e);
             Dialogs.builder()
                     .owner(stage)
-                    .title(TITLE)
+                    .title(TITLE + " - Error")
                     .contentText(String.format(
                             Locale.ROOT,
                             "Could not read the reference set %s: %s. Is it a LUMIC reference file?",
