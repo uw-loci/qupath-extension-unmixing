@@ -853,6 +853,10 @@ public final class UnmixImagesDialog {
     }
 
     private void scopeChanged() {
+        // Without a project, Current image is forced; that is not the user's choice to remember.
+        if (project() != null) {
+            UnmixingPreferences.setScope(scopeProject.isSelected() ? "project" : "current");
+        }
         applyScope();
         runCheck();
     }
@@ -893,6 +897,7 @@ public final class UnmixImagesDialog {
                 selector = new ProjectImageSelector(p, inputs);
                 selector.selectedCountProperty().addListener((v, o, n) -> scheduleCheck());
                 selectorBox.getChildren().add(selector);
+                ("project".equals(UnmixingPreferences.getScope()) ? scopeProject : scopeCurrent).setSelected(true);
             }
         }
         String keep = classCombo.getValue();

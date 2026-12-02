@@ -17,6 +17,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import qupath.ext.unmixing.preferences.UnmixingPreferences;
 import qupath.ext.unmixing.ui.PythonConsoleWindow;
+import qupath.ext.unmixing.ui.RunHistoryWindow;
 import qupath.ext.unmixing.ui.SetupEnvironmentDialog;
 import qupath.ext.unmixing.ui.UnmixImagesDialog;
 import qupath.fx.dialogs.Dialogs;
@@ -76,6 +77,10 @@ public class UnmixingExtension implements QuPathExtension, GitHubProject {
         unmix.setOnAction(e -> UnmixImagesDialog.show(qupath));
         unmix.disableProperty().bind(qupath.imageDataProperty().isNull());
 
+        MenuItem history = new MenuItem("Run history...");
+        history.setOnAction(e -> RunHistoryWindow.show(qupath));
+        history.disableProperty().bind(qupath.projectProperty().isNull());
+
         MenuItem setup = new MenuItem("Set up Python environment...");
         setup.setOnAction(e -> new SetupEnvironmentDialog(qupath.getStage()).show());
 
@@ -85,7 +90,7 @@ public class UnmixingExtension implements QuPathExtension, GitHubProject {
         MenuItem about = new MenuItem("About LUMIC and how to cite it...");
         about.setOnAction(e -> showAbout());
 
-        menu.getItems().addAll(unmix, new SeparatorMenuItem(), setup, console, new SeparatorMenuItem(), about);
+        menu.getItems().addAll(unmix, history, new SeparatorMenuItem(), setup, console, new SeparatorMenuItem(), about);
 
         logger.info("Installed {} (LUMIC {})", NAME, LumicCredits.LUMIC_VERSION);
     }

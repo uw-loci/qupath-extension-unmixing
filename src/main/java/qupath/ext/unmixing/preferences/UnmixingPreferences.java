@@ -25,6 +25,7 @@ public final class UnmixingPreferences {
     private static StringProperty envBaseDir;
     private static StringProperty envLastBuiltDir;
     private static StringProperty lastReferenceSet;
+    private static StringProperty scope;
     private static StringProperty region;
     private static StringProperty planes;
     private static StringProperty output;
@@ -52,6 +53,7 @@ public final class UnmixingPreferences {
         envLastBuiltDir = PathPrefs.createPersistentPreference(PREFIX + "env.lastBuiltDir", "");
         lastReferenceSet = PathPrefs.createPersistentPreference(PREFIX + "lastReferenceSet", "");
         normalization = PathPrefs.createPersistentPreference(PREFIX + "normalization", "L1");
+        scope = PathPrefs.createPersistentPreference(PREFIX + "scope", "current");
         region = PathPrefs.createPersistentPreference(PREFIX + "region", "image");
         planes = PathPrefs.createPersistentPreference(PREFIX + "planes", "current");
         output = PathPrefs.createPersistentPreference(PREFIX + "outputKind", "image");
@@ -160,6 +162,18 @@ public final class UnmixingPreferences {
         copyAnnotations.set(copy);
         existingPolicy.set(existing);
         unresolvedPolicy.set(nanPolicy);
+    }
+
+    /** @return the Unmix Images scope chosen last: "current" or "project" */
+    public static String getScope() {
+        installPreferences();
+        return "project".equals(scope.get()) ? "project" : "current";
+    }
+
+    /** Remembers the Unmix Images scope: "current" or "project". */
+    public static void setScope(String v) {
+        installPreferences();
+        scope.set("project".equals(v) ? "project" : "current");
     }
 
     /** @return "none", "L1" or "L2" */

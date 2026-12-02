@@ -44,10 +44,33 @@ public final class ProjectScriptWindow {
      * @param images number of images the script unmixes, for the explanation line
      */
     public static void show(QuPathGUI qupath, Project<BufferedImage> project, String script, int images) {
+        show(
+                qupath,
+                project,
+                script,
+                "This script repeats these settings on " + images + " image" + (images == 1 ? "" : "s")
+                        + ". It runs the same data check first and skips refused images. "
+                        + "Run it once from the Script Editor with Run (not Run for project).",
+                "Unmix project",
+                true);
+    }
+
+    /**
+     * Opens the window with another explanation line, e.g. for a run's rerun script. Call on the FX
+     * thread.
+     *
+     * @param editorName tab name in the Script Editor
+     * @param canSave whether to offer Save to project
+     */
+    public static void show(
+            QuPathGUI qupath,
+            Project<BufferedImage> project,
+            String script,
+            String introText,
+            String editorName,
+            boolean canSave) {
         Stage stage = new Stage();
-        Label intro = new Label("This script repeats these settings on " + images + " image"
-                + (images == 1 ? "" : "s") + ". It runs the same data check first and skips refused images. "
-                + "Run it once from the Script Editor with Run (not Run for project).");
+        Label intro = new Label(introText);
         intro.setWrapText(true);
         TextArea text = new TextArea(script);
         text.setEditable(false);
@@ -79,7 +102,7 @@ public final class ProjectScriptWindow {
         open.setOnAction(e -> {
             var editor = qupath.getScriptEditor();
             if (editor != null) {
-                editor.showScript("Unmix project", script);
+                editor.showScript(editorName, script);
             }
         });
         Button close = new Button("Close");
@@ -87,6 +110,8 @@ public final class ProjectScriptWindow {
         close.setOnAction(e -> stage.close());
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
+        save.setVisible(canSave);
+        save.setManaged(canSave);
         VBox root = new VBox(8, intro, text, new HBox(8, copy, save, open, spacer, close), saved);
         root.setPadding(new Insets(10));
         stage.setScene(new Scene(root, 820, 620));
