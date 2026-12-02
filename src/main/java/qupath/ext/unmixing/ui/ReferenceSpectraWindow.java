@@ -155,6 +155,7 @@ public final class ReferenceSpectraWindow {
     private final TextField curveFilter = new TextField();
     private final ObservableList<CurveRow> curves = FXCollections.observableArrayList();
     private final TableView<CurveRow> curveTable = new TableView<>();
+    private final Label cacheLabel = new Label();
     private double[] typedCenters;
 
     // Find in image
@@ -320,7 +321,10 @@ public final class ReferenceSpectraWindow {
                 followImage(n);
             }
         });
-        qupath.projectProperty().addListener((v, o, n) -> refreshSetList());
+        qupath.projectProperty().addListener((v, o, n) -> {
+            refreshSetList();
+            refreshCurves();
+        });
         refreshSetList();
         refreshCurves();
         refresh();
@@ -505,6 +509,8 @@ public final class ReferenceSpectraWindow {
         curveTable.setEditable(true);
         curveTable.setPrefHeight(150);
 
+        cacheLabel.setWrapText(true);
+        cacheLabel.setStyle("-fx-opacity: 0.8;");
         Label caution = new Label("[!] Curves describe the dye alone. Filters, laser lines, detector gain and your "
                 + "sample change real spectra; references measured on your sample are usually closer.");
         caution.setWrapText(true);
@@ -519,6 +525,7 @@ public final class ReferenceSpectraWindow {
                 new HBox(8, new Label("          "), detProfile),
                 new HBox(8, new Label("Curves:"), curveFilter, spacer, addCsv, download),
                 curveTable,
+                cacheLabel,
                 caution,
                 add);
     }
@@ -1213,6 +1220,9 @@ public final class ReferenceSpectraWindow {
     }
 
     private void refreshCurves() {
+        cacheLabel.setText(
+                "Downloaded and added curves are kept in " + cache().root().toAbsolutePath()
+                        + (project() == null ? " (no project is open, so they are kept in your home folder)." : "."));
         try {
             curves.setAll(cache().list().stream().map(CurveRow::new).toList());
         } catch (IOException e) {

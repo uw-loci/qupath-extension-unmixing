@@ -125,7 +125,8 @@ class RunRecordTest {
                 "\"source\": \"lumic_bundled\"",
                 "\"source\": \"fpbase_download\", \"fpbase_spectrum_id\": 18, "
                         + "\"url\": \"https://www.fpbase.org/spectra/?s=18\", "
-                        + "\"retrieved_utc\": \"2026-12-02T20:06:00Z\", \"curve_sha256\": \"abc\"");
+                        + "\"retrieved_utc\": \"2026-12-02T20:06:00Z\", \"curve_sha256\": \"abc\", "
+                        + "\"cache_dir\": \"/home/u/.qupath-unmixing/spectra-cache/fpbase\"");
         Path f = tmp.resolve("fpbase_set.json");
         Files.writeString(f, json, StandardCharsets.UTF_8);
         RunRecord r = RunRecord.start("20261202-120000-abcdef", "unmix", "dialog");
@@ -135,6 +136,8 @@ class RunRecordTest {
         assertEquals("EGFP", r.network.get(0).name);
         assertEquals("https://www.fpbase.org/spectra/?s=18", r.network.get(0).url);
         assertTrue(r.toText().contains("Downloaded from fpbase.org (FPbase, Lambert 2019):"), r.toText());
+        assertEquals("/home/u/.qupath-unmixing/spectra-cache/fpbase", r.network.get(0).cacheDir);
+        assertTrue(r.toText().contains("cached in /home/u/.qupath-unmixing/spectra-cache/fpbase"), r.toText());
     }
 
     @Test

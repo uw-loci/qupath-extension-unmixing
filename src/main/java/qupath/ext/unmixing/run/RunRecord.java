@@ -167,6 +167,8 @@ public final class RunRecord {
         public String name;
         public String retrievedUtc;
         public String sha256;
+        /** Folder the curve was cached in on this computer. */
+        public String cacheDir;
     }
 
     /** Files the run wrote. */
@@ -220,6 +222,7 @@ public final class RunRecord {
                     : null;
             n.retrievedUtc = row.has("retrieved_utc") ? row.get("retrieved_utc").getAsString() : null;
             n.sha256 = row.has("curve_sha256") ? row.get("curve_sha256").getAsString() : null;
+            n.cacheDir = row.has("cache_dir") ? row.get("cache_dir").getAsString() : null;
             network.add(n);
         }
     }
@@ -350,7 +353,13 @@ public final class RunRecord {
         if (!network.isEmpty()) {
             sb.append("\nDownloaded from fpbase.org (FPbase, Lambert 2019):\n");
             for (NetworkUse n : network) {
-                line(sb, "  %s (spectrum %s), retrieved %s", n.name, n.spectrumId, n.retrievedUtc);
+                line(
+                        sb,
+                        "  %s (spectrum %s), retrieved %s%s",
+                        n.name,
+                        n.spectrumId,
+                        n.retrievedUtc,
+                        n.cacheDir == null ? "" : ", cached in " + n.cacheDir);
             }
         }
         sb.append("\nUnmixing by LUMIC (Linear Unmixing for Microscopy), Centre for Cellular Imaging, "

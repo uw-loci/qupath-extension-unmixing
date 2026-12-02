@@ -103,6 +103,7 @@ public final class UnmixImagesDialog {
     private final RadioButton regionClass = new RadioButton("Inside annotations of class");
     private final ComboBox<String> classCombo = new ComboBox<>();
     private final Button scriptButton = new Button("Create script...");
+    private final Button previewButton = new Button("Preview...");
     private final RadioButton planesCurrent = new RadioButton("Current plane");
     private final RadioButton planesAll = new RadioButton("All z-slices and time points");
     private final HBox planesRow;
@@ -344,7 +345,8 @@ public final class UnmixImagesDialog {
         HBox.setHgrow(spacer, Priority.ALWAYS);
         scriptButton.setTooltip(new Tooltip("Make a script that repeats these settings, to save or run later."));
         scriptButton.setOnAction(e -> createScript());
-        HBox buttons = new HBox(8, scriptButton, spacer, cancel, runButton);
+        previewButton.setOnAction(e -> preview());
+        HBox buttons = new HBox(8, previewButton, scriptButton, spacer, cancel, runButton);
         VBox bottom = new VBox(6, creditRow, runOff, buttons);
         bottom.setPadding(new Insets(8, 10, 10, 10));
 
@@ -684,6 +686,12 @@ public final class UnmixImagesDialog {
         }
         String color = warn ? "#f0c36d" : isProjectMode() ? "#a8d5a2" : "#9cc3e6";
         banner.setStyle("-fx-background-color: " + color + "; -fx-text-fill: black;");
+        String noPreview = whyNoPreview();
+        previewButton.setDisable(noPreview != null);
+        previewButton.setTooltip(new Tooltip(
+                noPreview == null
+                        ? "Unmix a small region now and show the result without saving it."
+                        : "Preview is off: " + noPreview));
         scriptButton.setDisable(whyNoScript() != null);
         scriptButton.setTooltip(new Tooltip(
                 whyNoScript() == null
@@ -834,6 +842,42 @@ public final class UnmixImagesDialog {
     }
 
     /** Settings problems that also stop Create script; null when the settings are complete. */
+    private String whyNoPreview() {
+        if (isProjectMode()) {
+            return "preview works on the current image; choose Current image.";
+        }
+        if (imageData == null) {
+            return "open an image first.";
+        }
+        if (refs == null) {
+            return refsError != null ? "the reference set cannot be read." : "choose a reference set.";
+        }
+        if (refs.nChannels() != imageData.getServer().nChannels()) {
+            return "the reference set does not have this image's channels.";
+        }
+        if (UnmixingScripts.selectedAreaAnnotations(imageData).size() > 1) {
+            return "select one area annotation, or none to preview the visible part of the viewer.";
+        }
+        return null;
+    }
+
+    private void preview() {
+        if (whyNoPreview() != null) {
+            return;
+        }
+        try {
+            UnmixPreviewWindow.Area area = UnmixPreviewWindow.areaFromViewer(qupath, imageData);
+            UnmixPreviewWindow.start(qupath, project(), imageData, refsCombo.getValue(), options(), area);
+        } catch (IllegalArgumentException e) {
+            Dialogs.builder()
+                    .owner(stage)
+                    .title(TITLE)
+                    .contentText(e.getMessage())
+                    .alertType(Alert.AlertType.ERROR)
+                    .show();
+        }
+    }
+
     private String whyNoScript() {
         if (project() == null) {
             return "open a project first.";

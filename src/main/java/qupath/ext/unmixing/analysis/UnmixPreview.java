@@ -1,0 +1,221 @@
+/*
+ * Copyright 2026 Mike Nelson and contributors.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ */
+package qupath.ext.unmixing.analysis;
+
+import java.awt.Shape;
+import java.awt.image.BufferedImage;
+import java.awt.image.Raster;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.CancellationException;
+import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
+import qupath.ext.unmixing.spectra.ReferenceSet;
+import qupath.lib.images.servers.ImageServer;
+import qupath.lib.regions.ImageRegion;
+import qupath.lib.regions.RegionRequest;
+import qupath.lib.roi.interfaces.ROI;
+
+/**
+ * Unmixes one small region in memory, with the same tile path as Unmix images, and writes
+ * nothing. Tiles are computed one after another on the calling thread, so canceling that
+ * thread's Python task stops it.
+ */
+public final class UnmixPreview {
+
+    /** Largest preview side, in pixels. */
+    public static final int MAX_SIDE = 1024;
+
+    /**
+     * A computed preview.
+     *
+     * @param box the region, in image pixels (level 0)
+     * @param names component names, then {@code Residual}
+     * @param bands {@code [K + 1][width * height]}, row by row
+     * @param stats the region's counts (unresolved pixels, relative residual)
+     * @param regionText how the box was chosen, for the header
+     */
+    public record Result(
+            String imageName,
+            ImageRegion box,
+            List<String> names,
+            float[][] bands,
+            TileUnmixer.TileStats stats,
+            String referencesName,
+            String normalization,
+            String regionText) {
+
+        public int width() {
+            return box.getWidth();
+        }
+
+        public int height() {
+            return box.getHeight();
+        }
+
+        /** @return value of band {@code b} at preview pixel (px, py) */
+        public float value(int b, int px, int py) {
+            return bands[b][py * width() + px];
+        }
+
+        /** @return {min, max} of band {@code b}, ignoring NaN; {0, 0} when every value is NaN */
+        public float[] range(int b) {
+            float min = Float.POSITIVE_INFINITY;
+            float max = Float.NEGATIVE_INFINITY;
+            for (float v : bands[b]) {
+                if (!Float.isNaN(v)) {
+                    min = Math.min(min, v);
+                    max = Math.max(max, v);
+                }
+            }
+            return min > max ? new float[] {0, 0} : new float[] {min, max};
+        }
+
+        /** @return the 02a header line */
+        public String header() {
+            return String.format(
+                    Locale.ROOT,
+                    "Preview of %s, %s %d x %d at (%d, %d), %s, %s. Not saved.",
+                    imageName,
+                    regionText,
+                    width(),
+                    height(),
+                    box.getX(),
+                    box.getY(),
+                    referencesName,
+                    normalization);
+        }
+    }
+
+    private UnmixPreview() {}
+
+    /**
+     * The box for one area annotation: its bounds clipped to the image, cropped about its center
+     * to at most {@link #MAX_SIDE} on each side.
+     */
+    public static ImageRegion boxFor(ROI roi, int imageWidth, int imageHeight) {
+        return centered(
+                roi.getBoundsX(),
+                roi.getBoundsY(),
+                roi.getBoundsWidth(),
+                roi.getBoundsHeight(),
+                imageWidth,
+                imageHeight,
+                roi.getZ(),
+                roi.getT());
+    }
+
+    /**
+     * The box for the visible part of the viewer, cropped about its center to at most {@link
+     * #MAX_SIDE} on each side.
+     */
+    public static ImageRegion centered(
+            double x, double y, double w, double h, int imageWidth, int imageHeight, int z, int t) {
+        int x0 = (int) Math.max(0, Math.floor(x));
+        int y0 = (int) Math.max(0, Math.floor(y));
+        int x1 = (int) Math.min(imageWidth, Math.ceil(x + w));
+        int y1 = (int) Math.min(imageHeight, Math.ceil(y + h));
+        int bw = x1 - x0;
+        int bh = y1 - y0;
+        if (bw <= 0 || bh <= 0) {
+            throw new IllegalArgumentException("The preview region does not overlap the image.");
+        }
+        if (bw > MAX_SIDE) {
+            x0 += (bw - MAX_SIDE) / 2;
+            bw = MAX_SIDE;
+        }
+        if (bh > MAX_SIDE) {
+            y0 += (bh - MAX_SIDE) / 2;
+            bh = MAX_SIDE;
+        }
+        return ImageRegion.createInstance(x0, y0, bw, bh, z, t);
+    }
+
+    /**
+     * Unmixes {@code box} tile by tile.
+     *
+     * @param region pixels to keep inside the box (source coordinates), or null for all
+     * @param canceled checked before each tile
+     * @param progress receives (tiles done, tiles in all); may be null
+     * @throws CancellationException when {@code canceled} turned true
+     */
+    public static Result compute(
+            ImageServer<BufferedImage> source,
+            String imageName,
+            ReferenceSet refs,
+            UnmixingSettings settings,
+            ImageRegion box,
+            Shape region,
+            String regionText,
+            TileUnmixer unmixer,
+            BooleanSupplier canceled,
+            BiConsumer<Integer, Integer> progress)
+            throws IOException {
+        if (box.getWidth() > MAX_SIDE || box.getHeight() > MAX_SIDE) {
+            throw new IllegalArgumentException("A preview is at most " + MAX_SIDE + " x " + MAX_SIDE + " pixels.");
+        }
+        List<String> names = new ArrayList<>();
+        for (int i = 0; i < refs.nComponents(); i++) {
+            names.add(refs.displayName(i));
+        }
+        BooleanSupplier stop = canceled == null ? () -> false : canceled;
+        UnmixedImageServer server = new UnmixedImageServer(
+                source, names, true, unmixer, box, region, true, stop, "preview-" + System.nanoTime());
+        int w = box.getWidth();
+        int h = box.getHeight();
+        int tile = UnmixingSettings.TILE_SIZE;
+        int nb = names.size() + 1;
+        float[][] bands = new float[nb][w * h];
+        int total = ((w + tile - 1) / tile) * ((h + tile - 1) / tile);
+        int done = 0;
+        for (int ty = 0; ty < h; ty += tile) {
+            for (int tx = 0; tx < w; tx += tile) {
+                int tw = Math.min(tile, w - tx);
+                int th = Math.min(tile, h - ty);
+                BufferedImage img;
+                try {
+                    img = server.readRegion(RegionRequest.createInstance(server.getPath(), 1.0, tx, ty, tw, th));
+                } catch (IOException e) {
+                    if (stop.getAsBoolean()) {
+                        throw new CancellationException("Preview stopped.");
+                    }
+                    throw e;
+                }
+                if (server.tilesFailed() > 0) {
+                    throw new IOException("Unmixing the preview failed: " + server.firstFailure());
+                }
+                Raster r = img.getRaster();
+                for (int b = 0; b < nb; b++) {
+                    for (int y = 0; y < th; y++) {
+                        for (int x = 0; x < tw; x++) {
+                            bands[b][(ty + y) * w + tx + x] = r.getSampleFloat(x, y, b);
+                        }
+                    }
+                }
+                done++;
+                if (progress != null) {
+                    progress.accept(done, total);
+                }
+            }
+        }
+        names.add("Residual");
+        return new Result(
+                imageName,
+                box,
+                List.copyOf(names),
+                bands,
+                server.stats(),
+                refs.name(),
+                settings.normalization(),
+                regionText);
+    }
+}

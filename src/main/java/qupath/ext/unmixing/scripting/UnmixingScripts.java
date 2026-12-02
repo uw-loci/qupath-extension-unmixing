@@ -19,6 +19,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import qupath.ext.unmixing.LumicCredits;
@@ -27,6 +29,7 @@ import qupath.ext.unmixing.analysis.PoolEngine;
 import qupath.ext.unmixing.analysis.ProjectScript;
 import qupath.ext.unmixing.analysis.UnmixImageJob;
 import qupath.ext.unmixing.analysis.UnmixOutcome;
+import qupath.ext.unmixing.analysis.UnmixPreview;
 import qupath.ext.unmixing.analysis.UnmixResult;
 import qupath.ext.unmixing.analysis.UnmixedEntry;
 import qupath.ext.unmixing.analysis.UnmixingSettings;
@@ -44,6 +47,8 @@ import qupath.lib.images.servers.ImageServer;
 import qupath.lib.objects.PathObject;
 import qupath.lib.projects.Project;
 import qupath.lib.projects.ProjectImageEntry;
+import qupath.lib.regions.ImageRegion;
+import qupath.lib.roi.interfaces.ROI;
 import qupath.lib.scripting.QP;
 
 /**
@@ -393,6 +398,77 @@ public final class UnmixingScripts {
 
     private static ScriptRunner runner() {
         return ScriptRunner.python(ApposeUnmixingService.getInstance());
+    }
+
+    /**
+     * Unmixes one region of at most 1024 x 1024 pixels in memory and returns the abundances and
+     * residual (Preview). Nothing is written to the project or to disk.
+     *
+     * @param project the project the reference name is resolved in, or null
+     * @param options as for {@link #unmixImage} (normalization, residual, nanPolicy; the rest is ignored)
+     * @param box region in image pixels, or null for the annotation's bounds (or the image's center)
+     * @param annotation area annotation whose pixels are kept (the rest of the box is 0), or null
+     */
+    public static UnmixPreview.Result preview(
+            Project<BufferedImage> project,
+            ImageData<BufferedImage> imageData,
+            String references,
+            Map<String, ?> options,
+            ImageRegion box,
+            PathObject annotation)
+            throws IOException {
+        return preview(project, imageData, references, options, box, annotation, null, null);
+    }
+
+    /**
+     * {@link #preview} with a cancel check before each tile and tile progress, for the Preview
+     * window. To stop a tile already running, restart the calling thread's Python process with
+     * {@link ApposeUnmixingService#restartBusyFor}.
+     */
+    public static UnmixPreview.Result preview(
+            Project<BufferedImage> project,
+            ImageData<BufferedImage> imageData,
+            String references,
+            Map<String, ?> options,
+            ImageRegion box,
+            PathObject annotation,
+            BooleanSupplier canceled,
+            BiConsumer<Integer, Integer> progress)
+            throws IOException {
+        UnmixingSettings settings = UnmixingSettings.fromOptions(options);
+        Path refsPath = project != null
+                ? UnmixingPaths.forProject(project).resolveReferences(references)
+                : Path.of(references).toAbsolutePath();
+        ReferenceSet refs = ReferenceSet.read(refsPath);
+        ImageServer<BufferedImage> server = imageData.getServer();
+        ROI roi = annotation == null ? null : annotation.getROI();
+        if (roi != null && !roi.isArea()) {
+            throw new IllegalArgumentException("Preview needs an area annotation.");
+        }
+        ImageRegion region = box;
+        if (region == null) {
+            region = roi != null
+                    ? UnmixPreview.boxFor(roi, server.getWidth(), server.getHeight())
+                    : UnmixPreview.centered(
+                            0, 0, server.getWidth(), server.getHeight(), server.getWidth(), server.getHeight(), 0, 0);
+        }
+        ProjectImageEntry<BufferedImage> entry = project == null ? null : project.getEntry(imageData);
+        String name =
+                entry != null ? entry.getImageName() : server.getMetadata().getName();
+        String regionText = roi != null ? "annotation " + annotation.getDisplayedName() + "," : "region";
+        PoolEngine engine = new PoolEngine(ApposeUnmixingService.getInstance(), null);
+        engine.start(1);
+        return UnmixPreview.compute(
+                server,
+                name,
+                refs,
+                settings,
+                region,
+                roi == null ? null : roi.getShape(),
+                regionText,
+                engine.unmixer(refs.values(), settings),
+                canceled,
+                progress);
     }
 
     /** @return the selected annotations with an area, in selection order */

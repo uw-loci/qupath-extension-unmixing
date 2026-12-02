@@ -84,6 +84,9 @@ public final class LibraryReferences {
             p.put("source", c.source());
             p.putAll(c.provenance());
             p.put("curve_key", c.key());
+            if (c.directory() != null) {
+                p.put("cache_dir", c.directory().toAbsolutePath().toString());
+            }
             p.put(
                     "curve_range_nm",
                     List.of(

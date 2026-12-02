@@ -34,6 +34,13 @@ First scaffold.
   dimensions capped at 8, Cancel restarts only that search's Python process). A chart, a match
   line against the open image, and checks before saving (names, channel counts). Downloads
   send only the FPbase spectrum ID; FPbase is credited in About and in run records.
+- **Preview...** in Unmix images unmixes the one selected area annotation (or the visible part
+  of the viewer, at most 1024 x 1024 pixels) in memory and shows one grayscale panel per
+  component plus the residual, with min-max ranges, a shared-range option, values under the
+  pointer, unresolved pixels and the residual share. Nothing is saved; closing the window stops
+  it. Scripting: `UnmixingScripts.preview(...)`.
+- The curves tab names the folder downloaded and added curves are kept in
+  (`~/.qupath-unmixing/spectra-cache` when no project is open); run records name it too.
 - **Run history...** lists the project's runs (outcome, reference set, components,
   normalization), shows each record, opens its folder or rerun script, and loads its reference
   set into Reference spectra. Unmix images remembers Current image / Project images.
