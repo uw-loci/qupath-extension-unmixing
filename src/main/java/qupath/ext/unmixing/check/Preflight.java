@@ -289,7 +289,7 @@ public final class Preflight {
                                 + "not follow the linear model, so their abundances are wrong.",
                         n,
                         num(f.saturatedFraction() * 100, 2),
-                        String.join(", ", f.saturatedChannels())));
+                        firstNames(f.saturatedChannels(), 4)));
             }
             if (f.sizeZ() > 1 || f.sizeT() > 1) {
                 rows.add(row(
@@ -413,5 +413,13 @@ public final class Preflight {
         }
         String t = s.strip();
         return t.endsWith(".") ? t.substring(0, t.length() - 1) : t;
+    }
+
+    /** Up to {@code max} names, then "and N more". */
+    static String firstNames(List<String> names, int max) {
+        if (names.size() <= max) {
+            return String.join(", ", names);
+        }
+        return String.join(", ", names.subList(0, max)) + " and " + (names.size() - max) + " more";
     }
 }

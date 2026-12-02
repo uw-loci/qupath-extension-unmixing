@@ -134,6 +134,8 @@ public class ProjectImageSelector extends VBox {
 
         // --- Name filter ---
         nameFilter.setPromptText("Filter by name...");
+        nameFilter.setTooltip(new Tooltip("Show only images whose name contains this text."));
+        nameFilter.setAccessibleText("Filter images by name");
         nameFilter.textProperty().addListener((o, a, b) -> applyFilter());
 
         // --- Metadata facet ---
@@ -142,6 +144,9 @@ public class ProjectImageSelector extends VBox {
         metadataKeyCombo.getSelectionModel().selectFirst();
         metadataKeyCombo.valueProperty().addListener((o, a, b) -> applyFilter());
         metadataValueField.setPromptText("value contains...");
+        metadataKeyCombo.setTooltip(new Tooltip("Show only images with this metadata key."));
+        metadataValueField.setTooltip(new Tooltip("Show only images whose value for the key contains this text."));
+        metadataValueField.setAccessibleText("Metadata value contains");
         metadataValueField.textProperty().addListener((o, a, b) -> applyFilter());
         HBox.setHgrow(metadataValueField, Priority.ALWAYS);
         HBox metaRow = new HBox(6, new Label("Metadata:"), metadataKeyCombo, metadataValueField);

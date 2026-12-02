@@ -111,7 +111,7 @@ public final class RunHistoryWindow {
         top.setAlignment(Pos.CENTER_LEFT);
         note.setWrapText(true);
 
-        table.getColumns().add(column("Started (local)", RunHistory.Row::started, 140));
+        table.getColumns().add(column("Started (local)", RunHistory.Row::started, 170));
         table.getColumns().add(column("Images", RunHistory.Row::images, 150));
         table.getColumns().add(column("Reference set", RunHistory.Row::referenceSet, 200));
         table.getColumns().add(column("Comps", RunHistory.Row::components, 60));
@@ -123,7 +123,7 @@ public final class RunHistoryWindow {
         table.setAccessibleText("Unmixing runs");
 
         details.setEditable(false);
-        details.setWrapText(false);
+        details.setWrapText(true);
         details.setStyle("-fx-font-family: monospace;");
         details.setAccessibleText("Run details");
         SplitPane split = new SplitPane(table, new VBox(4, new Label("Details"), details));

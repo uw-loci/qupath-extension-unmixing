@@ -111,9 +111,25 @@ public final class ReferenceSpectraWindow {
 
     static final String TITLE = "Reference Spectra";
     private static final String[] COLORS = {
-        "#E69F00", "#56B4E9", "#009E73", "#F0E442", "#0072B2", "#D55E00", "#CC79A7", "#000000"
+        "#E69F00",
+        "#56B4E9",
+        "#009E73",
+        "#F0E442",
+        "#0072B2",
+        "#D55E00",
+        "#CC79A7",
+        // Okabe-Ito black, white on a dark theme so the line stays visible
+        "ladder(-fx-background, #f0f0f0 49%, #000000 50%)"
     };
+    /** Names of {@link #COLORS} for screen readers. */
+    private static final String[] COLOR_NAMES = {
+        "orange", "sky blue", "bluish green", "yellow", "blue", "vermilion", "reddish purple", "black or white"
+    };
+
     private static final String[] DASHES = {"", "8 5", "2 4"};
+    /** Dark red on a light theme, light red on a dark one (contrast above 4.5:1 on both). */
+    private static final String ERROR_TEXT = "-fx-text-fill: ladder(-fx-background, #ff8a80 49%, #a8281c 50%);";
+
     private static final String CONSENT = "Find and Download connect to https://www.fpbase.org. The first Find "
             + "fetches FPbase's list of emission spectra (what you type is not sent); Download sends only the "
             + "number of the spectrum you choose. Both are cached on this computer, and the run record notes the "
@@ -254,13 +270,17 @@ public final class ReferenceSpectraWindow {
         Button saveAs = new Button("Save as...");
         saveAs.setTooltip(new Tooltip("Save the checked components as a reference set in this project."));
         saveAs.setOnAction(e -> save(true));
-        unsaved.setStyle("-fx-text-fill: -fx-accent;");
+        unsaved.setStyle("-fx-font-weight: bold;");
         HBox setRow = new HBox(8, new Label("Reference set:"), setCombo, loadButton, saveButton, saveAs, unsaved);
         setRow.setAlignment(Pos.CENTER_LEFT);
         matchLine.setTooltip(new Tooltip(
                 "Compares the set with the open image: channel count, and wavelengths when both have them."));
-        errors.setStyle("-fx-text-fill: #c0392b;");
+        errors.setStyle(ERROR_TEXT);
         errors.setWrapText(true);
+        for (Label l : List.of(matchLine, errors)) {
+            l.managedProperty().bind(l.textProperty().isNotEmpty());
+            l.visibleProperty().bind(l.managedProperty());
+        }
         VBox top = new VBox(4, banner, setRow, matchLine, errors);
         top.setPadding(new Insets(0, 0, 4, 0));
         VBox.setMargin(setRow, new Insets(4, 10, 0, 10));
@@ -278,6 +298,7 @@ public final class ReferenceSpectraWindow {
         progress.setVisible(false);
         cancelTask.setDisable(true);
         cancelTask.setOnAction(e -> cancelRunningTask());
+        cancelTask.setTooltip(new Tooltip("Stop the running step. Its Python process is restarted."));
         status.setWrapText(true);
         HBox statusRow = new HBox(8, status, progress, cancelTask);
         statusRow.setAlignment(Pos.CENTER_LEFT);
@@ -293,6 +314,7 @@ public final class ReferenceSpectraWindow {
                 "Unmixing by LUMIC (CCI, Univ. of Gothenburg). Please cite LUMIC " + LumicCredits.LUMIC_VERSION + " ");
         credit.setStyle("-fx-font-size: 90%;");
         Hyperlink about = new Hyperlink("(About...)");
+        about.setTooltip(new Tooltip("About LUMIC, its authors and how to cite it."));
         about.setOnAction(e -> UnmixingExtension.showAbout());
         Button close = new Button("Close");
         close.setCancelButton(true);
@@ -307,7 +329,12 @@ public final class ReferenceSpectraWindow {
         bottom.setAlignment(Pos.CENTER_LEFT);
         bottom.setPadding(new Insets(6, 10, 8, 10));
 
-        stage.setScene(new Scene(new BorderPane(vertical, top, null, bottom, null), 980, 680));
+        // Set in reading order: BorderPane's children order is the Tab order.
+        BorderPane root = new BorderPane();
+        root.setTop(top);
+        root.setCenter(vertical);
+        root.setBottom(bottom);
+        stage.setScene(new Scene(root, 980, 760));
         stage.setMinWidth(760);
         stage.setMinHeight(520);
         stage.setTitle(TITLE);
@@ -372,7 +399,7 @@ public final class ReferenceSpectraWindow {
                 Line line = new Line(0, 0, 36, 0);
                 line.setStrokeWidth(3);
                 line.setStyle(lineStyle(index));
-                line.setAccessibleText(COLORS[index % COLORS.length] + " " + dashName(index) + " line");
+                line.setAccessibleText(COLOR_NAMES[index % COLOR_NAMES.length] + " " + dashName(index) + " line");
                 setGraphic(line);
             }
         });
@@ -438,6 +465,7 @@ public final class ReferenceSpectraWindow {
         useClass.setTooltip(new Tooltip("Measure every annotation of this class on this image."));
         use.selectedToggleProperty().addListener((v, o, n) -> updateFound());
         classCombo.setOnAction(e -> updateFound());
+        classCombo.setTooltip(new Tooltip("Use every area annotation of this class."));
         ToggleGroup group = new ToggleGroup();
         perClass.setToggleGroup(group);
         perAnnotation.setToggleGroup(group);
@@ -486,6 +514,8 @@ public final class ReferenceSpectraWindow {
         detImageNote.setStyle("-fx-opacity: 0.8;");
 
         curveFilter.setPromptText("Filter");
+        curveFilter.setTooltip(new Tooltip("Show only curves whose name contains this text."));
+        curveFilter.setAccessibleText("Filter curves by name");
         curveFilter.textProperty().addListener((v, o, n) -> applyCurveFilter());
         Button addCsv = new Button("Add CSV curve...");
         addCsv.setTooltip(new Tooltip("Add an emission curve from a CSV file in FPbase's export format."));
@@ -1296,7 +1326,9 @@ public final class ReferenceSpectraWindow {
         Label netStatus = new Label();
         netStatus.setWrapText(true);
         Button search = new Button("Find");
+        search.setTooltip(new Tooltip("Search FPbase's list of emission spectra for this name."));
         Button download = new Button("Download");
+        download.setTooltip(new Tooltip("Download the selected spectrum and add it to the curves."));
         download.setDefaultButton(true);
         download.setDisable(true);
         Button cancel = new Button("Cancel");
@@ -1436,7 +1468,7 @@ public final class ReferenceSpectraWindow {
             }
         });
         Label error = new Label();
-        error.setStyle("-fx-text-fill: #c0392b;");
+        error.setStyle(ERROR_TEXT);
         Button ok = new Button("OK");
         ok.setDefaultButton(true);
         Button cancel = new Button("Cancel");
@@ -1466,6 +1498,8 @@ public final class ReferenceSpectraWindow {
         Label note = new Label("Values are saved in the reference set, not in the image. Bands are taken halfway "
                 + "between neighboring centers.");
         note.setWrapText(true);
+        note.setMinHeight(Region.USE_PREF_SIZE);
+        VBox.setVgrow(sp, Priority.ALWAYS);
         VBox box = new VBox(
                 8,
                 note,

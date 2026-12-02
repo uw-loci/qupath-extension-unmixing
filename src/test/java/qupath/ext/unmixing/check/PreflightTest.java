@@ -383,6 +383,15 @@ class PreflightTest {
     }
 
     @Test
+    void w6NamesAtMostFourChannelsAndCountsTheRest() throws IOException {
+        Facts hot = image("hot");
+        hot.sat = 0.01;
+        hot.satChannels = List.of("ch1", "ch2", "ch3", "ch4", "ch5", "ch6");
+        String message = only(check(refs4(), hot), "W6").message();
+        assertTrue(message.contains("(channels ch1, ch2, ch3, ch4 and 2 more)"), message);
+    }
+
+    @Test
     void w5PixelTypeDiffersFromTheReferenceSource() throws IOException {
         ReferenceSet recorded = refs(
                 "rec8.json", new double[][] {{1, 2, 3, 4}, {4, 3, 2, 1}}, WL4, null, Map.of("pixel_type", "UINT8"));

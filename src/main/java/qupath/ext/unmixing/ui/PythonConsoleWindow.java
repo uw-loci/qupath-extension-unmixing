@@ -33,6 +33,7 @@ import javafx.scene.control.Button;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.TextArea;
 import javafx.scene.control.ToolBar;
+import javafx.scene.control.Tooltip;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.text.Font;
 import javafx.stage.FileChooser;
@@ -176,6 +177,7 @@ public class PythonConsoleWindow {
         textArea.setFont(Font.font("monospace", 12));
 
         Button clearBtn = new Button("Clear");
+        clearBtn.setTooltip(new Tooltip("Clear the console. The QuPath log keeps every line."));
         clearBtn.setOnAction(e -> {
             lineBuffer.clear();
             messageQueue.clear();
@@ -184,9 +186,11 @@ public class PythonConsoleWindow {
 
         autoScrollCheck = new CheckBox("Auto-scroll");
         autoScrollCheck.setSelected(true);
+        autoScrollCheck.setTooltip(new Tooltip("Keep the newest line in view."));
 
         Button saveBtn = new Button("Save to file...");
         saveBtn.setOnAction(e -> saveToFile());
+        saveBtn.setTooltip(new Tooltip("Save the console text to a file, for example to attach to a bug report."));
 
         ToolBar toolbar = new ToolBar(clearBtn, autoScrollCheck, saveBtn);
 

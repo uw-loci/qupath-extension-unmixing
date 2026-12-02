@@ -288,9 +288,8 @@ the new file; the earlier file stays on disk, and the run record lists it as sup
 **Preview...** in Unmix Images unmixes one small region in memory and shows the result without
 saving anything. It works in **Current image** mode, on the one selected area annotation, or on
 the visible part of the viewer when nothing is selected, at most 1024 x 1024 pixels (a larger
-region is cropped about its center). When it is off, the dialog does not run it; check that you
-are in Current image mode with at most one area annotation selected and a set that matches the
-image's channels.
+region is cropped about its center). When it is off, hold the pointer over it: the tooltip says
+why, for example "Preview is off: preview works on the current image; choose Current image."
 
 ![Unmixing Preview of three test bands: pure EGFP, pure mCherry and a mixture. Each pure band is bright only in its own panel, the mixed band shows in both, and the bottom line reads "Unresolved pixels: 0. Residual / signal over the region: 0.01 %"](images/Docs_Preview_SameRange.png)
 
@@ -830,7 +829,8 @@ Reference Spectra tab settings). The acknowledgment of warnings is never remembe
 **"Run is off: ..."** under the buttons in Unmix Images always says why, for example "choose a
 reference set.", "check the box to confirm you have read the warnings.", "the name must contain
 {image}, or the new images would share one name.", "every selected image is refused by the data
-check." or "a run is in progress (see Unmixing Progress)."
+check." or "a run is in progress (see Unmixing Progress)." When **Preview...** or **Create
+script...** is off, its tooltip gives the reason the same way.
 
 **"the image has N channels but the reference set has M. References must have the same channels,
 in the same order, as the image."** The reference set was made for another detector setup. Build

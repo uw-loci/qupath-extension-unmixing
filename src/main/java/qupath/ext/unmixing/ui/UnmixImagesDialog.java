@@ -44,6 +44,8 @@ import javafx.scene.control.Tooltip;
 import javafx.scene.input.Clipboard;
 import javafx.scene.input.ClipboardContent;
 import javafx.scene.layout.BorderPane;
+import javafx.scene.layout.ColumnConstraints;
+import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
@@ -172,6 +174,7 @@ public final class UnmixImagesDialog {
         workersSpinner = new Spinner<>(1, maxWorkers, Math.max(1, initialWorkers));
         workersSpinner.setEditable(true);
         workersSpinner.setPrefWidth(80);
+        workersSpinner.setMinWidth(Region.USE_PREF_SIZE);
 
         banner.setMaxWidth(Double.MAX_VALUE);
         banner.setPadding(new Insets(6, 10, 6, 10));
@@ -186,7 +189,9 @@ public final class UnmixImagesDialog {
             readReferences();
             scheduleCheck();
         });
+        refsCombo.setMinWidth(160);
         Button browse = new Button("Browse...");
+        browse.setMinWidth(Region.USE_PREF_SIZE);
         browse.setTooltip(
                 new Tooltip("Open a reference set from a file, such as one made in LUMIC or another project."));
         browse.setOnAction(e -> browseReferences());
@@ -219,6 +224,7 @@ public final class UnmixImagesDialog {
         regionAnnotations.setTooltip(regionTip);
         regionClass.setTooltip(regionTip);
         classCombo.setPromptText("class");
+        classCombo.setTooltip(new Tooltip("Use every area annotation of this class in each image."));
         classCombo.valueProperty().addListener((v, o, n) -> validate());
         regionGroup.selectedToggleProperty().addListener((v, o, n) -> validate());
 
@@ -269,8 +275,8 @@ public final class UnmixImagesDialog {
         unfitCombo.getItems().addAll("Write 0 and count them", "Leave them empty (NaN)");
         unfitCombo.setTooltip(new Tooltip("Write these pixels as 0 (counted in the record) or leave them empty."));
         GridPane adv = grid();
-        adv.addRow(0, new Label("Python processes"), new HBox(8, workersSpinner, workersNote));
-        adv.addRow(1, new Label("Pixels that cannot be fit:"), unfitCombo);
+        adv.addRow(0, labelFor("Python processes:", workersSpinner), new HBox(8, workersSpinner, workersNote));
+        adv.addRow(1, labelFor("Pixels that cannot be fit:", unfitCombo), unfitCombo);
         TitledPane advanced = new TitledPane("Advanced", adv);
         advanced.setExpanded(false);
 
@@ -296,6 +302,7 @@ public final class UnmixImagesDialog {
         GridPane form = grid();
         int r = 0;
         Button edit = new Button("Edit...");
+        edit.setMinWidth(Region.USE_PREF_SIZE);
         edit.setTooltip(new Tooltip("Open Reference Spectra to change or build the set."));
         edit.setOnAction(e -> {
             java.nio.file.Path f =
@@ -308,9 +315,9 @@ public final class UnmixImagesDialog {
                 ReferenceSpectraWindow.show(qupath);
             }
         });
-        form.addRow(r++, new Label("Reference set:"), new HBox(8, refsCombo, browse, edit));
+        form.addRow(r++, labelFor("Reference set:", refsCombo), new HBox(8, refsCombo, browse, edit));
         form.add(refsSummary, 1, r++);
-        form.addRow(r++, new Label("Normalize references:"), normCombo);
+        form.addRow(r++, labelFor("Normalize references:", normCombo), normCombo);
         form.add(normHelp, 1, r++);
         form.addRow(r++, new Label("Unmix:"), new HBox(12, scopeCurrent, scopeProject));
         form.add(selectorBox, 1, r++);
@@ -320,9 +327,16 @@ public final class UnmixImagesDialog {
                 new VBox(4, new HBox(12, regionImage, regionAnnotations), new HBox(8, regionClass, classCombo)));
         form.addRow(r++, planesLabel, planesRow);
         form.addRow(r++, new Label("Output:"), new VBox(4, outputImage, outputMeasurements));
-        form.addRow(r++, new Label("Name:"), new VBox(2, nameField, nameExample));
-        form.add(new HBox(16, residualBox, copyBox), 1, r++);
-        form.addRow(r++, new Label("If an unmixed image already exists:"), existingCombo);
+        form.addRow(r++, labelFor("Name:", nameField), new VBox(2, nameField, nameExample));
+        FlowPane boxes = new FlowPane(16, 4, residualBox, copyBox);
+        form.add(boxes, 1, r++);
+        Label existingLabel = new Label("If an unmixed image already exists:");
+        existingLabel.setMinWidth(Region.USE_PREF_SIZE);
+        existingLabel.setLabelFor(existingCombo);
+        existingCombo.setMinWidth(Region.USE_PREF_SIZE);
+        FlowPane existingRow = new FlowPane(8, 4, existingLabel, existingCombo);
+        existingRow.setAlignment(Pos.CENTER_LEFT);
+        form.add(existingRow, 1, r++);
 
         VBox center = new VBox(10, form, advanced, check);
         center.setPadding(new Insets(10));
@@ -333,12 +347,15 @@ public final class UnmixImagesDialog {
                 "Unmixing by LUMIC (CCI, Univ. of Gothenburg). Please cite LUMIC " + LumicCredits.LUMIC_VERSION + " ");
         credit.setStyle("-fx-font-size: 90%;");
         Hyperlink about = new Hyperlink("(About...)");
+        about.setTooltip(new Tooltip("About LUMIC, its authors and how to cite it."));
         about.setOnAction(e -> UnmixingExtension.showAbout());
         HBox creditRow = new HBox(0, credit, about);
         creditRow.setAlignment(Pos.CENTER_LEFT);
 
         runOff.setWrapText(true);
-        runOff.setStyle("-fx-text-fill: -fx-accent;");
+        runOff.setStyle("-fx-font-weight: bold;");
+        runOff.managedProperty().bind(runOff.textProperty().isNotEmpty());
+        runOff.visibleProperty().bind(runOff.managedProperty());
         Button cancel = new Button("Cancel");
         cancel.setCancelButton(true);
         cancel.setOnAction(e -> stage.close());
@@ -378,22 +395,46 @@ public final class UnmixImagesDialog {
     }
 
     /**
-     * Wraps a button so its tooltip also shows while it is off: JavaFX shows no tooltip on a
-     * disabled control, so the tooltip sits on the wrapper and the off button lets the pointer
-     * through to it.
+     * Wraps a button so its tooltip also shows while it is off. JavaFX shows no tooltip on a
+     * disabled control, so while the button is off the tooltip moves to the wrapper and the button
+     * lets the pointer through to it; while it is on, the tooltip sits on the button.
      */
     static StackPane withTooltipWhenOff(Button button, Tooltip tip) {
         StackPane wrap = new StackPane(button);
-        Tooltip.install(wrap, tip);
-        button.setMouseTransparent(button.isDisabled());
-        button.disabledProperty().addListener((v, o, off) -> button.setMouseTransparent(off));
+        Runnable place = () -> {
+            boolean off = button.isDisabled();
+            button.setMouseTransparent(off);
+            if (off) {
+                button.setTooltip(null);
+                Tooltip.install(wrap, tip);
+            } else {
+                Tooltip.uninstall(wrap, tip);
+                button.setTooltip(tip);
+            }
+        };
+        place.run();
+        button.disabledProperty().addListener((v, o, n) -> place.run());
         return wrap;
     }
 
+    /** A form label tied to its control, so screen readers announce it with the control. */
+    private static Label labelFor(String text, javafx.scene.Node control) {
+        Label l = new Label(text);
+        l.setLabelFor(control);
+        return l;
+    }
+
+    /** Two columns: labels at their full width, controls taking the rest. */
     private static GridPane grid() {
         GridPane g = new GridPane();
         g.setHgap(8);
         g.setVgap(6);
+        ColumnConstraints labels = new ColumnConstraints();
+        labels.setMinWidth(Region.USE_PREF_SIZE);
+        ColumnConstraints controls = new ColumnConstraints();
+        controls.setHgrow(Priority.ALWAYS);
+        controls.setFillWidth(true);
+        g.getColumnConstraints().addAll(labels, controls);
         return g;
     }
 

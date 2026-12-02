@@ -416,6 +416,12 @@ public class ApposeUnmixingService {
         if (ApposeSupport.isProtocolEnvelope(body)) {
             return null;
         }
+        if (body.startsWith("<worker process ")) {
+            // Appose's own notices, e.g. "<worker process termination detected>"
+            body = "<Python process " + body.substring("<worker process ".length());
+        } else if (body.startsWith("<worker ")) {
+            body = "<Python process " + body.substring("<worker ".length());
+        }
         return body.length() > MAX_LINE ? body.substring(0, MAX_LINE) + "... [truncated]" : body;
     }
 

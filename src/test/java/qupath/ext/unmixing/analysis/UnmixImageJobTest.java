@@ -494,7 +494,7 @@ class UnmixImageJobTest {
 
     @Test
     void checkOfEveryImageSkipsUnmixedOutputsAsUnmixProjectDoes() throws Exception {
-        ProjectImageEntry<BufferedImage> output = addImage("bands_32ch [unmixed: x].ome.tif", 32);
+        ProjectImageEntry<BufferedImage> output = addImage("bands_32ch_unmixed_output.ome.tif", 32);
         output.getMetadata().put(UnmixedEntry.KEY_KIND, UnmixedEntry.VALUE_KIND);
 
         var report = UnmixingScripts.check(project, null, refsName);

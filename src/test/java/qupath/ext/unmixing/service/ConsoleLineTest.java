@@ -48,4 +48,12 @@ class ConsoleLineTest {
     void nullIsDropped() {
         assertNull(ApposeUnmixingService.consoleLine(null));
     }
+
+    @Test
+    void apposeLifecycleNoticesSayPythonProcess() {
+        assertEquals("<Python process stdout closed>", ApposeUnmixingService.consoleLine("<worker stdout closed>"));
+        assertEquals(
+                "<Python process termination detected>",
+                ApposeUnmixingService.consoleLine("<worker process termination detected>"));
+    }
 }

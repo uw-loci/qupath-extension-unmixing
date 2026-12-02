@@ -17,6 +17,7 @@ import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.ProgressBar;
+import javafx.scene.control.Tooltip;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.VBox;
 import javafx.stage.Modality;
@@ -74,6 +75,9 @@ public class SetupEnvironmentDialog {
         statusLabel.setMaxWidth(420);
 
         buildButton.setOnAction(e -> runBuild(false));
+        buildButton.setTooltip(new Tooltip("Download and install the Python environment (about 700 MB, once)."));
+        rebuildButton.setTooltip(new Tooltip(
+                "Delete the environment and install it again, for example after an " + "interrupted download."));
         rebuildButton.setOnAction(e -> runBuild(true));
         closeButton.setOnAction(e -> stage.close());
 
@@ -86,6 +90,11 @@ public class SetupEnvironmentDialog {
 
         refreshStatus();
         stage.setScene(new Scene(root));
+        // Never smaller than its first layout, where every line fits.
+        stage.setOnShown(e -> {
+            stage.setMinWidth(stage.getWidth());
+            stage.setMinHeight(stage.getHeight());
+        });
     }
 
     public void show() {
