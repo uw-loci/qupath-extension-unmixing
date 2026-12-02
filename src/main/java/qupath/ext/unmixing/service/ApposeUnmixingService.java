@@ -253,8 +253,22 @@ public class ApposeUnmixingService {
      * @return the completed task
      */
     public Task runTask(String scriptName, Map<String, Object> inputs) throws IOException {
+        return runTask(scriptName, inputs, null);
+    }
+
+    /**
+     * Runs a bundled task script, passing its events (progress updates) to {@code listener}.
+     *
+     * @param listener receives task events on Appose's reader thread; may be null
+     */
+    public Task runTask(String scriptName, Map<String, Object> inputs, Consumer<org.apposed.appose.TaskEvent> listener)
+            throws IOException {
         String script = loadScript(scriptName + ".py");
-        return ensurePool().run(scriptName, script, inputs, new ApposeTaskRunner.Options().maxAttempts(2));
+        ApposeTaskRunner.Options options = new ApposeTaskRunner.Options().maxAttempts(2);
+        if (listener != null) {
+            options.listener(listener);
+        }
+        return ensurePool().run(scriptName, script, inputs, options);
     }
 
     /**
@@ -284,6 +298,16 @@ public class ApposeUnmixingService {
     public int restartBusy() {
         WorkerPool p = pool;
         return p == null ? 0 : p.restartBusy();
+    }
+
+    /**
+     * Cancels the task {@code owner} is running by restarting only its Python process.
+     *
+     * @return the number of processes being restarted (0 or 1)
+     */
+    public int restartBusyFor(Thread owner) {
+        WorkerPool p = pool;
+        return p == null ? 0 : p.restartBusyFor(owner);
     }
 
     /** @return the pool's slots as a snapshot (index and PID), empty before setup */

@@ -197,6 +197,7 @@ public final class WorkerPool {
                         continue; // removed while queued
                     }
                     slot.busy = true;
+                    slot.owner = Thread.currentThread();
                 }
                 return slot;
             }
@@ -209,6 +210,7 @@ public final class WorkerPool {
     private void release(WorkerSlot slot) {
         synchronized (this) {
             slot.busy = false;
+            slot.owner = null;
             if (slot.restarting) {
                 return; // the restart thread returns it once the new process is ready
             }
@@ -239,10 +241,24 @@ public final class WorkerPool {
      * @return the number of processes being restarted
      */
     public int restartBusy() {
+        return restartWhere(null);
+    }
+
+    /**
+     * Replaces only the process running a task for {@code owner} (the thread that called {@link
+     * #run}), so canceling one search leaves other tasks running.
+     *
+     * @return the number of processes being restarted (0 or 1)
+     */
+    public int restartBusyFor(Thread owner) {
+        return owner == null ? 0 : restartWhere(owner);
+    }
+
+    private int restartWhere(Thread owner) {
         List<WorkerSlot> busy = new ArrayList<>();
         synchronized (this) {
             for (WorkerSlot s : slots) {
-                if (s.busy && !s.restarting) {
+                if (s.busy && !s.restarting && (owner == null || s.owner == owner)) {
                     s.restarting = true;
                     busy.add(s);
                 }

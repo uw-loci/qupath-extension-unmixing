@@ -33,6 +33,8 @@ import qupath.ext.unmixing.analysis.UnmixingSettings;
 import qupath.ext.unmixing.check.ImageFacts;
 import qupath.ext.unmixing.check.Preflight;
 import qupath.ext.unmixing.check.PreflightReport;
+import qupath.ext.unmixing.refs.ReferenceBuilders;
+import qupath.ext.unmixing.refs.ScriptRunner;
 import qupath.ext.unmixing.run.RunRecord;
 import qupath.ext.unmixing.run.UnmixingPaths;
 import qupath.ext.unmixing.service.ApposeUnmixingService;
@@ -313,6 +315,84 @@ public final class UnmixingScripts {
                     : "cannot open " + refsPath + " (" + e.getClass().getSimpleName() + ")";
             return Preflight.checkUnreadableReferences(List.of(facts), references, why, opts);
         }
+    }
+
+    /**
+     * Builds a reference set from annotations: the mean spectrum of each one (or of each class),
+     * saved with LUMIC's writer.
+     *
+     * <pre>{@code
+     * UnmixingScripts.referencesFromAnnotations(getCurrentImageData(), getSelectedObjects(), 'my_refs',
+     *         [grouping: 'class', skipSaturated: true])
+     * }</pre>
+     *
+     * @param name set name, saved as {@code <project>/unmixing/references/<name>.json}, or an
+     *     absolute path ending in {@code .json}
+     * @param options {@code grouping} ({@code auto} | {@code class} | {@code annotation}), {@code
+     *     brighterHalf} (false), {@code skipSaturated} (true), {@code overwrite} (false); null for defaults
+     * @return the path of the file written
+     */
+    public static String referencesFromAnnotations(
+            ImageData<BufferedImage> imageData, Collection<PathObject> annotations, String name, Map<String, ?> options)
+            throws IOException {
+        List<PathObject> areas = new ArrayList<>();
+        for (PathObject p : annotations == null ? List.<PathObject>of() : annotations) {
+            if (p.isAnnotation() && p.getROI() != null && p.getROI().isArea()) {
+                areas.add(p);
+            }
+        }
+        return ReferenceBuilders.fromAnnotations(runner(), QP.getProject(), imageData, areas, name, options)
+                .toString();
+    }
+
+    /**
+     * Builds a reference set from emission curves sampled by a detector, saved with LUMIC's writer.
+     * Scripts never download: FPbase curves must be in the project's cache already.
+     *
+     * <pre>{@code
+     * UnmixingScripts.referencesFromLibrary(['bundled:EGFP', 'bundled:mCherry'], 'profile:980_32ch',
+     *         'egfp_mcherry', null, null)
+     * }</pre>
+     *
+     * @param curves {@code bundled:<name>}, {@code fpbase:<id>} or {@code csv:<path>}
+     * @param detector {@code profile:980_32ch}, {@code image} or {@code centers:<nm>,<nm>,...}
+     * @param imageForDetector the image whose channel wavelengths {@code image} means; else null
+     * @param options {@code overwrite} (false); null for defaults
+     * @return the path of the file written
+     */
+    public static String referencesFromLibrary(
+            List<String> curves,
+            String detector,
+            String name,
+            ImageData<BufferedImage> imageForDetector,
+            Map<String, ?> options)
+            throws IOException {
+        return ReferenceBuilders.fromLibrary(
+                        runner(), QP.getProject(), curves, detector, name, imageForDetector, options)
+                .toString();
+    }
+
+    /**
+     * Finds reference spectra in the image itself: samples pixels, finds the most distinct ones
+     * and refines them with MCR-ALS, then saves them with LUMIC's writer.
+     *
+     * @param regions area annotations to sample from; empty or null for the whole image
+     * @param components how many spectra to find
+     * @param options {@code name}, {@code names} (list), {@code samplePixels} (50000, at most
+     *     200000), {@code npc} (4, 2-8), {@code noisePercent} (1.0), {@code maxIterations} (50),
+     *     {@code tolPercent} (0.1), {@code mcrNorm} (L1), {@code seed} (0), {@code refine} (true),
+     *     {@code z}, {@code t} (0), {@code overwrite} (false)
+     * @return the path of the file written
+     */
+    public static String referencesFromCandidates(
+            ImageData<BufferedImage> imageData, Collection<PathObject> regions, int components, Map<String, ?> options)
+            throws IOException {
+        return ReferenceBuilders.fromCandidates(runner(), QP.getProject(), imageData, regions, components, options)
+                .toString();
+    }
+
+    private static ScriptRunner runner() {
+        return ScriptRunner.python(ApposeUnmixingService.getInstance());
     }
 
     /** @return the selected annotations with an area, in selection order */

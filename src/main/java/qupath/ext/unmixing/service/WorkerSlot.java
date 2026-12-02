@@ -51,6 +51,9 @@ public final class WorkerSlot implements ApposeTaskRunner.WorkerSource {
     // Pool bookkeeping, guarded by the owning pool's monitor.
     boolean busy;
     boolean restarting;
+    /** Thread whose task the slot is running; null when idle. */
+    Thread owner;
+
     boolean retire;
 
     WorkerSlot(int index, Launcher launcher, Logger logger) {

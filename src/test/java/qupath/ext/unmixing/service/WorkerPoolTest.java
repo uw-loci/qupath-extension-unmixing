@@ -197,6 +197,44 @@ class WorkerPoolTest {
     }
 
     @Test
+    void restartForOneThreadLeavesTheOtherThreadsTaskRunning() throws Exception {
+        pool.startCore();
+        pool.grow(2);
+        CountDownLatch started = new CountDownLatch(2);
+        AtomicReference<Object> outcomeA = new AtomicReference<>();
+        AtomicReference<Object> outcomeB = new AtomicReference<>();
+        Thread a = holdOn(started, outcomeA);
+        Thread b = holdOn(started, outcomeB);
+        assertTrue(started.await(10, TimeUnit.SECONDS), "both tasks started");
+
+        assertEquals(1, pool.restartBusyFor(a), "only the process running thread A's task restarts");
+        a.join(15_000);
+        assertFalse(a.isAlive(), "thread A's task returned");
+        assertInstanceOf(IOException.class, outcomeA.get(), "thread A's task failed");
+        assertTrue(b.isAlive(), "thread B's task is still running");
+
+        assertEquals(1, pool.restartBusy());
+        b.join(15_000);
+        assertFalse(b.isAlive());
+    }
+
+    private Thread holdOn(CountDownLatch started, AtomicReference<Object> outcome) {
+        Thread t = new Thread(() -> {
+            try {
+                outcome.set(pool.run("hold", "#fake: hold\n", null, new ApposeTaskRunner.Options().listener(e -> {
+                            if (e.responseType == ResponseType.UPDATE) {
+                                started.countDown();
+                            }
+                        })));
+            } catch (IOException e) {
+                outcome.set(e);
+            }
+        });
+        t.start();
+        return t;
+    }
+
+    @Test
     void aProcessBeingRestartedIsStillStoppedIfQuPathExitsMeanwhile() throws Exception {
         pool.startCore();
         WorkerSlot slot = pool.slots().get(0);
