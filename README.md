@@ -67,6 +67,9 @@ that does not depend on the microscope maker's software.
 its interface may change between LUMIC versions; this extension pins one exact LUMIC version.
 Read the user guide's [Limitations](documentation/user-guide.md#limitations) before relying on it.
 
+**For research use only.** The extension and LUMIC have not been validated for clinical or
+diagnostic use; do not use their results to make decisions about patient care.
+
 | Platform | State |
 |---|---|
 | Linux x64 | Tested in QuPath 0.7 |
@@ -99,13 +102,16 @@ package downloader's cache, which stays in your home folder and counts against a
 
 **Output space.** Abundance images are 32-bit. Before compression an unmixed image needs width x
 height x (components + 1) x 4 bytes per plane: about 2 GB for one 10,000 x 10,000 plane with four
-components. The saved file is losslessly compressed, so it is usually smaller (not measured), and
-the data check refuses an image when there is not about twice the uncompressed size free.
+components. The saved file is losslessly compressed, but the pyramid levels add back about what
+compression saves, so expect a file of about that size (measured on synthetic images: 85.5 MB for
+a 2048 x 2048 plane with four components, against 83.9 MB by the formula). The data check refuses
+an image when there is not about twice the uncompressed size free.
 
 ## Quick start
 
 1. **Open a lambda stack in a QuPath project**: an image with one channel per detector band, for
-   example a ZEISS `.czi` or OME-TIFF lambda stack. (New to QuPath projects? See QuPath's own
+   example a ZEISS `.czi` or OME-TIFF lambda stack. A project is required: results, reference sets
+   and run records are saved in its folder. (New to QuPath projects? See QuPath's own
    documentation, https://qupath.readthedocs.io.)
 2. **Choose Extensions > Spectral Unmixing > Reference spectra...** The **Reference Spectra**
    window opens.
@@ -114,8 +120,9 @@ the data check refuses an image when there is not about twice the uncompressed s
      check your fluorophores (or press **Download from FPbase...** to add one), and press **Add
      selected as components**.
    - *From your sample (usually more accurate):* draw one annotation per dye on a region that holds
-     only that dye, select them, and press **Measure spectra** on the **From annotations** tab (user
-     guide, task 1).
+     only that dye, give each a name or a class (for example `EGFP`), select them, and press
+     **Measure spectra** on the **From annotations** tab (user guide, task 1). Each annotation's
+     name or class becomes its component's name.
 
    The first time, a window asks to download the Python environment (about 700 MB once
    installed, several minutes, once); choose **Set up and continue**. The components then appear in the
@@ -143,10 +150,12 @@ the data check refuses an image when there is not about twice the uncompressed s
 ## Getting help
 
 - Problems with the QuPath side (windows, menus, project images, run records): open an issue at
-  https://github.com/uw-loci/qupath-extension-unmixing/issues. In **Extensions > Spectral
-  Unmixing > Run history...**, select the run and press **Copy details**, then paste the text into
-  the issue (or attach `run.txt` from **Open run folder**). Also attach the text of **Extensions >
-  Spectral Unmixing > Python console** (**Save to file...**).
+  https://github.com/uw-loci/qupath-extension-unmixing/issues. **Issues are public.** In
+  **Extensions > Spectral Unmixing > Run history...**, select the run and press **Copy without
+  image names**, read the text, and paste it into the issue. Do not paste **Copy details** or
+  attach `run.txt` from a clinical project: they name every image (often an accession number) and
+  your folders. Also attach the text of **Extensions > Spectral Unmixing > Python console**
+  (**Save to file...**) after checking it for folder paths you do not want to publish.
 - Questions about the unmixing method itself: LUMIC's issue tracker,
   https://github.com/CCI-GU-Sweden/lumic/issues.
 

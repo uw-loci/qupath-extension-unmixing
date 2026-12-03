@@ -60,7 +60,10 @@ writes every file through LUMIC's own writer and reads it back with LUMIC before
 success, and its Java reader accepts and refuses the same files as LUMIC 0.1.0's `load_json`
 (both are tested against one set of fixtures in `src/test/resources`). Provenance (method, source
 image and annotations, detector, FPbase IDs, LUMIC version) goes inside the file's provenance
-maps, because `load_json` refuses extra top-level keys.
+maps, because `load_json` refuses extra top-level keys. With `withoutNames`,
+`ReferenceWriter.withoutNames` removes `uri`, `annotation_names` and `cache_dir` at any depth and
+the image's `name`, and the top-level provenance gets `names_and_paths_left_out: true`; this
+happens in Java before `save_references.py` runs.
 
 Files made in LUMIC itself load in the extension directly.
 

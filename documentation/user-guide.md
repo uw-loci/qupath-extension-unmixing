@@ -6,17 +6,22 @@ Cellular Imaging, University of Gothenburg). The extension moves pixels, annotat
 spectra between QuPath and LUMIC, checks your data before a run, and records what it did. Please
 [cite LUMIC](#citing) when you publish results.
 
+**For research use only.** The extension and LUMIC have not been validated for clinical or
+diagnostic use; do not use their results to make decisions about patient care.
+
 Every section below is folded. Open **Getting started** first; the rest is for when you need it.
 The menu is **Extensions > Spectral Unmixing**:
 
 | Menu item | Opens |
 |---|---|
 | Reference spectra... | the **Reference Spectra** window: build, view, load and save reference sets |
-| Unmix images... | the **Unmix Images** dialog (needs an open image) |
+| Unmix images... | the **Unmix Images** dialog (needs an open image in a project) |
 | Run history... | the **Unmixing Run History** window (needs a project) |
+| Show run progress | the **Unmixing Progress** window of the latest run, after you closed it (offered once a run has started) |
 | Set up Python environment... | the **Spectral Unmixing Environment** window |
 | Python console | the **Spectral Unmixing Python Console** window |
-| About LUMIC and how to cite it... | the credits and citation text |
+| User guide (web) | this guide, in your web browser |
+| About LUMIC and how to cite it... | the credits, citation text and research-use statement |
 
 Words in *italics* the first time they appear are in the [Glossary](#glossary).
 
@@ -43,7 +48,10 @@ abundance in a 60:40 ratio, and a residual near zero.
 ### What you need
 
 - **A lambda stack** open in a QuPath project: one image channel per detector band, at least two
-  channels. RGB images cannot be unmixed. See [Data requirements](#data-requirements).
+  channels. RGB images cannot be unmixed. See [Data requirements](#data-requirements). A project
+  is required: unmixing and building references save their images, reference sets and records in
+  the project folder, and without one they stop with "Open a project first: ...". An image that is
+  open but not in the project gets "Add the image to the project first".
 - **Reference spectra** for every component in the sample, measured with the same detector
   channels in the same order. You can make them in QuPath (see
   [Build reference spectra](#common-tasks)) or load a LUMIC reference file made elsewhere.
@@ -86,7 +94,7 @@ QuPath's own documentation (https://qupath.readthedocs.io) covers that.
 <details>
 <summary><strong>The Reference Spectra window at a glance</strong></summary>
 
-![Reference Spectra window: the Reference set row with Load, Save and Save as, the line "[OK] Matches this image: 32 channels, wavelengths agree within half a band", a Components table with EGFP and mCherry checked, a chart of their two emission curves, and the From annotations tab open below](images/Docs_ReferenceSpectra_Window.png)
+![Reference Spectra window: the Reference set row with Load, Save, Save as and Without image names, the line "[OK] Matches this image: 32 channels, wavelengths agree within half a band", a Components table with EGFP and mCherry checked, a chart of their two emission curves, and the From annotations tab open below with Make: Automatic](images/Docs_ReferenceSpectra_Window.png)
 
 *The window in QuPath 0.7 on Linux with a set of two LUMIC bundled curves (EGFP, mCherry) loaded
 for a synthetic 32-channel test image; the **From annotations** tab is open below.*
@@ -94,9 +102,11 @@ for a synthetic 32-channel test image; the **From annotations** tab is open belo
 - **Reference set:** pick a set saved in this project (`<project>/unmixing/references/`), or
   **Load...** any LUMIC reference file. **Save** writes the checked components to
   `<project>/unmixing/references/<name>.json`. **Save as...** asks for a new name and saves the set
-  under that name in this project (with no project open, it asks where to save the file). Every
-  file is written by LUMIC's own writer and read back before it counts as saved, so it loads in
-  LUMIC too.
+  under that name, keeping the set you loaded. Every file is written by LUMIC's own writer and read
+  back before it counts as saved, so it loads in LUMIC too.
+- **Without image names**, beside **Save**: saves the set without the source image's name and file
+  location and without annotation names, for a set you will share outside your lab (see
+  [Sharing reference sets](#sharing-references)). The box is remembered.
 - The line under it compares the set with the open image: "[OK] Matches this image: 32 channels,
   wavelengths agree within half a band", or a `[WARNING]` naming the first difference.
 - **Components** table: the check box says whether a component is saved and used; double-click a
@@ -105,7 +115,11 @@ for a synthetic 32-channel test image; the **From annotations** tab is open belo
 - Chart: **y:** **As stored**, **Normalized L1** or **Normalized L2**; **x:** **Wavelength (nm)** or
   **Channel number**.
 - The three tabs at the bottom (**From annotations**, **From fluorophore curves**, **Find in
-  image**) add components; tasks 1-3 below.
+  image**) add components; tasks 1-3 below. Each tab's action button (**Measure spectra**, **Add
+  selected as components**, **Find candidates** / **Refine with MCR-ALS**) stays at the bottom of
+  the tab. The status line under the tabs says what a step is doing, including setting up or
+  starting Python before the first step; **Cancel** stops a step (setup itself cannot be
+  interrupted, so a step canceled during setup stops when setup finishes).
 - Saving checks that there are at least two checked components, no more than the channels, every
   name filled in and different (ignoring case), no component called `Residual`, and a set name of
   letters, digits, spaces and `- _ . ( ) +` (at most 80 characters).
@@ -121,14 +135,17 @@ here also means a fluorescent protein). This is usually the most accurate source
 because it includes your filters, lasers, detector settings and sample.
 
 1. **Draw one area annotation per dye**, on a region that holds only that dye. Give each a
-   classification (for example `EGFP`, `mCherry`, `Autofluorescence`) or a name.
+   classification (for example `EGFP`, `mCherry`, `Autofluorescence`) or a name; the component is
+   named after it.
 2. **Choose Extensions > Spectral Unmixing > Reference spectra...** and open the **From
    annotations** tab.
 3. **Use annotations:** **Selected** (the annotations selected in the viewer) or **All with
    class** and a class.
-4. **Make:** **One component per class** pools every annotation of a class into one reference;
-   **One component per annotation** makes a separate one from each. One component per class needs
-   a class on every annotation.
+4. **Make:** **Automatic** (the default) makes one component per class when every annotation has a
+   class, and otherwise one per annotation, named after the annotation. **One component per
+   class** pools every annotation of a class into one reference and needs a class on every
+   annotation (if one has none, the status line says how many and what to do, before anything
+   runs). **One component per annotation** makes a separate one from each.
 5. Optional, under **Advanced**: **Use only the brighter half of the pixels in each annotation**
    (off by default; leaves out the dimmer half, where noise dominates) and **Skip pixels at the
    image's maximum value (saturated)** (on by default).
@@ -140,6 +157,17 @@ because it includes your filters, lasers, detector settings and sample.
 dilutes it; saturated pixels have clipped spectra (they are skipped unless you clear the box). A
 detector offset (a nonzero reading where there is no light) ends up inside the reference, most of
 all in dim regions; see [Data requirements](#data-requirements).
+
+**Multiplexed tissue.** On a section stained with many dyes, a region that holds only one marker
+may not exist: autofluorescence is everywhere, and nuclear markers sit on DAPI. A reference drawn
+there is the marker plus whatever else is under it, and the abundances it gives are scaled by
+about 1 / purity (the marker's share of the region's light). In our check on a 7-color lung
+cancer field (PerkinElmer LuCa sample data, CC-BY 4.0; see [Limitations](#limitations)), the best regions we could
+pick for the six Opal markers held only 42-60 % of their marker's light, and the unmixed markers
+came out 1.5-2 times too bright, with autofluorescence moved into them. For such samples, measure
+references on **single-stained control slides** (one dye each, plus an unstained slide for
+autofluorescence), or use fluorophore curves (task 2). The tell in the result: the `Residual`
+channel shows tissue structure (membranes, bright cells) instead of plain noise.
 
 </details>
 
@@ -166,6 +194,11 @@ your sample are usually closer (the tab says so too).
    - curves you downloaded with **Download from FPbase...** (below).
 4. **Press Add selected as components.** If part of a curve falls outside the detector, the status
    line says how much (for example "mCherry: only 89 % of the curve falls inside the detector").
+   If a downloaded or CSV curve itself stops while it is still above 10 % of its peak inside the
+   detector's range, the status line warns that the reference misses the dye's light beyond that
+   point. Some FPbase curves are cut off this way at their short end: Opal 620 (FPbase spectrum
+   6190) starts at 590 nm at 25 % of its peak, Opal 650 (6196) at 636 nm at 57 %. Measure such
+   dyes on your sample instead.
 5. **Type a name in the Reference set: box and press Save.**
 
 **Downloading a curve from FPbase.** Nothing is ever downloaded without these steps, and scripts
@@ -182,7 +215,8 @@ never download.
    says "Downloaded <name> from fpbase.org and cached it."
 
 Downloaded and added curves are kept in `<project>/unmixing/spectra-cache/` (or
-`~/.qupath-unmixing/spectra-cache` when no project is open); the tab shows the folder.
+`~/.qupath-unmixing/spectra-cache` when no project is open, for browsing); the tab shows the
+folder.
 
 </details>
 
@@ -222,7 +256,12 @@ Advanced settings:
 The saved set records these settings and how MCR-ALS stopped.
 
 **Pitfalls:** MCR-ALS finds spectra that *fit*, which is not proof that they are real dyes; the
-answer depends on the starting spectra and the number of components. **Cancel** stops a running
+answer depends on the starting spectra and the number of components. Dyes whose spectra overlap
+strongly can come out merged with each other or with autofluorescence while the residual stays
+as flat as with the true spectra, so a flat residual does not prove the components are right. In
+our check on the LuCa field, a search for 8 components found the 5 well-separated ones cleanly,
+while the three overlapping green-yellow Opals (520, 540, 570) came out mixed with
+autofluorescence. Compare each found spectrum with the dye you expect. **Cancel** stops a running
 search by restarting its Python process, which takes a few seconds.
 
 </details>
@@ -250,22 +289,28 @@ brackets (see [Scripting](#scripting)).
 8. **Name:** of the new image; `{image}`, `{refs}` and `{date}` are filled in. Default
    `{image} [unmixed: {refs}]`. (`name`)
 9. **Add a residual channel** (on by default; `residual`), **Copy annotations to the new image**
-   (on; `copyAnnotations`), and **If an unmixed image already exists:** **Update it (old file
-   kept)** or **Add another** (`existing`).
+   (on; `copyAnnotations`), and **If an unmixed image already exists:** **Update it if nothing
+   changed, else add** or **Add another** (`existing`; see [Running again](#running-again)).
 10. Optional: **expand Advanced** to set **Python processes** (`workers`; several processes unmix
-    tiles side by side, help most above six components, and use about 0.3-0.7 GB of memory each)
-    and **Pixels that cannot be fit:** **Write 0 and count them** (default) or **Leave them empty
+    tiles side by side, help most above six components, and use about 0.3-0.7 GB of memory each;
+    it shows the automatic count for this computer and stays automatic until you change it) and
+    **Pixels that cannot be fit:** **Write 0 and count them** (default) or **Leave them empty
     (NaN)** (`nanPolicy`).
 11. **Read the Data check box** ([what each line means](#data-checks)). If it lists `[WARNING]`
     lines, read them and check **I have read the N warnings and want to run anyway**.
 12. **Press Run.** The **Unmixing Progress** window opens.
 
-<!-- TODO: Add screenshot of the Unmix Images dialog with a warning in the Data check and the acknowledgment box (render from a real QuPath, off-screen). -->
+![Unmix Images dialog in Current image mode: reference set refs_egfp_mcherry.json with 2 components and 32 channels, normalization L1, whole image, a new image with abundance channels named "{image} [unmixed: {refs}]", the Advanced section open with Python processes set automatically to 4, and the Data check reading "[OK] 1 image passes every check."](images/Docs_UnmixImages_Dialog.png)
+
+*The **Unmix Images** dialog in QuPath 0.7 on Linux, on a synthetic 32-channel test image, with
+**Advanced** expanded.*
 
 The **Unmixing Progress** window shows the tile count, elapsed time and an estimate of the time
 left, the output file, **Show Python console** and **Cancel run**. Cancel asks first (**Stop run**
 or **Keep running**); images already finished stay in the project, the image in progress is
-discarded and its partial file deleted. When the run ends, **Open run record** shows `run.txt`.
+discarded and its partial file deleted. Closing the window does not stop the run; **Extensions >
+Spectral Unmixing > Show run progress** brings it back. When the run ends, **Open run record**
+shows `run.txt`, and after a single-image run **Open unmixed image** opens the new image.
 
 **What you get:** a new project image, by default `<image> [unmixed: <reference set>]`, with one
 32-bit channel per component (named after the components) plus `Residual`. The source image's
@@ -274,12 +319,27 @@ are not copied). The new image starts with the source image's metadata, then get
 kind** (marks it as an unmixed output), **Unmixing source image**, **Unmixing source entry ID**,
 **Unmixing reference set**, **Unmixing references**, **Unmixing references SHA-256**, **Unmixing
 run**, **Unmixing LUMIC**, **Unmixing normalization**, **Unmixing residual**, **Unmixing region**
-and **Unmixed with**, which point back to the source and the references. The file is a pyramidal,
-losslessly compressed OME-TIFF in `<project>/unmixing/images/`. Run cell detection on it like on
-any other image.
+and **Unmixed with**, which point back to the source and the references, plus the run's
+*fingerprint* (below). The file is a pyramidal, losslessly compressed OME-TIFF in
+`<project>/unmixing/images/`. Run cell detection on it like on any other image.
 
-Running again with the same reference set and **Update it (old file kept)** updates that image to
-the new file; the earlier file stays on disk, and the run record lists it as superseded.
+<a id="running-again"></a>
+**Running again.** Each unmixed image carries a fingerprint of everything that decides its pixels:
+the source pixels that were unmixed, the image size and pixel size, the region (its bounds, planes
+and each annotation's ID and outline), the reference values, the settings that change the result
+(normalization, residual, unfit pixels, planes, tile size, solver) and the LUMIC and extension
+versions. The number of Python processes, the output name and copying annotations are not part of
+it, because they do not change the pixels. With **Update it if nothing changed, else add**, a new
+run on the same image with the same reference set name:
+
+- refreshes the earlier unmixed image, keeping its detections and measurements, when the
+  fingerprint is the same;
+- otherwise adds a new image and leaves the earlier one, and anything you measured on it, alone.
+  The run record says which parts differed. If the default name is taken, the new image's name
+  gets `(run <run ID>)`.
+
+Earlier files always stay on disk. Source pixels outside the region do not reach the output and
+are not part of the fingerprint.
 
 </details>
 
@@ -292,19 +352,28 @@ the visible part of the viewer when nothing is selected, at most 1024 x 1024 pix
 region is cropped about its center). When it is off, hold the pointer over it: the tooltip says
 why, for example "Preview is off: preview works on the current image; choose Current image."
 
-![Unmixing Preview of three test bands: pure EGFP, pure mCherry and a mixture. Each pure band is bright only in its own panel, the mixed band shows in both, and the bottom line reads "Unresolved pixels: 0. Residual / signal over the region: 0.01 %"](images/Docs_Preview_SameRange.png)
+![Unmixing Preview of a synthetic test image with two halves: EGFP is bright on the left and dimmer on the right, mCherry only on the right, the Residual panel is black over 0 - 2899 with the line "Black = explained by the references; white = as large as the region's typical signal", and the bottom line reads "Unresolved pixels: 0. Residual / signal over the region: 0.01 %"](images/Docs_Preview_SameRange.png)
 
-*The **Unmixing Preview** window in QuPath 0.7 on Linux, on a synthetic test image with three
-bands (pure EGFP, pure mCherry, a mixture), contrast **Percentile 0.5 to 99.5** and **Same range
-for all components**.*
+*The **Unmixing Preview** window in QuPath 0.7 on Linux, on a synthetic 32-channel test image
+whose two halves hold different amounts of EGFP and mCherry, contrast **Percentile 0.5 to 99.5**
+and **Same range for all components**. The fit leaves 0.01 % unexplained, so the residual panel
+is black.*
 
 Each component and the residual get a grayscale panel with the value range it is shown over.
 **Contrast** sets how values are scaled to gray. **Percentile 0.5 to 99.5** (the default) ignores
 the darkest and brightest 0.5 % of pixels, so a few saturated pixels do not turn the rest of a
 panel black; **Percentile 2 to 98** ignores more, for regions where saturation covers more than a
 few pixels; **Minimum to maximum** uses the full range. Next to it, choose **Each panel its own
-range** or **Same range for all components** (the residual always keeps its own). Contrast changes
-only the display: the values under the pointer, saved images and run records are not affected.
+range** or **Same range for all components**. Contrast changes only the display: the values
+under the pointer, saved images and run records are not affected.
+
+**Reading the Residual panel.** The residual is never stretched over its own small range. It is
+shown from 0 up to at least the region's typical pixel signal (the root mean square of the input,
+in the residual's units), so black means "explained by the references" and white means "as large
+as a typical pixel's signal". A good fit therefore looks black, even though its few remaining
+counts would fill a stretched scale. When some pixels keep more than the typical signal
+unexplained (saturated spots, a missing component), the contrast choice sets the top and the line
+under the panel says so. The panel's range label gives the numbers.
 Values under the pointer are shown in image pixel coordinates. The bottom line gives the number of
 unresolved pixels and "Residual / signal over the region" (the [relative residual](#concepts), as
 a percentage). **Preview again** reruns on the current selection; **Close** stops a preview that
@@ -372,16 +441,32 @@ There are three ways to replay a run, all through the same code as the dialog:
   Script Editor**. Run it **once** with **Run**, not **Run for project**: it handles every image
   itself (if run per image, only the first call does the work).
 - Each run folder holds `rerun.groovy`, which replays that run with the run's own copy of the
-  reference set and the run's settings (so it updates the same output images when the run used
-  **Update it (old file kept)**).
+  reference set and the run's settings (with the default **Update it if nothing changed, else
+  add**, it refreshes the same output images when the inputs are unchanged; see
+  [Running again](#running-again)).
 - Each unmixing adds a step **Spectral unmixing (LUMIC)** to the source image's **Workflow**
-  history, which repeats the unmixing of that image with the run's copy of the references.
+  history, which repeats the unmixing of that image with the run's copy of the references. For a
+  run inside selected annotations, the step names those annotations by ID, so a replay uses the
+  same region whatever is selected then.
 
-Both scripts also run headless: `QuPath script -p "<project.qpproj>" "<script file>"`.
+Both scripts also run headless: `QuPath script -p "<project.qpproj>" "<script file>"`. A replay
+says per image whether it matched the original run (**SAME**) or not (**DIFFERENT**, with the
+parts that differed, for example changed source pixels or a moved annotation); a difference is a
+warning in the outcome and the record.
 
 Safe to edit in a generated script: the list of image names, the reference file, and the option
 values (see [Scripting](#scripting)). The header records the LUMIC version, the reference file's
-SHA-256 and the citation.
+SHA-256 and the citation. The script also passes that SHA-256 as `referencesSha256`: if the
+reference set has been saved again with other values since, the script stops with "The reference
+set ... has changed since this script was made ..." and says how to use either the original copy
+or the current values. Create script writes `workers: 0` (automatic, sized for whatever computer
+runs it) unless you changed the count, and `failOnWarnings: true` when the data check showed
+warnings you had not acknowledged.
+
+**Many images: one run, not one per image.** Starting Python costs about 2-3 s per run. Running
+the workflow step through **Run for project** starts one run per image; on 12 small test images
+that took 47 s, against 15 s for one `unmixProject` call (generated scripts make one call). For
+many images, use Create script or `unmixProject`.
 
 In current-image mode with **Inside selected annotations**, a selection cannot be scripted, so
 Create script writes a whole-image script and says so.
@@ -393,14 +478,19 @@ Create script writes a whole-image script and says so.
 
 **Extensions > Spectral Unmixing > Run history...** opens the **Unmixing Run History** window. It
 lists every run of the project, newest first, with **Started (local)**, **Images**, **Reference
-set**, **Comps**, **Norm**, **LUMIC** and **Outcome**. **Filter** keeps runs with that text in any
+set**, **Components**, **Normalization**, **LUMIC** and **Outcome**. **Filter** keeps runs with that text in any
 column; **Show runs for this image only** keeps runs that read or wrote the open image. Selecting
 a run shows its `run.txt`. The buttons:
 
 - **Open run folder** opens the run's folder in your file browser.
 - **Show rerun script** shows the run's `rerun.groovy`.
 - **Load its reference set** opens Reference Spectra with the run's copy of the references.
-- **Copy details** copies the run's record to the clipboard.
+- **Copy details** copies the run's record to the clipboard. It names every image, the output
+  files and the project folder.
+- **Copy without image names** copies the same record with image names, image and output file
+  names, the project folder and your home folder replaced by labels (`image 1`, `<output file 1>`,
+  `<project folder>`, `<home>`), for a public bug report. Reference set, component and class names
+  stay, so read the text before you post it.
 
 What the records hold is under [Reproducibility](#reproducibility).
 
@@ -414,7 +504,12 @@ prefix per process (`[Unmixing Python w0]`, `w1`, ...). Normal output includes `
 loaded` when a process starts. A failure shows a Python error and traceback; error messages in
 the other windows end with "Details: Extensions > Spectral Unmixing > Python console." **Clear**,
 **Auto-scroll** and **Save to file...** (default name `unmixing_python_console.log`) are at the
-top. Attach the saved file to a bug report. The same lines also go into the run's `run.log`.
+top. Attach the saved file to a bug report (it contains folder paths; read it first). The same
+lines also go into the run's `run.log`.
+
+Harmless lines you can ignore: `WARN The lock file is up-to-date but uses an older format (v6)`
+from the package installer, once per Python process. It refers to the format of the shipped list
+of package versions, not to the versions themselves.
 
 </details>
 
@@ -430,7 +525,9 @@ with the other images. Each line has a tag:
 - **`[REFUSED]`**: the image is skipped. The rest of a project run continues.
 - **`[WARNING]`**: the image runs, but check the result. In the dialog, you must check the
   acknowledgment box first. In scripts, warnings do not stop the run unless the option
-  `failOnWarnings: true` is set.
+  `failOnWarnings: true` is set; then the images with warnings (their own, or warnings about the
+  reference set) are skipped with the warning codes, and the others run. The record says how
+  warnings were passed (acknowledged in the dialog, or by the script option).
 - **`[NOTE]`**: information only.
 - **`[OK]`**: the images that pass every check.
 
@@ -445,15 +542,21 @@ records can be searched.
 | E4 | Refused (every image) | The reference set cannot be read, has a component that is all zeros, or has more components than the images have channels. |
 | E5 | Refused | The image cannot be read, or there is not enough free disk space (about twice the uncompressed output, counting the earlier images of the same run). |
 | E6 | Refused | The output file path would be longer than 240 characters. Move the project to a shorter folder (the image and set names in the file name are already cut to 60 and 30 characters). |
+| E7 | Refused | The image is already unmixed: a PerkinElmer inForm component file (its TIFF description says `IsUnmixedComponent`), or an output of this extension. Its channels are abundances, not detector bands; unmix the original multispectral image. |
 | W1 | Warning | A channel's wavelength differs from the reference set's: by more than half the reference's band width, or 5 nm when the set has no band widths. The first differing channel is named, with a count. |
 | W2 | Warning | Channel names differ from those of the image the reference set was measured on. |
 | W3 | Warning | Channel names or order differ from most images in the run. |
 | W4 | Warning | No pixel size, or a pixel size more than 2 % away from most images'. Unmixing is per pixel; this matters later for cell sizes. |
 | W5 | Warning | Bit depth differs from most images, or the pixel type differs from the image the reference set was measured on. |
-| W6 | Warning | More than 0.1 % of sampled pixels are at the maximum value of the pixel type (65535 for 16-bit). Saturated pixels do not follow the linear model, so their abundances are wrong. |
+| W6 | Warning | More than 0.1 % of sampled pixels are at the maximum value of the pixel type (65535 for 16-bit). Saturated pixels do not follow the linear model, so their abundances are wrong. Lower the laser power or detector gain and acquire again, or unmix a region without them. |
+| W7 | Warning | Floating-point pixels and no channel wavelengths. This is what most exported unmixing results look like; unmix the raw detector channels instead. |
 | I1 | Note | Wavelengths unknown for the image or the set; only the channel count was checked. |
 | I2 | Note | The image has z-slices or time points; says whether only the current plane or every plane is unmixed. |
 | I3 | Note | More than six components: LUMIC uses its slower solver; expect several times longer runs. More Python processes help. |
+| I4 | Note | At most eight integer channels without wavelengths. If these are filter channels rather than a lambda stack, unmixing corrects crosstalk between them; measure references on single-stained areas (emission curves need detector bands). |
+
+W3, W4 and W5 compare an image with the other images of the same run (only those with the
+reference set's channel count), so the same image can get them in one run and not in another.
 
 **Where wavelengths come from.** QuPath stores channel names and colors, not wavelengths. The
 check reads each channel's emission wavelength from the file's OME metadata when Bio-Formats
@@ -461,9 +564,10 @@ provides it, otherwise a number in the channel name (exactly one "NNN nm" per na
 the image gets I1.
 
 **The saturation sample** (W6, integer pixel types only) reads part of the first z-slice and time
-point to stay fast: the lowest pyramid level with at least 1 million pixels, or, for an image
-without a pyramid, about 4 million pixels of full-resolution tiles spread across it. Saturation
-concentrated in a small area (one bright cell) can fall between the sampled tiles. "Saturated"
+point to stay fast: up to about 4 million full-resolution pixels as 512-pixel tiles spread across
+the image (the whole image when it is smaller). It never reads a reduced pyramid level, where
+averaging hides small saturated spots. Saturation concentrated in a small area (one bright cell)
+can still fall between the sampled tiles. "Saturated"
 means the maximum of the pixel type, so data from a 12-bit detector saved as 16-bit (saturating at
 4095) is not detected; check such images yourself. The record names what was sampled.
 
@@ -477,7 +581,10 @@ image that will be updated or added to.
 <summary><strong>Data requirements</strong></summary>
 
 - **One channel per detector band** (a lambda stack), at least two channels. Not an RGB image,
-  and not an image the microscope software already unmixed.
+  and not an image the microscope software already unmixed (refused as E7 when the file says so,
+  warned as W7 when it only looks like one). A few filter channels without wavelengths (I4) can be
+  unmixed too: that corrects crosstalk between the filters, with references measured on
+  single-stained areas.
 - **References with the same channels, in the same order** as the image, ideally recorded with
   the same detector settings (gain, laser power, pinhole). QuPath does not see those settings, so
   the check cannot compare them.
@@ -623,7 +730,7 @@ Everything goes under `<project>/unmixing/`:
 
 ```
 references/<name>.json                     reference sets saved in this project
-images/<image>__<set>__<run ID>.ome.tif    unmixed images (never overwritten)
+images/<image>__<set>__<run ID>.ome.tif    unmixed images (never overwritten; see below)
 runs/index.tsv                             one line per finished run
 runs/<run ID>/run.json                     the full record, machine-readable
 runs/<run ID>/run.txt                      the same record for people
@@ -635,23 +742,35 @@ spectra-cache/                             downloaded and added curves
 .temp/                                     working files, deleted after each run
 ```
 
-A run ID looks like `20261202-134950-3c6797` (date, time, a short code). Without a project, the
-same layout goes in an `unmixing` folder next to the image.
+A run ID looks like `20261202-134950-3c6797` (date, time, a short code). An image name longer
+than 60 characters keeps its start and ends in `~` plus 8 characters derived from the whole name,
+so images whose names differ only at the end (field coordinates, for example) get different
+files; a file name already used gets `-2`, `-3`, ... before `.ome.tif`.
+
+**Output layout, for reading the files outside QuPath.** The components are stored as interleaved
+samples: one plane whose pixels each hold every component in order, then the residual (axes `YXS`
+in tifffile's terms), with the channel names and pixel size in the OME-XML. In Python,
+`tifffile.imread(path)` returns an array of shape (height, width, components + 1), so component
+`k` is `image[..., k]`, not `image[k]` (which is the first row). Reading one component
+decompresses all of them.
 
 The record holds: status (`complete`, `partial`, `failed`, `canceled`) and what started the run
 (dialog, script, generated script, rerun); the extension, LUMIC, QuPath and Java versions and the
 operating system; the reference set's name, file, SHA-256 fingerprint, component names and
 wavelengths, and its copy; the settings (normalization, residual, unfit pixels, planes and, for
 the current plane, its `z` and `t`, region and region class, output, tile size, Python processes,
-solver); the Python, numpy, scipy and scikit-learn versions of the Python processes; every
-data-check line; and for each image its size, channels, pixel
-size, outcome, output file and entry, tile count, time, counts of solved, all-zero and unresolved
-pixels, the relative residual, a SHA-256 of the computed pixel values, and what the saturation
-sample read. When the reference set used curves downloaded from FPbase, the record names the
+solver) and the run's handling choices (existing image policy, name, copying annotations, how
+warnings were passed); the Python, numpy, scipy and scikit-learn versions of the Python processes
+(filled once they start; a run that unmixed nothing says "Python not started in this run");
+every data-check line; and for each image its size, channels, pixel size, outcome, output file
+and entry, tile count, time, counts of solved, all-zero and unresolved pixels, the relative
+residual, a SHA-256 of the computed pixel values, the fingerprint and its parts (including a
+SHA-256 of the source pixels that were unmixed), and what the saturation sample read. When the reference set used curves downloaded from FPbase, the record names the
 address, the download date and the cache folder, and `run.txt` credits FPbase.
 
-The annotation IDs of a region drawn from selected annotations are in the run's `rerun.groovy` and,
-in short form, in the output image's **Unmixing region** metadata, not in `run.json`.
+The region's annotation IDs and outlines are part of the fingerprint, in `run.json` and the output
+image's metadata, so a record shows which area was unmixed and a replay notices when an
+annotation moved.
 
 The pixel hash makes a replay checkable: `rerun.groovy`, the generated script and the workflow
 step all gave the same hash as the original run in our tests, on the same computer. On another
@@ -665,6 +784,21 @@ the record (a development build, `-SNAPSHOT`, names no fixed release).
 Each saved reference set also records how it was made (from annotations, curves or candidates),
 the image and annotations it came from, and the LUMIC version, inside LUMIC's own file format.
 
+**Absolute paths in records.** `run.json` and `run.txt` hold the project folder and each source
+image's location as full paths, which include your user name and folder layout. Before you
+publish run records (as supplementary material, for example), use **Copy without image names**
+for the text, or replace those paths by hand in the files.
+
+<a id="sharing-references"></a>
+**Sharing reference sets.** A set built from annotations stores the source image's name, entry ID
+and file location, and every annotation's name. In a pathology lab the image name often holds an
+accession number. To share a set outside your lab, tick **Without image names** beside **Save**
+in Reference Spectra (or pass `withoutNames: true` to a `referencesFrom...` script method): the
+file then leaves out the image name, file locations (including the curve cache folder) and
+annotation names, keeps the entry ID, pixel counts and settings, and says
+`names_and_paths_left_out: true`. Component names are kept as shown, so rename any you took from
+an annotation name.
+
 </details>
 
 <a id="scripting"></a>
@@ -672,9 +806,9 @@ the image and annotations it came from, and the LUMIC version, inside LUMIC's ow
 <summary><strong>Scripting</strong></summary>
 
 Everything the windows do goes through one class, `qupath.ext.unmixing.scripting.UnmixingScripts`,
-so a script gives the same result as the dialog. Reference sets are named by file: an absolute
-path, or a name resolved in `<project>/unmixing/references/` and then the project folder (`.json`
-may be left off).
+so a script gives the same result as the dialog. Every method needs an open project ("Open a
+project first: ..."). Reference sets are named by file: an absolute path, or a name resolved in
+`<project>/unmixing/references/` and then the project folder (`.json` may be left off).
 
 Script it when the same reference set and settings must be applied to many projects, or when
 unmixing is one step of a larger analysis script (unmix, then detect cells, then export). For one
@@ -704,6 +838,7 @@ def refs = UnmixingScripts.referencesFromLibrary(
 println refs
 
 // 2. The data check over every image that is not already an unmixed output, without unmixing.
+//    check() also writes the report to the log, so the Script Editor shows it twice.
 println UnmixingScripts.check(getProject(), null, 'egfp_mcherry').toText()
 
 // 3. Unmix every image that is not already an unmixed output.
@@ -740,12 +875,12 @@ saved as `detector_coverage` in the reference file.
 | `unmixAnnotation(imageData, annotation, references, options)` | Mean abundances of one area annotation as its measurements; returns them. |
 | `preview(project, imageData, references, options, box, annotation)` | Unmixes one region of at most 1024 x 1024 pixels in memory and returns the bands; writes nothing. |
 | `projectScript(project, imageNames, references, options)` / `saveProjectScript(project, script)` | The Create script text, and saving it to `unmixing/scripts/`. |
-| `referencesFromAnnotations(imageData, annotations, name, options)` | Reference set from annotations. Options: `grouping` (`auto`, `class`, `annotation`; default `auto` = per class when every annotation has one, else per annotation), `brighterHalf` (false), `skipSaturated` (true), `overwrite` (false). |
-| `referencesFromLibrary(curves, detector, name, imageForDetector, options)` | Reference set from curves. `curves`: `bundled:<name>` (EBFP2, EGFP, mCherry, mNeptune), `fpbase:<id>` (already downloaded; the id is the "spectrum N" shown in the Download from FPbase list, for example `fpbase:223` for DAPI; scripts never download) or `csv:<path>`. `detector`: `profile:980_32ch`, `image` (needs `imageForDetector`) or `centers:<nm>,<nm>,...`. Options: `overwrite`. |
-| `referencesFromCandidates(imageData, regions, components, options)` | Candidates + MCR-ALS. `regions` empty or null = whole image. Options: `name`, `names` (list), `samplePixels` (50000, at most 200000), `npc` (4, from 2 to 8), `noisePercent` (1.0), `maxIterations` (50), `tolPercent` (0.1), `mcrNorm` (L1), `seed` (0), `refine` (true), `z`, `t` (0), `overwrite` (false). |
+| `referencesFromAnnotations(imageData, annotations, name, options)` | Reference set from annotations. Options: `grouping` (`auto`, `class`, `annotation`; default `auto` = per class when every annotation has one, else per annotation), `brighterHalf` (false), `skipSaturated` (true), `overwrite` (false), `withoutNames` (false; see [Sharing reference sets](#sharing-references)). |
+| `referencesFromLibrary(curves, detector, name, imageForDetector, options)` | Reference set from curves. `curves`: `bundled:<name>` (EBFP2, EGFP, mCherry, mNeptune), `fpbase:<id>` (already downloaded; the id is the "spectrum N" shown in the Download from FPbase list, for example `fpbase:223` for DAPI; scripts never download) or `csv:<path>`. `detector`: `profile:980_32ch`, `image` (needs `imageForDetector`) or `centers:<nm>,<nm>,...`. Options: `overwrite`, `withoutNames`. |
+| `referencesFromCandidates(imageData, regions, components, options)` | Candidates + MCR-ALS. `regions` empty or null = whole image. Options: `name`, `names` (list), `samplePixels` (50000, at most 200000), `npc` (4, from 2 to 8), `noisePercent` (1.0), `maxIterations` (50), `tolPercent` (0.1), `mcrNorm` (L1), `seed` (0), `refine` (true), `z`, `t` (0), `overwrite` (false), `withoutNames` (false). |
 
 The three `referencesFrom...` methods return the path of the file written. A `name` is saved as
-`<project>/unmixing/references/<name>.json`, or give an absolute path ending in `.json`.
+`<project>/unmixing/references/<name>.json`.
 
 **Unmixing options** (a Groovy map; an unknown key or value is an error, so a typo never passes
 silently). Defaults in bold.
@@ -761,10 +896,11 @@ silently). Defaults in bold.
 | `output` | **`image`**, `measurements` (needs `region: 'annotations'`) |
 | `name` | **`{image} [unmixed: {refs}]`**; `{image}`, `{refs}`, `{date}` are filled in |
 | `copyAnnotations` | **`true`**, `false` |
-| `existing` | **`update`**, `add` |
+| `existing` | **`update`** (refresh the earlier unmixed image only when its fingerprint is the same, otherwise add a new one; see [Running again](#running-again)), `add` |
 | `workers` | Python processes; **`0`** = the preference (a number you give is used as given, without the free-memory check) |
-| `failOnWarnings` | **`false`**, `true` (stop when the data check has warnings) |
-| `trigger` | what started the run, for the record; set by the extension |
+| `failOnWarnings` | **`false`**, `true` (skip the images that have data-check warnings; the rest run) |
+| `referencesSha256` | the SHA-256 the reference file must have; **empty** = not checked. Generated scripts set it |
+| `trigger`, `rerunOf`, `regionIds` | set by the extension in generated scripts, replays and workflow steps: what started the run, the run being replayed, and the annotation IDs of the region |
 
 Note the one difference from the dialog: scripts default to every plane, the dialog to the
 current plane.
@@ -814,18 +950,30 @@ Reference Spectra tab settings). The acknowledgment of warnings is never remembe
 
   The unmixing pass (reading tiles and unmixing them) took 3.0 µs per pixel at 4 components and
   34.5 µs at 8 with one process. Scaled to a 10,000 x 10,000 plane, that pass alone is about 5
-  minutes (4 components) and about 58 minutes (8 components) with one process, and writing the
-  pyramid adds roughly a minute; estimates, not measurements. Real images and other computers
-  differ.
+  minutes (4 components) and about 58 minutes (8 components) with one process; estimates, not
+  measurements. Writing the pyramid comes on top and grows with the image: on a real whole-slide
+  scan (24,960 x 34,560 pixels, 5 channels, 4 components) it took 14 of the run's 24 minutes.
+  Real images and other computers differ.
 - **Candidate search** is capped at 8 dimensions and 200,000 sampled pixels.
 - **Mean abundances as measurements** reads each annotation in one piece (limit 1 GiB of 32-bit
   values for its bounding box x channels).
-- **Saturation** is checked on a sample of the first plane, so a small saturated spot can be
-  missed, and only at the pixel type's maximum (a 12-bit detector saved as 16-bit is not checked).
+- **Saturation** is checked on a sample of full-resolution tiles of the first plane, so a small
+  saturated spot between the sampled tiles can be missed, and only at the pixel type's maximum (a
+  12-bit detector saved as 16-bit is not checked).
+- **Annotation references on multiplexed tissue** carry the other components under the marker;
+  see task 1. **Found spectra** of strongly overlapping dyes can be merged while the residual
+  stays flat; see task 3. **Some FPbase curves are cut off** inside the detector range; see task 2.
 - **No offset subtraction.** A detector offset biases every abundance; see Data requirements.
 - **Disk:** outputs are 32-bit; see the README for sizes.
-- **Not recorded:** detector settings QuPath cannot see; Python package versions (`null` in 0.1.0
-  records).
+- **Not recorded:** detector settings QuPath cannot see.
+- **Research use only.** Not validated for clinical or diagnostic use.
+
+**Real-data check.** Besides synthetic images, 0.1.0 was checked on PerkinElmer's 7-color lung
+cancer (LuCa) Vectra sample images, (c) PerkinElmer, licensed CC-BY 4.0, from
+https://downloads.openmicroscopy.org/images/Vectra-QPTIFF/perkinelmer/ : a 32-band stack remixed
+from one field with known abundances (recovered to the noise limit, and identical to LUMIC called
+directly), references from annotations and from the image (the limits above), and the full
+24,960 x 34,560 slide scan (unmixed in 24 minutes, with clean cancels).
 
 </details>
 
@@ -836,7 +984,7 @@ Reference Spectra tab settings). The acknowledgment of warnings is never remembe
 **"Run is off: ..."** under the buttons in Unmix Images always says why, for example "choose a
 reference set.", "check the box to confirm you have read the warnings.", "the name must contain
 {image}, or the new images would share one name.", "every selected image is refused by the data
-check." or "a run is in progress (see Unmixing Progress)." When **Preview...** or **Create
+check." or "a run is in progress (Extensions > Spectral Unmixing > Show run progress)." When **Preview...** or **Create
 script...** is off, its tooltip gives the reason the same way.
 
 **"the image has N channels but the reference set has M. References must have the same channels,
@@ -849,6 +997,19 @@ cache of downloaded packages (it stays there whatever the location preference sa
 disk space in both places, and proxies or firewalls on institutional networks. Use **Rebuild
 environment** to start clean, or set another **Python environment location**. Send the Python
 console text with a bug report.
+
+**For IT: what the environment build connects to.** Only the one-time build (and Rebuild) uses
+the network: the package installer pixi is downloaded from its GitHub releases
+(`github.com/prefix-dev/pixi`, which redirects to GitHub's download hosts) unless it is already
+on the computer, then packages come from conda-forge (`conda.anaconda.org`) and PyPI (`pypi.org`,
+`files.pythonhosted.org`), all over HTTPS. After that, unmixing runs offline; the only other
+connection is **Download from FPbase...** (`www.fpbase.org`), which you start yourself. There is
+no supported offline installer in 0.1.0.
+
+**`[ERROR]` lines mentioning OpenSlide during a successful whole-slide run.** When the pyramid is
+written, QuPath lets each installed image reader try the extension's working file; OpenSlide
+cannot read 32-bit samples and logs an error before another reader opens the file. The run is not
+affected.
 
 **"Could not download ... from fpbase.org: ... Check the connection, or add a CSV curve
 instead."** FPbase is unreachable from this computer. Bundled and already cached curves still
@@ -863,8 +1024,15 @@ FPbase...**.
 dimensions ..."** The sample has fewer distinct spectra than the search dimensions. Lower
 **Candidate search dimensions**, or sample a region with more distinct spectra.
 
-**"One component per class needs a class on every annotation."** Classify the annotations, or
-choose **One component per annotation**.
+**"One component per class needs a class on every annotation, and N of M have none."** Choose
+**Automatic** (one component per annotation, named after it), or classify the annotations
+(right-click an annotation > **Set classification**).
+
+**"No reference set named ... here."** in Unmix Images: the name is misspelled or the set is in
+another project. Choose one from the list, or build one with **Edit...**.
+
+**"Open a project first: ..."** Unmixing and reference builds need an open project; create or open
+one and add the image to it.
 
 **"the output file path would be N characters long (limit 240)."** Windows limits path lengths.
 Move the project to a shorter folder; the image and set names in the file name are already cut
@@ -882,7 +1050,8 @@ asks for about twice the uncompressed output.
 | "A reference set named ... already exists. Choose another name, or replace it." | A `referencesFrom...` call ran again with the same name | Add `overwrite: true` to its options, or choose a new name |
 | "No wavelengths found in this image's metadata or channel names. Use 'centers:...' or 'profile:980_32ch'." | Detector `'image'` on an image without wavelengths | Use `centers:` with one value per channel, or the profile |
 | "detector 'image' needs an image." | No image open | Open the image first |
-| "Open a project, or give a full path ending in .json." | No project open | Open the project, or give an absolute `.json` path |
+| "Open a project first: ..." | No project open | Open the project first |
+| "The reference set ... has changed since this script was made ..." | The set was saved again with other values after the script was generated | Use the run's copy (`unmixing/runs/<run ID>/references.json`) to repeat the original result, or remove `referencesSha256` from the options to use the current values |
 | `NoSuchFileException` naming `unmixing/references/...` | The reference set name is misspelled, or the set is in another project | Check the name in `<project>/unmixing/references/`; `check(...)` reports the path it tried |
 | "Select at least one area annotation, or choose Whole image." | `region: 'annotations'` with nothing selected | Select area annotations, or add `regionClass` |
 | "For several images, the region must be the annotations of a class (regionClass)." | `region: 'annotations'` in `unmixProject` without a class | Add `regionClass: '<class>'` |
@@ -895,10 +1064,11 @@ asks for about twice the uncompressed output.
 `Residual` channel: high residual marks pixels the references cannot explain.
 
 **Filing a bug.** Issues: https://github.com/uw-loci/qupath-extension-unmixing/issues (questions
-about the method itself: https://github.com/CCI-GU-Sweden/lumic/issues). In **Run history...**,
-select the run and press **Copy details**, then paste the text into the issue (or attach `run.txt`
-from **Open run folder**), and attach the saved Python console text. Reports land in a
-public issue, so remove anything private from paths first.
+about the method itself: https://github.com/CCI-GU-Sweden/lumic/issues). **Issues are public.** In
+**Run history...**, select the run and press **Copy without image names**, read the text, and
+paste it into the issue. (**Copy details** and `run.txt` name every image, which in a clinical
+setting can be an accession number, and the folders, which include your user name.) Attach the
+saved Python console text after reading it too: it contains folder paths.
 
 </details>
 
@@ -938,6 +1108,7 @@ A methods paragraph to adapt (fill in the bracketed parts from `run.txt` and the
 | **Candidate spectrum** | A spectrum found in the image itself as a possible component, before you accept it. |
 | **Component** | One thing whose light you want to separate: a dye, a fluorescent protein, or autofluorescence. Each gets its own channel in the result. |
 | **Data check** | The comparison of each image with the reference set and with the other images before a run. Lines are Refused, Warning or Note. |
+| **Fingerprint** | A summary of everything that decides an unmixed image's pixels (source pixels, region, reference values, result-changing settings, versions). Equal fingerprints mean a rerun would give the same pixels. |
 | **Detector channel** | One narrow wavelength band recorded as one image channel. Also called a band. |
 | **Lambda stack** | An image with one channel per detector band, covering the emission range. |
 | **MCR-ALS** | A method that improves rough spectra by fitting them to the image's own pixels. |

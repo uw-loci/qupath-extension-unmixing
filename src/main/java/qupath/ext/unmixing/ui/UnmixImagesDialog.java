@@ -266,11 +266,12 @@ public final class UnmixImagesDialog {
         nameExample.setStyle("-fx-opacity: 0.75;");
         residualBox.setTooltip(new Tooltip("Add a channel showing what the references could not explain."));
         copyBox.setTooltip(new Tooltip("Copy this image's annotations to the new image."));
-        existingCombo.getItems().addAll("Update it (old file kept)", "Add another");
+        existingCombo.getItems().addAll("Update it if nothing changed, else add", "Add another");
         existingCombo.setTooltip(
-                new Tooltip("Update: refresh the earlier unmixed image, keeping its objects, only when nothing that "
-                        + "affects the pixels changed (same image pixels, region, reference values and settings); "
-                        + "otherwise add a new image and leave the earlier one alone. Its old file is kept on disk."));
+                new Tooltip("Update: when the image pixels, region, reference values and settings are all the same "
+                        + "as for the earlier unmixed image, refresh that image and keep its detections. When "
+                        + "anything that changes the pixels differs, add a new image and leave the earlier one "
+                        + "and its detections alone. Old files are always kept on disk."));
         existingCombo.valueProperty().addListener((v, o, n) -> rerender());
 
         // Advanced
@@ -741,8 +742,8 @@ public final class UnmixImagesDialog {
             lines.add(
                     existingCombo.getSelectionModel().getSelectedIndex() == 1
                             ? "[NOTE]    This image already has an unmixed image; another will be added."
-                            : "[NOTE]    This image already has an unmixed image; it is updated if nothing that "
-                                    + "affects the pixels changed, else a new one is added beside it.");
+                            : "[NOTE]    This image already has an unmixed image. It is updated if nothing that "
+                                    + "changes the pixels differs; otherwise a new one is added beside it.");
         }
         showRows(lines);
         long warnings = r.rows().stream()
