@@ -148,6 +148,7 @@ public final class ReferenceSpectraWindow {
     private final Label matchLine = new Label();
     private final Label errors = new Label();
     private final Button saveButton = new Button("Save");
+    private final CheckBox withoutNames = new CheckBox("Without image names");
     private final LineChart<Number, Number> chart = new LineChart<>(new NumberAxis(), new NumberAxis());
     private final ComboBox<String> yScale = new ComboBox<>();
     private final ComboBox<String> xAxis = new ComboBox<>();
@@ -275,7 +276,17 @@ public final class ReferenceSpectraWindow {
         saveAs.setTooltip(new Tooltip("Save the checked components under a new name, keeping the set you loaded."));
         saveAs.setOnAction(e -> save(true));
         unsaved.setStyle("-fx-font-weight: bold;");
-        HBox setRow = new HBox(8, new Label("Reference set:"), setCombo, loadButton, saveButton, saveAs, unsaved);
+        withoutNames.setTooltip(new Tooltip("Save without the image's name and file location and without annotation "
+                + "names, for a set you will share outside your lab. Spectra, pixel counts and settings are kept; "
+                + "component names stay as shown, so rename any taken from an annotation name."));
+        withoutNames.setSelected(
+                Boolean.parseBoolean(UnmixingPreferences.getReferenceSetting("refs.withoutNames", "false")));
+        withoutNames
+                .selectedProperty()
+                .addListener(
+                        (v, o, n) -> UnmixingPreferences.setReferenceSetting("refs.withoutNames", String.valueOf(n)));
+        HBox setRow = new HBox(
+                8, new Label("Reference set:"), setCombo, loadButton, saveButton, saveAs, withoutNames, unsaved);
         setRow.setAlignment(Pos.CENTER_LEFT);
         matchLine.setTooltip(new Tooltip(
                 "Compares the set with the open image: channel count, and wavelengths when both have them."));
@@ -1768,8 +1779,10 @@ public final class ReferenceSpectraWindow {
         }
         Path targetFinal = target;
         boolean overwriteFinal = overwrite;
+        boolean leaveOutNames = withoutNames.isSelected();
         runTask("Saving " + name + "...", () -> {
-            ReferenceSet saved = ReferenceWriter.save(runner(), draft, targetFinal, overwriteFinal, Clock.systemUTC());
+            ReferenceSet saved = ReferenceWriter.save(
+                    runner(), draft, targetFinal, overwriteFinal, leaveOutNames, Clock.systemUTC());
             Platform.runLater(() -> {
                 loadedFile = targetFinal;
                 dirty = false;
@@ -1777,7 +1790,8 @@ public final class ReferenceSpectraWindow {
                         saved.path().getFileName().toString());
                 refreshSetList();
                 setCombo.getEditor().setText(saved.name());
-                status.setText("[OK] Saved " + saved.nComponents() + " components to " + targetFinal + ".");
+                status.setText("[OK] Saved " + saved.nComponents() + " components to " + targetFinal
+                        + (leaveOutNames ? " without image names, file locations or annotation names." : "."));
                 validate();
             });
         });

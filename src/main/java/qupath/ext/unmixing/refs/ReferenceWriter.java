@@ -24,6 +24,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.apposed.appose.NDArray;
 import org.slf4j.Logger;
@@ -46,12 +47,20 @@ public final class ReferenceWriter {
      * folder first, moved into place, then read back.
      *
      * @param overwrite replace an existing file
+     * @param withoutNames leave image names, file locations and annotation names out of the
+     *     provenance (see {@link #withoutNames(Object)}), for a set that will be shared
      * @return the set as read back from {@code target}
      * @throws FileAlreadyExistsException if the file exists and {@code overwrite} is false
      * @throws IllegalArgumentException if the draft cannot be saved ({@link ReferenceDraft#problems})
      */
     public static ReferenceSet save(
-            ScriptRunner runner, ReferenceDraft draft, Path target, boolean overwrite, Clock clock) throws IOException {
+            ScriptRunner runner,
+            ReferenceDraft draft,
+            Path target,
+            boolean overwrite,
+            boolean withoutNames,
+            Clock clock)
+            throws IOException {
         String setName = stripJson(target.getFileName().toString());
         List<String> problems = draft.problems(setName);
         if (!problems.isEmpty()) {
@@ -74,7 +83,7 @@ public final class ReferenceWriter {
             ReferenceDraft.Component comp = inc.get(i);
             values[i] = comp.values();
             names.add(comp.name().strip());
-            rows.add(comp.provenance());
+            rows.add(withoutNames ? withoutNames(comp.provenance()) : comp.provenance());
         }
         String created = Instant.now(clock).truncatedTo(ChronoUnit.SECONDS).toString();
         Gson gson = new Gson();
@@ -88,7 +97,12 @@ public final class ReferenceWriter {
             inputs.put("wavelengths_nm", toList(draft.wavelengthsNm()));
             inputs.put("bands_nm", bandsList(draft.bandsNm()));
             inputs.put("row_provenance_json", gson.toJson(rows));
-            inputs.put("provenance_json", gson.toJson(draft.provenance(created, extensionVersion())));
+            Map<String, Object> provenance = draft.provenance(created, extensionVersion());
+            if (withoutNames) {
+                provenance = withoutNames(provenance);
+                provenance.put(NAMES_LEFT_OUT, true);
+            }
+            inputs.put("provenance_json", gson.toJson(provenance));
             inputs.put("path", temp.toAbsolutePath().toString());
             JsonObject r = runner.run("save_references", inputs, null);
             String sha = r.get("sha256").getAsString();
@@ -103,6 +117,44 @@ public final class ReferenceWriter {
             ApposeArrays.closeQuietly(valuesArray);
             Files.deleteIfExists(temp);
         }
+    }
+
+    /** Top-level provenance flag written when names and paths were left out. */
+    public static final String NAMES_LEFT_OUT = "names_and_paths_left_out";
+
+    /** Keys removed at any depth: file locations and annotation names. */
+    private static final Set<String> IDENTIFYING_KEYS = Set.of("uri", "annotation_names", "cache_dir");
+
+    /**
+     * A deep copy of a provenance map without the values that can identify a sample or a person:
+     * {@code uri}, {@code annotation_names} and {@code cache_dir} at any depth, and the image's
+     * {@code name}. Entry IDs, pixel counts, settings and component names stay.
+     */
+    @SuppressWarnings("unchecked")
+    static <T> T withoutNames(T value) {
+        if (value instanceof Map<?, ?> m) {
+            Map<String, Object> out = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> e : m.entrySet()) {
+                String key = String.valueOf(e.getKey());
+                if (IDENTIFYING_KEYS.contains(key)) {
+                    continue;
+                }
+                Object v = withoutNames(e.getValue());
+                if ("image".equals(key) && v instanceof Map<?, ?> image) {
+                    ((Map<String, Object>) image).remove("name");
+                }
+                out.put(key, v);
+            }
+            return (T) out;
+        }
+        if (value instanceof List<?> l) {
+            List<Object> out = new ArrayList<>();
+            for (Object o : l) {
+                out.add(withoutNames(o));
+            }
+            return (T) out;
+        }
+        return value;
     }
 
     /** @return this extension's version, or {@code dev} when run from classes */

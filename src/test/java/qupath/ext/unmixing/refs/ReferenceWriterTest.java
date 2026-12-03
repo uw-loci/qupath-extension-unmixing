@@ -94,7 +94,7 @@ class ReferenceWriterTest {
     void savesOnlyIncludedRowsThroughATemporaryFileAndReadsItBack() throws Exception {
         CopyRunner runner = new CopyRunner();
         Path target = dir.resolve("refs.json");
-        var set = ReferenceWriter.save(runner, draft(), target, false, CLOCK);
+        var set = ReferenceWriter.save(runner, draft(), target, false, false, CLOCK);
         assertEquals(2, set.nComponents());
         Map<String, Object> in = runner.calls.get(0);
         assertEquals(List.of("EGFP", "mCherry"), in.get("names"));
@@ -114,16 +114,64 @@ class ReferenceWriterTest {
     }
 
     @Test
+    void withoutNamesLeavesImageNamesPathsAndAnnotationNamesOut() throws Exception {
+        ReferenceDraft d = new ReferenceDraft();
+        double[] a = new double[32];
+        a[3] = 1;
+        double[] b = new double[32];
+        b[20] = 2;
+        Map<String, Object> row = new java.util.LinkedHashMap<>();
+        row.put("source", "annotation");
+        row.put("annotation_ids", List.of("id-1"));
+        row.put("annotation_names", List.of("S26-001234 tumor region"));
+        row.put("pixels", 400);
+        Map<String, Object> image = new java.util.LinkedHashMap<>();
+        image.put("name", "S26-001234_A1.tif");
+        image.put("entry_id", "7");
+        image.put("uri", "file:/home/someone/slides/S26-001234_A1.tif");
+        image.put("pixel_size_um", 0.5);
+        d.add(
+                List.of(
+                        new ReferenceDraft.Component("EGFP", a, row, "x", true),
+                        new ReferenceDraft.Component("mCherry", b, row, "x", true)),
+                ReferenceDraft.METHOD_ANNOTATIONS,
+                null,
+                null,
+                Map.of("kind", "centers"),
+                image);
+        CopyRunner runner = new CopyRunner();
+        ReferenceWriter.save(runner, d, dir.resolve("shared.json"), false, true, CLOCK);
+        Map<String, Object> in = runner.calls.get(0);
+        String prov = (String) in.get("provenance_json");
+        String rows = (String) in.get("row_provenance_json");
+        assertFalse(prov.contains("S26-001234"), prov);
+        assertFalse(prov.contains("someone"), prov);
+        assertFalse(rows.contains("S26-001234"), rows);
+        JsonObject p = JsonParser.parseString(prov).getAsJsonObject();
+        assertTrue(p.get(ReferenceWriter.NAMES_LEFT_OUT).getAsBoolean());
+        assertEquals("7", p.getAsJsonObject("image").get("entry_id").getAsString());
+        assertEquals(0.5, p.getAsJsonObject("image").get("pixel_size_um").getAsDouble());
+        assertTrue(rows.contains("\"annotation_ids\":[\"id-1\"]"), rows);
+        assertTrue(rows.contains("\"pixels\":400"), rows);
+
+        CopyRunner kept = new CopyRunner();
+        ReferenceWriter.save(kept, d, dir.resolve("local.json"), false, false, CLOCK);
+        assertTrue(((String) kept.calls.get(0).get("provenance_json")).contains("S26-001234_A1.tif"));
+        assertFalse(((String) kept.calls.get(0).get("provenance_json")).contains(ReferenceWriter.NAMES_LEFT_OUT));
+    }
+
+    @Test
     void anExistingSetIsNeverReplacedSilently() throws Exception {
         Path target = dir.resolve("refs.json");
         Files.writeString(target, "keep");
         CopyRunner runner = new CopyRunner();
         var e = assertThrows(
-                FileAlreadyExistsException.class, () -> ReferenceWriter.save(runner, draft(), target, false, CLOCK));
+                FileAlreadyExistsException.class,
+                () -> ReferenceWriter.save(runner, draft(), target, false, false, CLOCK));
         assertTrue(e.getMessage().contains("already exists"), e.getMessage());
         assertEquals(0, runner.calls.size());
         assertEquals("keep", Files.readString(target));
-        ReferenceWriter.save(runner, draft(), target, true, CLOCK);
+        ReferenceWriter.save(runner, draft(), target, true, false, CLOCK);
         assertTrue(Files.readString(target).contains("lumic-spectrum-collection"));
     }
 
@@ -132,7 +180,8 @@ class ReferenceWriterTest {
         CopyRunner runner = new CopyRunner();
         runner.fail = "values must be finite";
         Path target = dir.resolve("refs.json");
-        var e = assertThrows(IOException.class, () -> ReferenceWriter.save(runner, draft(), target, false, CLOCK));
+        var e = assertThrows(
+                IOException.class, () -> ReferenceWriter.save(runner, draft(), target, false, false, CLOCK));
         assertEquals("values must be finite", e.getMessage());
         try (var files = Files.list(dir)) {
             assertEquals(List.of(), files.toList());
@@ -146,7 +195,7 @@ class ReferenceWriterTest {
         CopyRunner runner = new CopyRunner();
         assertThrows(
                 IllegalArgumentException.class,
-                () -> ReferenceWriter.save(runner, d, dir.resolve("refs.json"), false, CLOCK));
+                () -> ReferenceWriter.save(runner, d, dir.resolve("refs.json"), false, false, CLOCK));
         assertEquals(0, runner.calls.size());
     }
 }

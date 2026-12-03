@@ -332,7 +332,8 @@ public final class UnmixingScripts {
      * @param name set name, saved as {@code <project>/unmixing/references/<name>.json}, or an
      *     absolute path ending in {@code .json}
      * @param options {@code grouping} ({@code auto} | {@code class} | {@code annotation}), {@code
-     *     brighterHalf} (false), {@code skipSaturated} (true), {@code overwrite} (false); null for defaults
+     *     brighterHalf} (false), {@code skipSaturated} (true), {@code overwrite} (false), {@code withoutNames} (false: true leaves
+     *     image names, file locations and annotation names out of the file); null for defaults
      * @return the path of the file written
      */
     public static String referencesFromAnnotations(
@@ -360,7 +361,7 @@ public final class UnmixingScripts {
      * @param curves {@code bundled:<name>}, {@code fpbase:<id>} or {@code csv:<path>}
      * @param detector {@code profile:980_32ch}, {@code image} or {@code centers:<nm>,<nm>,...}
      * @param imageForDetector the image whose channel wavelengths {@code image} means; else null
-     * @param options {@code overwrite} (false); null for defaults
+     * @param options {@code overwrite} (false), {@code withoutNames} (false); null for defaults
      * @return the path of the file written
      */
     public static String referencesFromLibrary(
@@ -384,7 +385,7 @@ public final class UnmixingScripts {
      * @param options {@code name}, {@code names} (list), {@code samplePixels} (50000, at most
      *     200000), {@code npc} (4, 2-8), {@code noisePercent} (1.0), {@code maxIterations} (50),
      *     {@code tolPercent} (0.1), {@code mcrNorm} (L1), {@code seed} (0), {@code refine} (true),
-     *     {@code z}, {@code t} (0), {@code overwrite} (false)
+     *     {@code z}, {@code t} (0), {@code overwrite} (false), {@code withoutNames} (false)
      * @return the path of the file written
      */
     public static String referencesFromCandidates(

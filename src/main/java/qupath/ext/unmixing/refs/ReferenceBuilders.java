@@ -44,7 +44,7 @@ public final class ReferenceBuilders {
             Map<String, ?> options)
             throws IOException {
         UnmixingPaths.requireProject(project);
-        Opts o = new Opts(options, "grouping", "brighterHalf", "skipSaturated", "overwrite");
+        Opts o = new Opts(options, "grouping", "brighterHalf", "skipSaturated", "overwrite", "withoutNames");
         Path target = target(project, name);
         AnnotationReferences.Options ao = new AnnotationReferences.Options(
                 o.string("grouping", AnnotationReferences.GROUP_AUTO),
@@ -68,7 +68,8 @@ public final class ReferenceBuilders {
                 null,
                 r.detectorProvenance(),
                 r.imageProvenance());
-        return ReferenceWriter.save(runner, d, target, o.bool("overwrite", false), Clock.systemUTC())
+        return ReferenceWriter.save(
+                        runner, d, target, o.bool("overwrite", false), o.bool("withoutNames", false), Clock.systemUTC())
                 .path();
     }
 
@@ -83,7 +84,7 @@ public final class ReferenceBuilders {
             Map<String, ?> options)
             throws IOException {
         UnmixingPaths.requireProject(project);
-        Opts o = new Opts(options, "overwrite");
+        Opts o = new Opts(options, "overwrite", "withoutNames");
         Path target = target(project, name);
         SpectrumCache cache = cache(project);
         List<SpectrumCache.Curve> resolved = resolveCurves(cache, curves);
@@ -91,7 +92,8 @@ public final class ReferenceBuilders {
         LibraryReferences.Result r = LibraryReferences.sample(runner, resolved, spec);
         ReferenceDraft d = new ReferenceDraft();
         d.add(r.components(), ReferenceDraft.METHOD_LIBRARY, r.centersNm(), r.bandsNm(), r.detectorProvenance(), null);
-        return ReferenceWriter.save(runner, d, target, o.bool("overwrite", false), Clock.systemUTC())
+        return ReferenceWriter.save(
+                        runner, d, target, o.bool("overwrite", false), o.bool("withoutNames", false), Clock.systemUTC())
                 .path();
     }
 
@@ -119,6 +121,7 @@ public final class ReferenceBuilders {
                 "seed",
                 "refine",
                 "overwrite",
+                "withoutNames",
                 "z",
                 "t");
         ProjectImageEntry<BufferedImage> entry = project.getEntry(imageData);
@@ -164,7 +167,8 @@ public final class ReferenceBuilders {
                 null,
                 null,
                 ImageProvenance.of(facts, imageData.getServer(), o.integer("z", 0), o.integer("t", 0)));
-        return ReferenceWriter.save(runner, d, target, o.bool("overwrite", false), Clock.systemUTC())
+        return ReferenceWriter.save(
+                        runner, d, target, o.bool("overwrite", false), o.bool("withoutNames", false), Clock.systemUTC())
                 .path();
     }
 
