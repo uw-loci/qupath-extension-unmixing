@@ -190,7 +190,8 @@ public final class Preflight {
                         Severity.ERROR,
                         "E3",
                         "%s: the image has %d channels but the reference set has %d. References must have the "
-                                + "same channels, in the same order, as the image.",
+                                + "same channels, in the same order, as the image. Try: build references on this image "
+                                + "(Reference Spectra), or use a set made with the same detector setup.",
                         n,
                         f.nChannels(),
                         refs.nChannels()));
@@ -302,7 +303,8 @@ public final class Preflight {
                         Severity.WARNING,
                         "W6",
                         "%s: %s %% of sampled pixels are at the maximum value (channels %s). Saturated pixels do "
-                                + "not follow the linear model, so their abundances are wrong.",
+                                + "not follow the linear model, so their abundances are wrong. Try: acquire again with "
+                                + "lower laser power or gain, or unmix a region without them.",
                         n,
                         num(f.saturatedFraction() * 100, 2),
                         firstNames(f.saturatedChannels(), 4)));

@@ -237,7 +237,8 @@ class PreflightTest {
         assertEquals("img7", row.image());
         assertEquals(
                 "img7: the image has 3 channels but the reference set has 4. References must have the same "
-                        + "channels, in the same order, as the image.",
+                        + "channels, in the same order, as the image. Try: build references on this image "
+                        + "(Reference Spectra), or use a set made with the same detector setup.",
                 row.message());
         assertEquals(List.of("a", "b"), r.imagesToRun());
         assertEquals(List.of("img7"), r.refusedImages());
@@ -448,7 +449,8 @@ class PreflightTest {
         PreflightReport.Row row = only(check(refs4(), hot), "W6");
         assertEquals(
                 "hot: 0.25 % of sampled pixels are at the maximum value (channels 520 nm, 540 nm). Saturated "
-                        + "pixels do not follow the linear model, so their abundances are wrong.",
+                        + "pixels do not follow the linear model, so their abundances are wrong. Try: acquire again "
+                        + "with lower laser power or gain, or unmix a region without them.",
                 row.message());
         Facts warm = image("warm");
         warm.sat = 0.0009;

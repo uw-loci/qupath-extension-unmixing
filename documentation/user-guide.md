@@ -319,8 +319,9 @@ are not copied). The new image starts with the source image's metadata, then get
 kind** (marks it as an unmixed output), **Unmixing source image**, **Unmixing source entry ID**,
 **Unmixing reference set**, **Unmixing references**, **Unmixing references SHA-256**, **Unmixing
 run**, **Unmixing LUMIC**, **Unmixing normalization**, **Unmixing residual**, **Unmixing region**
-and **Unmixed with**, which point back to the source and the references, plus the run's
-*fingerprint* (below). The file is a pyramidal, losslessly compressed OME-TIFF in
+and **Unmixed with**, which point back to the source and the references (**Unmixing references**
+names the run's frozen copy, `unmixing/runs/<run ID>/references.json`), plus **Unmixing
+fingerprint** and **Unmixing fingerprint parts** (below). The file is a pyramidal, losslessly compressed OME-TIFF in
 `<project>/unmixing/images/`. Run cell detection on it like on any other image.
 
 <a id="running-again"></a>
@@ -546,7 +547,7 @@ records can be searched.
 |---|---|---|
 | E1 | Refused | RGB image. Unmixing needs one channel per detector band. |
 | E2 | Refused | Fewer than two channels. |
-| E3 | Refused | The image's channel count differs from the reference set's. "References must have the same channels, in the same order, as the image." |
+| E3 | Refused | The image's channel count differs from the reference set's. "References must have the same channels, in the same order, as the image. Try: build references on this image (Reference Spectra), or use a set made with the same detector setup." |
 | E4 | Refused (every image) | The reference set cannot be read, has a component that is all zeros, or has more components than the images have channels. |
 | E5 | Refused | The image cannot be read, or there is not enough free disk space (about twice the uncompressed output, counting the earlier images of the same run). |
 | E6 | Refused | The output file path would be longer than 240 characters. Move the project to a shorter folder (the image and set names in the file name are already cut to 60 and 30 characters). |
@@ -556,7 +557,7 @@ records can be searched.
 | W3 | Warning | Channel names or order differ from most images in the run. |
 | W4 | Warning | No pixel size, or a pixel size more than 2 % away from most images'. Unmixing is per pixel; this matters later for cell sizes. |
 | W5 | Warning | Bit depth differs from most images, or the pixel type differs from the image the reference set was measured on. |
-| W6 | Warning | More than 0.1 % of sampled pixels are at the maximum value of the pixel type (65535 for 16-bit). Saturated pixels do not follow the linear model, so their abundances are wrong. Lower the laser power or detector gain and acquire again, or unmix a region without them. |
+| W6 | Warning | More than 0.1 % of sampled pixels are at the maximum value of the pixel type (65535 for 16-bit). "Saturated pixels do not follow the linear model, so their abundances are wrong. Try: acquire again with lower laser power or gain, or unmix a region without them." |
 | W7 | Warning | Floating-point pixels and no channel wavelengths. This is what most exported unmixing results look like; unmix the raw detector channels instead. |
 | I1 | Note | Wavelengths unknown for the image or the set; only the channel count was checked. |
 | I2 | Note | The image has z-slices or time points; says whether only the current plane or every plane is unmixed. |
@@ -751,9 +752,10 @@ spectra-cache/                             downloaded and added curves
 ```
 
 A run ID looks like `20261202-134950-3c6797` (date, time, a short code). An image name longer
-than 60 characters keeps its start and ends in `~` plus 8 characters derived from the whole name,
-so images whose names differ only at the end (field coordinates, for example) get different
-files; a file name already used gets `-2`, `-3`, ... before `.ome.tif`.
+than 60 characters is cut to its first 51 characters plus `~` and 8 hexadecimal characters taken
+from a SHA-256 of the whole name, so images whose names differ only at the end (field
+coordinates, for example) get different files; a file name already used gets `-2`, `-3`, ...
+before `.ome.tif`.
 
 **Output layout, for reading the files outside QuPath.** The components are stored as interleaved
 samples: one plane whose pixels each hold every component in order, then the residual (axes `YXS`
@@ -762,7 +764,8 @@ in tifffile's terms), with the channel names and pixel size in the OME-XML. In P
 `k` is `image[..., k]`, not `image[k]` (which is the first row). Reading one component
 decompresses all of them.
 
-The record holds: status (`complete`, `partial`, `failed`, `canceled`) and what started the run
+The record holds: status (`complete`, `partial`, `failed`, `canceled`, or `skipped` when nothing
+failed and nothing ran, shown as **Nothing run** in Run history) and what started the run
 (dialog, script, generated script, rerun); the extension, LUMIC, QuPath and Java versions and the
 operating system; the reference set's name, file, SHA-256 fingerprint, component names and
 wavelengths, and its copy; the settings (normalization, residual, unfit pixels, planes and, for
@@ -794,8 +797,9 @@ the image and annotations it came from, and the LUMIC version, inside LUMIC's ow
 Building references leaves run records too, one per step (measuring annotations, sampling curves,
 finding candidates, MCR-ALS, saving, FPbase downloads), with the step's settings, the annotations'
 IDs and outlines, and the components it made; saving freezes a copy of the set in its run folder.
-Every component carries the ID of the run that made it (`run_id` in its provenance), so a saved
-set leads back to how each row was derived. A script build is one run that includes the save.
+Every component carries the ID of the run that made it (`run_id` in its provenance; annotation
+components also record `skip_saturated` and `brighter_half`), so a saved set leads back to how
+each row was derived. A script build is one run that includes the save.
 
 **Absolute paths in records.** `run.json` and `run.txt` hold the project folder and each source
 image's location as full paths, which include your user name and folder layout. Before you
@@ -821,7 +825,8 @@ an annotation name.
 Everything the windows do goes through one class, `qupath.ext.unmixing.scripting.UnmixingScripts`,
 so a script gives the same result as the dialog. Every method needs an open project ("Open a
 project first: ..."). Reference sets are named by file: an absolute path, or a name resolved in
-`<project>/unmixing/references/` and then the project folder (`.json` may be left off).
+`<project>/unmixing/references/` and then the project folder (`.json` may be left off). A set can
+be read from anywhere, but builds save only inside the project.
 
 Script it when the same reference set and settings must be applied to many projects, or when
 unmixing is one step of a larger analysis script (unmix, then detect cells, then export). For one
@@ -864,12 +869,12 @@ images, one of them deliberately given 31 channels, it printed (path shortened):
 
 ```
 /.../project/unmixing/references/egfp_mcherry.json
-[REFUSED] c_31ch.ome.tif: the image has 31 channels but the reference set has 32. References must have the same channels, in the same order, as the image.
+[REFUSED] c_31ch.ome.tif: the image has 31 channels but the reference set has 32. References must have the same channels, in the same order, as the image. Try: build references on this image (Reference Spectra), or use a set made with the same detector setup.
 [OK] 2 images pass every check.
 Unmixed 2 of 3 images (0 failed, 1 skipped). Run 20261202-152058-c8126b
 [OK]   a_32ch_ome.ome.tif -> a_32ch_ome.ome.tif [unmixed: egfp_mcherry]: 1 tiles, relative residual 9.365e-05
 [OK]   b_32ch_names.ome.tif -> b_32ch_names.ome.tif [unmixed: egfp_mcherry]: 1 tiles, relative residual 9.365e-05
-[SKIP] c_31ch.ome.tif: refused by the data check: the image has 31 channels but the reference set has 32. References must have the same channels, in the same order, as the image.
+[SKIP] c_31ch.ome.tif: refused by the data check: the image has 31 channels but the reference set has 32. References must have the same channels, in the same order, as the image. Try: build references on this image (Reference Spectra), or use a set made with the same detector setup.
 ```
 
 The new images appear in the project, and the run folder is `unmixing/runs/<run ID>/`. Scripts do
@@ -929,7 +934,7 @@ Under **Edit > Preferences > Spectral Unmixing**:
 | Preference | Default | Meaning |
 |---|---|---|
 | Python environment location | blank (`~/.local/share/appose`) | Folder the Python environment is built under. Set it when your home folder has a quota; the package downloader's cache stays in the home folder regardless. Takes effect after restarting QuPath, or at once with **Set up Python environment... > Rebuild environment**. The old environment is left alone; you are asked about removing it only after the new one works. |
-| Python processes | 0 | How many Python processes unmix at once. 0 = automatic: half the CPU cores, at most 4, and fewer when free memory is short (about 450 MB is allowed per process). A number you set yourself, here, under **Advanced** in Unmix Images (which starts at the automatic count), or as `workers` in a script, is used as given. The first process stays running; extra ones stop after a job. |
+| Python processes | 0 | How many Python processes unmix at once. 0 = automatic: half the CPU cores, at most 4, and fewer when free memory is short (about 450 MB is allowed per process). A number you set yourself, here, under **Advanced** in Unmix Images (which starts at the automatic count), or as `workers` in a script, is used as given. A run never starts more processes than its images have 512-pixel tiles, and measurements use one. The first process stays running; extra ones stop after a job. |
 
 The dialogs also remember your last choices (reference set, normalization, scope, region, planes,
 output, name, residual, copying annotations, existing-image policy, unfit pixels, and the
