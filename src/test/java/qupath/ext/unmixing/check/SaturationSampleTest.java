@@ -33,9 +33,9 @@ import qupath.lib.images.servers.PixelType;
 import qupath.lib.images.servers.TileRequest;
 
 /**
- * The saturation check reads a sample, not the whole image: about 1-4 million pixels from a
- * pyramid level, or a grid of full-resolution tiles when there is no pyramid (a downsampled read
- * of level 0 would still decode every level-0 tile).
+ * The saturation check reads a sample, not the whole image: at most about 4 million
+ * full-resolution pixels as spread level-0 tiles. Never a reduced pyramid level, where averaging
+ * hides small saturated spots.
  */
 class SaturationSampleTest {
 
@@ -62,23 +62,40 @@ class SaturationSampleTest {
     }
 
     @Test
-    void aPyramidIsSampledFromTheLowestLevelWithAMillionPixels() {
+    void aPyramidIsSampledFromFullResolutionTiles() {
         CountingServer server = new CountingServer(true);
 
         ImageFacts f = ImageFacts.read("big", "1", server, true);
 
-        // Levels 4096, 2048, 1024, 512: 1024^2 = 1.05 M pixels is the lowest level with >= 1 M.
-        assertEquals(1024L * 1024, server.pixelsRead.get());
-        assertEquals(0.1, f.saturatedFraction(), 0.01);
-        assertTrue(f.saturationSample().contains("downsample 4"), f.saturationSample());
+        assertTrue(server.pixelsRead.get() <= 4_200_000, "pixels read: " + server.pixelsRead.get());
+        assertEquals(0.1, f.saturatedFraction(), 0.03);
+        assertTrue(f.saturationSample().startsWith("level 0"), f.saturationSample());
+    }
+
+    @Test
+    void smallSaturatedSpotsAveragedAwayInReducedLevelsAreFound() {
+        // One saturated pixel in every 8 x 8 block of channel 3 (1.6 %); the pyramid levels average
+        // them below the maximum, as a real pyramid does.
+        CountingServer server = new CountingServer(true, true);
+
+        ImageFacts f = ImageFacts.read("spots", "1", server, true);
+
+        assertEquals(1.0 / 64, f.saturatedFraction(), 0.002, f.saturationSample());
+        assertEquals(List.of("ch3"), f.saturatedChannels());
     }
 
     /** uint16, 32 channels, 4096^2, tiles 512; channel 3 at the maximum for x < 10 % of the width. */
     static final class CountingServer extends AbstractTileableImageServer {
         final AtomicLong pixelsRead = new AtomicLong();
         private final ImageServerMetadata metadata;
+        private final boolean spots;
 
         CountingServer(boolean pyramid) {
+            this(pyramid, false);
+        }
+
+        CountingServer(boolean pyramid, boolean spots) {
+            this.spots = spots;
             List<ImageChannel> channels = new ArrayList<>();
             for (int c = 0; c < CHANNELS; c++) {
                 channels.add(ImageChannel.getInstance("ch" + c, ImageChannel.getDefaultChannelColor(c)));
@@ -102,8 +119,16 @@ class SaturationSampleTest {
             for (int y = 0; y < h; y++) {
                 for (int x = 0; x < w; x++) {
                     int sx = (int) ((t.getTileX() + x) * d);
+                    int sy = (int) ((t.getTileY() + y) * d);
                     for (int c = 0; c < CHANNELS; c++) {
-                        banks[c][y * w + x] = (short) (c == 3 && sx < SIDE / 10 ? 65535 : 1000 + c);
+                        if (spots && c == 3) {
+                            // Mean over the d x d block: one saturated pixel per 8 x 8 at level 0.
+                            int n = (int) Math.max(1, d * d);
+                            int hits = d <= 1 ? (sx % 8 == 0 && sy % 8 == 0 ? 1 : 0) : (int) Math.max(1, n / 64);
+                            banks[c][y * w + x] = (short) Math.round((hits * 65535.0 + (n - hits) * 1000.0) / n);
+                        } else {
+                            banks[c][y * w + x] = (short) (!spots && c == 3 && sx < SIDE / 10 ? 65535 : 1000 + c);
+                        }
                     }
                 }
             }
@@ -129,7 +154,7 @@ class SaturationSampleTest {
 
         @Override
         protected String createID() {
-            return metadata.getName() + System.identityHashCode(this);
+            return metadata.getName() + spots + System.identityHashCode(this);
         }
 
         @Override

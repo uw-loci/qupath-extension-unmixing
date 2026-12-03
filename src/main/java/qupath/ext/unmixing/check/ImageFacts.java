@@ -72,9 +72,7 @@ public record ImageFacts(
 
     private static final Logger logger = LoggerFactory.getLogger(ImageFacts.class);
 
-    /** The saturation sample reads at least this many pixels when the image has them. */
-    static final long SAMPLE_MIN_PIXELS = 1_000_000;
-    /** ... and at most about this many. */
+    /** The saturation sample reads at most about this many full-resolution pixels. */
     static final long SAMPLE_MAX_PIXELS = 4_000_000;
     /** Edge of the tiles read when the sampled level is too large to read whole. */
     static final int SAMPLE_TILE = 512;
@@ -164,7 +162,7 @@ public record ImageFacts(
      * Reads the facts from an open server. Wavelengths come from the OME emission wavelengths
      * when the server is Bio-Formats and has them, else from channel names like "500 nm".
      *
-     * @param measureSaturation also read a downsampled copy to count pixels at the type maximum
+     * @param measureSaturation also read full-resolution tiles to count pixels at the type maximum
      */
     public static ImageFacts read(
             String name, String entryId, ImageServer<BufferedImage> server, boolean measureSaturation) {
@@ -244,25 +242,18 @@ public record ImageFacts(
     record Sample(List<RegionRequest> requests, String description) {}
 
     /**
-     * The lowest-resolution level with at least {@link #SAMPLE_MIN_PIXELS} pixels (plane 0), read
-     * whole when it has at most {@link #SAMPLE_MAX_PIXELS}; otherwise an evenly spread grid of
-     * {@link #SAMPLE_TILE}-pixel tiles from it, up to that many pixels. Without a pyramid that
-     * level is level 0: a downsampled read of it would decode every tile.
+     * Full-resolution pixels (plane 0): the whole image when it has at most {@link
+     * #SAMPLE_MAX_PIXELS}, otherwise an evenly spread set of {@link #SAMPLE_TILE}-pixel level-0
+     * tiles up to that many pixels. Never a reduced pyramid level: averaging there hides small
+     * saturated spots.
      */
     static Sample sampleRegions(ImageServer<BufferedImage> server) {
         int level = 0;
-        for (int l = server.nResolutions() - 1; l >= 0; l--) {
-            var md = server.getMetadata().getLevel(l);
-            if ((long) md.getWidth() * md.getHeight() >= SAMPLE_MIN_PIXELS || l == 0) {
-                level = l;
-                break;
-            }
-        }
         var lm = server.getMetadata().getLevel(level);
         double d = server.getDownsampleForResolution(level);
         String path = server.getPath();
         long pixels = (long) lm.getWidth() * lm.getHeight();
-        String where = String.format(java.util.Locale.ROOT, "level %d (downsample %s)", level, trim(d));
+        String where = "level 0 (full resolution)";
         if (pixels <= SAMPLE_MAX_PIXELS) {
             return new Sample(
                     List.of(RegionRequest.createInstance(path, d, 0, 0, server.getWidth(), server.getHeight())),
@@ -295,10 +286,6 @@ public record ImageFacts(
                         SAMPLE_TILE,
                         requests.size() * (double) SAMPLE_TILE * SAMPLE_TILE / 1e6,
                         pixels / 1e6));
-    }
-
-    private static String trim(double v) {
-        return v == Math.rint(v) ? Long.toString((long) v) : String.format(java.util.Locale.ROOT, "%.2f", v);
     }
 
     /**
