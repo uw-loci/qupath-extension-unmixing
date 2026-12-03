@@ -755,6 +755,25 @@ class UnmixImageJobTest {
     }
 
     @Test
+    void aGeneratedScriptStopsWhenItsReferenceSetWasChangedSince() throws Exception {
+        String script = UnmixingScripts.projectScript(project, List.of(entry.getImageName()), refsName, opts());
+        assertTrue(script.contains("referencesSha256: '" + refs.sha256() + "'"), script);
+        Map<String, Object> scriptOptions = opts("referencesSha256", refs.sha256(), "trigger", "generated_script");
+        // Unchanged: runs.
+        assertTrue(run(scriptOptions, new FakeEngine(refs.values()), List.of()).isComplete());
+
+        var json = com.google.gson.JsonParser.parseString(Files.readString(refs.path()))
+                .getAsJsonObject();
+        var row0 = json.getAsJsonObject("values").getAsJsonArray("data").get(0).getAsJsonArray();
+        row0.set(0, new com.google.gson.JsonPrimitive(row0.get(0).getAsDouble() + 0.01));
+        Files.writeString(refs.path(), json.toString());
+
+        IllegalArgumentException e = org.junit.jupiter.api.Assertions.assertThrows(
+                IllegalArgumentException.class, () -> run(scriptOptions, new FakeEngine(refs.values()), List.of()));
+        assertTrue(e.getMessage().startsWith("The reference set egfp_mcherry has changed"), e.getMessage());
+    }
+
+    @Test
     void checkOfEveryImageSkipsUnmixedOutputsAsUnmixProjectDoes() throws Exception {
         ProjectImageEntry<BufferedImage> output = addImage("bands_32ch_unmixed_output.ome.tif", 32);
         output.getMetadata().put(UnmixedEntry.KEY_KIND, UnmixedEntry.VALUE_KIND);

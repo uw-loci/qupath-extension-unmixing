@@ -1061,6 +1061,15 @@ public final class UnmixImagesDialog {
         List<String> names =
                 isProjectMode() ? selectedNames() : List.of(entry(imageData).getImageName());
         Map<String, Object> options = options();
+        // A script runs on other computers: keep the automatic process count automatic.
+        int auto = Math.min(
+                Math.max(1, Runtime.getRuntime().availableProcessors() - 1),
+                WorkerSizing.resolve(0).count());
+        if (java.util.Objects.equals(workersSpinner.getValue(), auto)) {
+            options.put("workers", 0);
+        }
+        // Run needs the warnings acknowledged; a script made without that skips the warned images.
+        options.put("failOnWarnings", report != null && report.hasWarnings() && !acknowledge.isSelected());
         if (!isProjectMode() && regionAnnotations.isSelected()) {
             Dialogs.showWarningNotification(
                     TITLE, "A script cannot reuse a selection; it unmixes the whole image unless a class is chosen.");

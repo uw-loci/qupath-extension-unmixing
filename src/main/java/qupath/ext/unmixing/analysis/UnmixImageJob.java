@@ -243,6 +243,18 @@ public final class UnmixImageJob {
         this.paths = UnmixingPaths.forProject(project);
         this.runId = UnmixingPaths.newRunId(LocalDateTime.now(), settings.hash(refs.sha256(), first.name()));
         this.refsName = referenceSetName(refs, paths);
+        if (!settings.referencesSha256().isEmpty()
+                && !settings.referencesSha256().equals(refs.sha256())) {
+            throw new IllegalArgumentException(String.format(
+                    Locale.ROOT,
+                    "The reference set %s has changed since this script was made: its SHA-256 is now %s..., "
+                            + "the script expects %s.... To repeat the original result, use the copy saved with "
+                            + "the original run (unmixing/runs/<run ID>/references.json). To use the current values, "
+                            + "remove referencesSha256 from the options.",
+                    refsName,
+                    refs.sha256().substring(0, 12),
+                    settings.referencesSha256().substring(0, 12)));
+        }
         if ("annotations".equals(settings.region()) && !settings.regionByClass()) {
             if (this.targets.size() > 1) {
                 throw new IllegalArgumentException(
@@ -753,7 +765,9 @@ public final class UnmixImageJob {
      * repeats the unmixing with the same settings and the run's copy of the references.
      */
     private void addWorkflowStep(ImageData<BufferedImage> data, List<PathObject> region) {
-        UnmixingSettings replay = settings.withTrigger(RunRecord.TRIGGER_SCRIPT).with("rerunOf", runId);
+        UnmixingSettings replay = settings.withTrigger(RunRecord.TRIGGER_SCRIPT)
+                .with("rerunOf", runId)
+                .with("referencesSha256", refs.sha256());
         if ("annotations".equals(settings.region()) && !settings.regionByClass() && region != null) {
             // Found again by ID at replay time, not taken from whatever is selected then.
             replay = replay.with(
@@ -1132,6 +1146,7 @@ public final class UnmixImageJob {
         String refsCopy = paths.relative(paths.runReferencesCopy(runId));
         Map<String, Object> options = settings.withTrigger(RunRecord.TRIGGER_RERUN)
                 .with("rerunOf", runId)
+                .with("referencesSha256", refs.sha256())
                 .with("regionIds", null)
                 .toOptions();
         String text;

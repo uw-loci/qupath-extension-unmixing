@@ -171,7 +171,8 @@ public final class UnmixingScripts {
 
     /**
      * The generated project script (Create script...): it runs {@link #check} and then {@link
-     * #unmixProject} with these settings. Run it once with Run.
+     * #unmixProject} with these settings. Run it once with Run. The options carry the reference
+     * file's SHA-256, so the script stops with a clear message if the set is changed later.
      *
      * @param imageNames images, in order
      * @param references reference file, as the dialog names it
@@ -180,10 +181,11 @@ public final class UnmixingScripts {
     public static String projectScript(
             Project<BufferedImage> project, List<String> imageNames, String references, Map<String, ?> options)
             throws IOException {
+        ReferenceSet refs = ReferenceSet.read(UnmixingPaths.forProject(project).resolveReferences(references));
         Map<String, Object> o = new LinkedHashMap<>(UnmixingSettings.fromOptions(options)
                 .withTrigger(RunRecord.TRIGGER_GENERATED_SCRIPT)
+                .with("referencesSha256", refs.sha256())
                 .toOptions());
-        ReferenceSet refs = ReferenceSet.read(UnmixingPaths.forProject(project).resolveReferences(references));
         return ProjectScript.render(
                 "This script repeats these settings on " + imageNames.size() + " image"
                         + (imageNames.size() == 1 ? "" : "s") + ".",
