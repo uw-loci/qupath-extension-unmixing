@@ -204,6 +204,10 @@ public final class UnmixImageJob {
     private volatile int failedCount;
     private volatile int skippedCount;
     private final List<UnmixedImageServer> servers = new ArrayList<>(); // guarded by itself
+    /** Data-check warnings, plus rerun differences; every outcome lists them. */
+    private final List<String> warnings = java.util.Collections.synchronizedList(new ArrayList<>());
+    /** The record of the run this one replays, or null. */
+    private volatile RunRecord replayed;
     /** Output files chosen in this run, so two images never write one file. */
     private final Set<Path> outputFiles = new java.util.HashSet<>();
 
@@ -244,6 +248,10 @@ public final class UnmixImageJob {
                 throw new IllegalArgumentException(
                         "For several images, the region must be the annotations of a class (regionClass).");
             }
+        }
+        if ("annotations".equals(settings.region())
+                && !settings.regionByClass()
+                && settings.regionIds().isEmpty()) {
             List<PathObject> region = first.regionAnnotations();
             if (region == null || region.isEmpty()) {
                 throw new IllegalArgumentException("Select at least one area annotation, or choose Whole image.");
@@ -346,13 +354,13 @@ public final class UnmixImageJob {
         ACTIVE.add(runId);
         RunRecord record = RunRecord.start(runId, RunRecord.KIND_UNMIX, settings.trigger());
         List<UnmixOutcome> outcomes = new ArrayList<>();
-        List<String> warnings = new ArrayList<>();
         RunLog log = null;
         try {
             paths.createFolders();
             clearStaleTemp(paths);
             log = RunLog.open(paths, runId, RunRecord.KIND_UNMIX);
             fillRecordHeader(record);
+            readReplayed(record, log);
             Files.copy(refs.path(), paths.runReferencesCopy(runId), StandardCopyOption.REPLACE_EXISTING);
             writeRerun();
             record.outputs.rerunScript = paths.relative(paths.rerunScript(runId));
@@ -383,6 +391,13 @@ public final class UnmixImageJob {
                 }
             });
             log.event("Data check of %d image(s):%n%s", facts.size(), report.toText());
+            if (!warnings.isEmpty()) {
+                record.settings.warningsOverride = settings.failOnWarnings()
+                        ? "images with warnings are skipped (failOnWarnings true)"
+                        : RunRecord.TRIGGER_DIALOG.equals(settings.trigger())
+                                ? "run anyway: confirmed in the dialog (\"I have read the warnings\")"
+                                : "run anyway: failOnWarnings false (" + settings.trigger() + ")";
+            }
             List<Integer> toRun = new ArrayList<>();
             for (int i = 0; i < targets.size(); i++) {
                 RunRecord.ImageResult r = results.get(i);
@@ -390,7 +405,7 @@ public final class UnmixImageJob {
                     skip(r, "an unmixed image; it is not unmixed again");
                 } else if (report.isRefused(r.sourceName)) {
                     skip(r, "refused by the data check: " + refusal(report, r.sourceName));
-                } else if (settings.failOnWarnings() && !warnings.isEmpty()) {
+                } else if (settings.failOnWarnings() && report.hasWarnings()) {
                     skip(r, "stopped on data-check warnings (failOnWarnings)");
                 } else {
                     toRun.add(i);
@@ -522,6 +537,7 @@ public final class UnmixImageJob {
         ImageServer<BufferedImage> source = data.getServer();
         boolean single = "current".equals(settings.planes()) || (source.nZSlices() == 1 && source.nTimepoints() == 1);
         ImageRegion bounds = bounds(source, single, region);
+        result.region = regionRecord(region, bounds, single);
         UnmixedImageServer computed = new UnmixedImageServer(
                 source,
                 RegionMeasurements.displayNames(refs),
@@ -614,6 +630,11 @@ public final class UnmixImageJob {
         deleteQuietly(temp);
         log.event("%s: pass 2 done in %.1f s -> %s", t.name(), ApposeSupport.elapsedMs(t1) / 1000.0, finalFile);
 
+        RunFingerprint fp = fingerprint(source, computed, result.region);
+        result.inputSha256 = computed.inputHash();
+        result.fingerprint = fp.sha256();
+        result.fingerprintParts = fp.orderedParts();
+        checkReplay(t, result, log);
         result.outputFile = paths.relative(finalFile);
         result.tiles = computed.tilesComputed();
         result.solvedPixels = stats.solvedPixels();
@@ -634,21 +655,23 @@ public final class UnmixImageJob {
                             : List.of(),
                     finalFile,
                     outName,
-                    entryMetadata(t, record, bounds),
+                    entryMetadata(t, record, bounds, fp),
                     "update".equals(settings.existing()));
             result.outputEntryId = added.entry().getID();
             result.outputEntryName = added.entry().getImageName();
+            result.entryDecision = added.decision();
+            if (added.earlier() != null) {
+                result.earlierEntryId = added.earlier().getID();
+                result.earlierFingerprint = added.earlier().getMetadata().get(UnmixedEntry.KEY_FINGERPRINT);
+            }
             if (added.supersededFile() != null) {
                 result.supersededFile = paths.relative(added.supersededFile());
             }
             log.event(
-                    "%s: %s project entry '%s' (%d annotations copied)",
-                    t.name(),
-                    added.refreshed() ? "refreshed" : "added",
-                    added.entry().getImageName(),
-                    added.annotationsCopied());
+                    "%s: project entry '%s': %s (%d annotations copied); fingerprint %s",
+                    t.name(), added.entry().getImageName(), added.decision(), added.annotationsCopied(), fp.sha256());
         }
-        addWorkflowStep(data);
+        addWorkflowStep(data, region);
         result.status = RunRecord.STATUS_COMPLETE;
         result.message = String.format(
                 Locale.ROOT,
@@ -661,6 +684,8 @@ public final class UnmixImageJob {
             ImageData<BufferedImage> data, List<PathObject> region, RunRecord.ImageResult result, RunLog log)
             throws IOException {
         step = Step.MEASURING;
+        ImageServer<BufferedImage> source = data.getServer();
+        result.region = regionRecord(region, bounds(source, true, region), true);
         int done = 0;
         for (PathObject a : region) {
             checkCanceled();
@@ -670,7 +695,7 @@ public final class UnmixImageJob {
             result.nanPixels += r.unresolvedPixels();
             done++;
         }
-        addWorkflowStep(data);
+        addWorkflowStep(data, region);
         result.status = RunRecord.STATUS_COMPLETE;
         result.message = "Mean abundances written to " + done + " annotation(s)";
     }
@@ -679,6 +704,30 @@ public final class UnmixImageJob {
     private List<PathObject> regionFor(Target t, ImageData<BufferedImage> data) {
         if (!"annotations".equals(settings.region())) {
             return null;
+        }
+        if (!settings.regionIds().isEmpty()) {
+            List<PathObject> out = new ArrayList<>();
+            for (PathObject a : data.getHierarchy().getAnnotationObjects()) {
+                if (settings.regionIds().contains(a.getID().toString())) {
+                    out.add(a);
+                }
+            }
+            if (out.size() != settings.regionIds().size()) {
+                throw new IllegalArgumentException(String.format(
+                        Locale.ROOT,
+                        "Only %d of the %d region annotations are on %s (IDs %s); they may have been deleted. "
+                                + "Choose the region again in Unmix Images.",
+                        out.size(),
+                        settings.regionIds().size(),
+                        t.name(),
+                        String.join(", ", settings.regionIds())));
+            }
+            for (PathObject a : out) {
+                if (a.getROI() == null || !a.getROI().isArea()) {
+                    throw new IllegalArgumentException("Region annotations must be areas: " + a.getDisplayedName());
+                }
+            }
+            return out;
         }
         if (!settings.regionByClass()) {
             return t.regionAnnotations();
@@ -703,8 +752,14 @@ public final class UnmixImageJob {
      * Adds a runnable step to the image's history, so the workflow (and a script made from it)
      * repeats the unmixing with the same settings and the run's copy of the references.
      */
-    private void addWorkflowStep(ImageData<BufferedImage> data) {
-        Map<String, Object> o = settings.withTrigger(RunRecord.TRIGGER_SCRIPT).toOptions();
+    private void addWorkflowStep(ImageData<BufferedImage> data, List<PathObject> region) {
+        UnmixingSettings replay = settings.withTrigger(RunRecord.TRIGGER_SCRIPT).with("rerunOf", runId);
+        if ("annotations".equals(settings.region()) && !settings.regionByClass() && region != null) {
+            // Found again by ID at replay time, not taken from whatever is selected then.
+            replay = replay.with(
+                    "regionIds", region.stream().map(a -> a.getID().toString()).toList());
+        }
+        Map<String, Object> o = replay.toOptions();
         String cmd = "qupath.ext.unmixing.scripting.UnmixingScripts.unmixImage(getCurrentImageData(), "
                 + ScriptTemplates.groovyString(paths.relative(paths.runReferencesCopy(runId))) + ", "
                 + ScriptTemplates.groovyMap(o) + ")";
@@ -840,6 +895,11 @@ public final class UnmixImageJob {
                 : WorkerSizing.resolve(UnmixingPreferences.getWorkers()).count();
         s.compression = "measurements".equals(settings.output()) ? null : "lossless";
         s.solver = UnmixingSettings.solverFor(refs.nComponents());
+        s.existing = settings.existing();
+        s.name = settings.name();
+        s.copyAnnotations = settings.copyAnnotations();
+        s.failOnWarnings = settings.failOnWarnings();
+        s.referencesSha256Required = settings.referencesSha256().isEmpty() ? null : settings.referencesSha256();
         record.settings = s;
     }
 
@@ -879,13 +939,14 @@ public final class UnmixImageJob {
         }
     }
 
-    private Map<String, String> entryMetadata(Target t, RunRecord record, ImageRegion b) {
+    private Map<String, String> entryMetadata(Target t, RunRecord record, ImageRegion b, RunFingerprint fp) {
         Map<String, String> m = new LinkedHashMap<>();
         m.put(UnmixedEntry.KEY_KIND, UnmixedEntry.VALUE_KIND);
         m.put(UnmixedEntry.KEY_SOURCE_IMAGE, t.name());
         m.put(UnmixedEntry.KEY_SOURCE_ID, t.entry().getID());
         m.put(UnmixedEntry.KEY_REFERENCE_SET, refsName);
-        m.put(UnmixedEntry.KEY_REFERENCES, paths.relative(refs.path()));
+        // The run's copy: the named set can be replaced or deleted later, the copy cannot.
+        m.put(UnmixedEntry.KEY_REFERENCES, paths.relative(paths.runReferencesCopy(runId)));
         m.put(UnmixedEntry.KEY_REFERENCES_SHA, refs.sha256());
         m.put(UnmixedEntry.KEY_RUN, runId);
         m.put(UnmixedEntry.KEY_LUMIC, record.software.lumic);
@@ -899,7 +960,134 @@ public final class UnmixImageJob {
         m.put(
                 UnmixedEntry.KEY_UNMIXED_WITH,
                 "LUMIC " + record.software.lumic + ", doi:" + LumicCredits.DOI_URL.replace("https://doi.org/", ""));
+        m.put(UnmixedEntry.KEY_FINGERPRINT, fp.sha256());
+        m.put(UnmixedEntry.KEY_FINGERPRINT_PARTS, fp.partsText());
         return m;
+    }
+
+    private RunFingerprint fingerprint(
+            ImageServer<BufferedImage> source, UnmixedImageServer computed, RunRecord.Region region) {
+        var cal = source.getPixelCalibration();
+        String shape = String.format(
+                Locale.ROOT,
+                "%d x %d px, %s",
+                source.getWidth(),
+                source.getHeight(),
+                cal.hasPixelSizeMicrons()
+                        ? String.format(
+                                Locale.ROOT, "%s x %s um", cal.getPixelWidthMicrons(), cal.getPixelHeightMicrons())
+                        : "no pixel size");
+        return RunFingerprint.of(
+                computed.inputHash(),
+                shape,
+                region.sha256,
+                refs.sha256(),
+                RunFingerprint.settingsText(settings, refs.nComponents()),
+                engine.lumicVersion(),
+                extensionVersion());
+    }
+
+    private static String extensionVersion() {
+        String ext = GeneralTools.getPackageVersion(UnmixImageJob.class);
+        return ext == null ? "dev" : ext;
+    }
+
+    /** The region as recorded: bounds, planes and each annotation's geometry. */
+    private RunRecord.Region regionRecord(List<PathObject> region, ImageRegion b, boolean single) {
+        RunRecord.Region r = new RunRecord.Region();
+        if (region == null) {
+            r.kind = "whole image";
+        } else if (settings.regionByClass()) {
+            r.kind = "annotations of class " + settings.regionClass();
+        } else if (!settings.regionIds().isEmpty()) {
+            r.kind = "annotations by ID";
+        } else {
+            r.kind = "selected annotations";
+        }
+        r.x = b.getX();
+        r.y = b.getY();
+        r.width = b.getWidth();
+        r.height = b.getHeight();
+        r.z = single ? b.getZ() : null;
+        r.t = single ? b.getT() : null;
+        r.shapes = new ArrayList<>();
+        StringBuilder text = new StringBuilder(
+                String.format(Locale.ROOT, "%d %d %d %d z=%s t=%s%n", r.x, r.y, r.width, r.height, r.z, r.t));
+        if (region != null) {
+            List<PathObject> sorted = new ArrayList<>(region);
+            sorted.sort(java.util.Comparator.comparing(a -> a.getID().toString()));
+            for (PathObject a : sorted) {
+                RunRecord.Shape s = new RunRecord.Shape();
+                s.id = a.getID().toString();
+                s.z = a.getROI().getZ();
+                s.t = a.getROI().getT();
+                s.wkt = a.getROI().getGeometry().toText();
+                r.shapes.add(s);
+                text.append(s.id)
+                        .append(' ')
+                        .append(s.z)
+                        .append(' ')
+                        .append(s.t)
+                        .append(' ')
+                        .append(s.wkt)
+                        .append('\n');
+            }
+        }
+        r.sha256 = RunFingerprint.sha256(text.toString());
+        return r;
+    }
+
+    /** Reads the record of the run this one replays (option rerunOf). */
+    private void readReplayed(RunRecord record, RunLog log) {
+        if (settings.rerunOf().isEmpty()) {
+            return;
+        }
+        record.rerunOf = settings.rerunOf();
+        try {
+            replayed = RunRecord.read(paths.runJson(settings.rerunOf()));
+            log.event("Replays run %s", settings.rerunOf());
+        } catch (IOException | RuntimeException e) {
+            String w = "The record of run " + settings.rerunOf() + " cannot be read (" + e.getMessage()
+                    + "), so this rerun cannot be compared with it.";
+            warnings.add(w);
+            log.event("%s", w);
+        }
+    }
+
+    /** For a rerun: compares this image's fingerprint with the replayed run's, and warns when it differs. */
+    private void checkReplay(Target t, RunRecord.ImageResult result, RunLog log) {
+        if (replayed == null) {
+            return;
+        }
+        RunRecord.ImageResult original = null;
+        for (RunRecord.ImageResult o : replayed.images) {
+            if (t.entry().getID().equals(o.sourceEntryId)) {
+                original = o;
+            }
+        }
+        for (RunRecord.ImageResult o : replayed.images) {
+            if (original == null && t.name().equals(o.sourceName)) {
+                original = o;
+            }
+        }
+        String id = replayed.runId;
+        if (original == null) {
+            result.rerunCheck = "DIFFERENT: run " + id + " did not unmix this image";
+        } else if (original.fingerprint == null) {
+            result.rerunCheck = "NOT COMPARED: run " + id + " recorded no fingerprint (made before fingerprints)";
+        } else if (original.fingerprint.equals(result.fingerprint)) {
+            result.rerunCheck = "SAME fingerprint as run " + id;
+            log.event("%s: rerun check: same fingerprint as run %s", t.name(), id);
+            return;
+        } else {
+            RunFingerprint now = RunFingerprint.of(result.fingerprintParts);
+            result.rerunCheck = "DIFFERENT from run " + id + ": "
+                    + String.join("; ", now.differencesFrom(original.fingerprintParts));
+        }
+        String w = t.name() + ": this rerun does not reproduce run " + id + ". " + result.rerunCheck;
+        warnings.add(w);
+        log.event("%s", w);
+        logger.warn("{}", w);
     }
 
     private ImageRegion bounds(ImageServer<BufferedImage> source, boolean single, List<PathObject> region) {
@@ -942,8 +1130,10 @@ public final class UnmixImageJob {
 
     private void writeRerun() throws IOException {
         String refsCopy = paths.relative(paths.runReferencesCopy(runId));
-        Map<String, Object> options =
-                settings.withTrigger(RunRecord.TRIGGER_RERUN).toOptions();
+        Map<String, Object> options = settings.withTrigger(RunRecord.TRIGGER_RERUN)
+                .with("rerunOf", runId)
+                .with("regionIds", null)
+                .toOptions();
         String text;
         Target first = targets.get(0);
         if (targets.size() == 1) {
@@ -959,8 +1149,8 @@ public final class UnmixImageJob {
             v.put("IMAGE_NAME_LITERAL", ScriptTemplates.groovyString(first.name()));
             v.put("REFERENCES_LITERAL", ScriptTemplates.groovyString(refsCopy));
             v.put("OPTIONS_LITERAL", ScriptTemplates.groovyMap(options));
-            List<String> ids = new ArrayList<>();
-            if ("annotations".equals(settings.region()) && !settings.regionByClass()) {
+            List<String> ids = new ArrayList<>(settings.regionIds());
+            if (ids.isEmpty() && "annotations".equals(settings.region()) && !settings.regionByClass()) {
                 first.regionAnnotations().forEach(a -> ids.add(a.getID().toString()));
             }
             v.put("REGION_IDS_LITERAL", ScriptTemplates.groovyList(ids));

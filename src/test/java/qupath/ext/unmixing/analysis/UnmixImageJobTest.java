@@ -11,6 +11,7 @@ package qupath.ext.unmixing.analysis;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -246,6 +247,193 @@ class UnmixImageJobTest {
         assertEquals(3, project.getImageList().size());
     }
 
+    /** The output entry made by {@code outcome}, with one detection carrying a measurement added to it. */
+    private ProjectImageEntry<BufferedImage> addDetectionToOutput(UnmixOutcome outcome) throws Exception {
+        ProjectImageEntry<BufferedImage> out = byId(outcome.outputEntryId());
+        ImageData<BufferedImage> d = out.readImageData();
+        PathObject cell = PathObjects.createDetectionObject(
+                ROIs.createRectangleROI(10, 10, 20, 20, ImagePlane.getDefaultPlane()));
+        cell.getMeasurementList().put("EGFP: Mean", 43955.19);
+        d.getHierarchy().addObject(cell);
+        out.saveImageData(d);
+        d.getServer().close();
+        return out;
+    }
+
+    private long detections(String entryId) throws Exception {
+        ImageData<BufferedImage> d = byId(entryId).readImageData();
+        long n = d.getHierarchy().getDetectionObjects().size();
+        d.getServer().close();
+        return n;
+    }
+
+    private RunRecord.ImageResult record(UnmixOutcome o) throws IOException {
+        return RunRecord.read(UnmixingPaths.forProject(project).runJson(o.runId()))
+                .images
+                .get(0);
+    }
+
+    @Test
+    void updateWithAnotherNormalizationAddsANewEntryAndLeavesTheOldOneAlone() throws Exception {
+        UnmixOutcome first = run(opts("normalization", "L1"), new FakeEngine(refs.values()), List.of());
+        addDetectionToOutput(first);
+        String firstRun = byId(first.outputEntryId()).getMetadata().get(UnmixedEntry.KEY_RUN);
+
+        UnmixOutcome second = run(opts("normalization", "none"), new FakeEngine(refs.values()), List.of());
+
+        assertNotEquals(first.outputEntryId(), second.outputEntryId(), "old objects would sit on new pixels");
+        assertEquals(1, detections(first.outputEntryId()), "the earlier entry was changed");
+        assertEquals(0, detections(second.outputEntryId()));
+        assertEquals(firstRun, byId(first.outputEntryId()).getMetadata().get(UnmixedEntry.KEY_RUN));
+        assertNotEquals(
+                byId(first.outputEntryId()).getImageName(),
+                byId(second.outputEntryId()).getImageName(),
+                "two entries with one name");
+        RunRecord.ImageResult r = record(second);
+        assertTrue(r.entryDecision.contains("normalization L1 -> none"), r.entryDecision);
+        assertEquals(first.outputEntryId(), r.earlierEntryId);
+        assertNotEquals(r.earlierFingerprint, r.fingerprint);
+        String txt = Files.readString(UnmixingPaths.forProject(project).runText(second.runId()));
+        assertTrue(txt.contains("normalization L1 -> none"), txt);
+        assertTrue(txt.contains("fingerprint " + r.fingerprint), txt);
+    }
+
+    @Test
+    void updateWithAnotherRegionAddsANewEntry() throws Exception {
+        UnmixOutcome first = run(opts(), new FakeEngine(refs.values()), List.of());
+        addDetectionToOutput(first);
+        PathObject a =
+                imageData.getHierarchy().getAnnotationObjects().iterator().next();
+
+        UnmixOutcome second = run(opts("region", "annotations"), new FakeEngine(refs.values()), List.of(a));
+
+        assertNotEquals(first.outputEntryId(), second.outputEntryId());
+        assertEquals(1, detections(first.outputEntryId()));
+        RunRecord.ImageResult r = record(second);
+        assertTrue(r.entryDecision.contains("region differs"), r.entryDecision);
+        assertEquals("selected annotations", r.region.kind);
+        assertEquals(1, r.region.shapes.size());
+        assertEquals(a.getID().toString(), r.region.shapes.get(0).id);
+        assertTrue(r.region.shapes.get(0).wkt.startsWith("POLYGON"), r.region.shapes.get(0).wkt);
+    }
+
+    @Test
+    void updateAfterTheReferenceSetWasSavedAgainUnderItsNameAddsANewEntry() throws Exception {
+        UnmixOutcome first = run(opts(), new FakeEngine(refs.values()), List.of());
+        addDetectionToOutput(first);
+        // Same name, other values: the "fix the references and run again" loop.
+        var json = com.google.gson.JsonParser.parseString(Files.readString(refs.path()))
+                .getAsJsonObject();
+        var row0 = json.getAsJsonObject("values").getAsJsonArray("data").get(0).getAsJsonArray();
+        row0.set(0, new com.google.gson.JsonPrimitive(row0.get(0).getAsDouble() * 1.5 + 0.01));
+        Files.writeString(refs.path(), json.toString());
+
+        UnmixOutcome second = run(opts(), new FakeEngine(refs.values()), List.of());
+
+        assertNotEquals(first.outputEntryId(), second.outputEntryId());
+        assertEquals(1, detections(first.outputEntryId()));
+        assertTrue(record(second).entryDecision.contains("reference values differ"), record(second).entryDecision);
+    }
+
+    @Test
+    void anIdenticalRunRefreshesTheEntryInPlaceAndKeepsItsObjects() throws Exception {
+        UnmixOutcome first = run(opts(), new FakeEngine(refs.values()), List.of());
+        addDetectionToOutput(first);
+
+        UnmixOutcome second = run(opts("workers", 1), new FakeEngine(refs.values()), List.of());
+
+        assertEquals(first.outputEntryId(), second.outputEntryId());
+        assertEquals(1, detections(second.outputEntryId()), "objects dropped on an identical run");
+        RunRecord.ImageResult r = record(second);
+        assertTrue(r.entryDecision.startsWith("refreshed entry"), r.entryDecision);
+        assertEquals(r.fingerprint, r.earlierFingerprint);
+        assertEquals(r.fingerprint, byId(second.outputEntryId()).getMetadata().get(UnmixedEntry.KEY_FINGERPRINT));
+        assertEquals(
+                "unmixing/runs/" + second.runId() + "/references.json",
+                byId(second.outputEntryId()).getMetadata().get(UnmixedEntry.KEY_REFERENCES));
+    }
+
+    @Test
+    void aRerunSaysWhetherItReproducesTheRunItReplays() throws Exception {
+        ProjectImageEntry<BufferedImage> other = addImage("other_32ch.ome.tif", 32);
+        BatchOutcome first = UnmixingScripts.createJob(
+                        project,
+                        List.of(new UnmixImageJob.Target(other, null, null)),
+                        refsName,
+                        opts(),
+                        new FakeEngine(refs.values()))
+                .run();
+        String rerunScript = Files.readString(UnmixingPaths.forProject(project).rerunScript(first.runId()));
+        assertTrue(rerunScript.contains("rerunOf: '" + first.runId() + "'"), rerunScript);
+
+        BatchOutcome same = UnmixingScripts.createJob(
+                        project,
+                        List.of(new UnmixImageJob.Target(other, null, null)),
+                        refsName,
+                        opts("trigger", "rerun", "rerunOf", first.runId()),
+                        new FakeEngine(refs.values()))
+                .run();
+        RunRecord sameRec = RunRecord.read(UnmixingPaths.forProject(project).runJson(same.runId()));
+        assertEquals(first.runId(), sameRec.rerunOf);
+        assertTrue(sameRec.images.get(0).rerunCheck.startsWith("SAME"), sameRec.images.get(0).rerunCheck);
+        assertTrue(
+                same.images().get(0).warnings().stream().noneMatch(w -> w.contains("does not reproduce")),
+                same.images().get(0).warnings().toString());
+
+        // The file behind the entry is replaced (re-export, re-scan): the rerun says so.
+        Path replaced = tmp.resolve("images/replaced_32ch.ome.tif");
+        try (var srv = new BandsServer(new double[][] {refs.values()[1], refs.values()[0]})) {
+            new OMEPyramidWriter.Builder(srv)
+                    .downsamples(1.0)
+                    .tileSize(256)
+                    .channelsInterleaved()
+                    .uncompressed()
+                    .build()
+                    .writeSeries(replaced.toString());
+        }
+        URI old = other.getURIs().iterator().next();
+        other.updateURIs(Map.of(old, replaced.toUri()));
+        project.syncChanges();
+
+        BatchOutcome changed = UnmixingScripts.createJob(
+                        project,
+                        List.of(new UnmixImageJob.Target(other, null, null)),
+                        refsName,
+                        opts("trigger", "rerun", "rerunOf", first.runId()),
+                        new FakeEngine(refs.values()))
+                .run();
+        RunRecord rec = RunRecord.read(UnmixingPaths.forProject(project).runJson(changed.runId()));
+        assertTrue(rec.images.get(0).rerunCheck.startsWith("DIFFERENT"), rec.images.get(0).rerunCheck);
+        assertTrue(rec.images.get(0).rerunCheck.contains("source pixels differ"), rec.images.get(0).rerunCheck);
+        assertTrue(
+                changed.images().get(0).warnings().stream().anyMatch(w -> w.contains("does not reproduce run")),
+                changed.toString());
+        String txt = Files.readString(UnmixingPaths.forProject(project).runText(changed.runId()));
+        assertTrue(txt.contains("replays run " + first.runId()), txt);
+        assertTrue(txt.contains("rerun check: DIFFERENT"), txt);
+    }
+
+    @Test
+    void theWorkflowStepOfARegionRunReplaysThatRegionWhateverIsSelected() throws Exception {
+        PathObject a =
+                imageData.getHierarchy().getAnnotationObjects().iterator().next();
+        UnmixOutcome first = run(opts("region", "annotations"), new FakeEngine(refs.values()), List.of(a));
+        var steps = imageData.getHistoryWorkflow().getSteps();
+        String cmd = ((qupath.lib.plugins.workflow.ScriptableWorkflowStep) steps.get(steps.size() - 1)).getScript();
+        assertTrue(cmd.contains("regionIds: ['" + a.getID() + "']"), cmd);
+        assertTrue(cmd.contains("rerunOf: '" + first.runId() + "'"), cmd);
+
+        // Replayed with nothing selected, as Run for project does.
+        UnmixOutcome replay = run(
+                opts("region", "annotations", "regionIds", List.of(a.getID().toString()), "rerunOf", first.runId()),
+                new FakeEngine(refs.values()),
+                List.of());
+
+        assertTrue(replay.isComplete(), replay.toString());
+        assertEquals(first.outputEntryId(), replay.outputEntryId());
+        assertTrue(record(replay).rerunCheck.startsWith("SAME"), record(replay).rerunCheck);
+    }
+
     @Test
     void aRerunFromTheRunsCopyOfTheReferencesUpdatesTheSameEntry() throws Exception {
         UnmixOutcome first = run(opts(), new FakeEngine(refs.values()), List.of());
@@ -478,6 +666,13 @@ class UnmixImageJobTest {
         }
         project.syncChanges();
         return e2(name);
+    }
+
+    private ProjectImageEntry<BufferedImage> byId(String id) {
+        return project.getImageList().stream()
+                .filter(e -> e.getID().equals(id))
+                .findFirst()
+                .orElseThrow();
     }
 
     private ProjectImageEntry<BufferedImage> e2(String name) {

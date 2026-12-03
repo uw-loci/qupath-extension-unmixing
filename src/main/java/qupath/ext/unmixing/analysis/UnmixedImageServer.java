@@ -70,6 +70,8 @@ public final class UnmixedImageServer extends AbstractTileableImageServer {
     private volatile String firstFailure;
     private final java.util.concurrent.ConcurrentSkipListMap<String, byte[]> tileHashes =
             new java.util.concurrent.ConcurrentSkipListMap<>();
+    private final java.util.concurrent.ConcurrentSkipListMap<String, byte[]> inputHashes =
+            new java.util.concurrent.ConcurrentSkipListMap<>();
 
     /**
      * @param source the spectral image
@@ -158,6 +160,7 @@ public final class UnmixedImageServer extends AbstractTileableImageServer {
         if (mask != null && allZero(mask)) {
             tilesSkipped.incrementAndGet();
             float[][] zeros = new float[bandsOut][w * h];
+            inputHashes.put(tileKey(request), new byte[0]);
             remember(request, zeros);
             return image(zeros, w, h);
         }
@@ -177,6 +180,7 @@ public final class UnmixedImageServer extends AbstractTileableImageServer {
             }
             System.arraycopy(band, 0, chw, b * w * h, w * h);
         }
+        rememberInput(request, chw);
         TileUnmixer.Result result = unmixer.unmix(chw, c, h, w);
         if (result.bands().length != components + 1) {
             throw new IOException("Unmixing returned " + result.bands().length + " bands for " + components
@@ -201,14 +205,35 @@ public final class UnmixedImageServer extends AbstractTileableImageServer {
             buf.asFloatBuffer().put(band);
             md.update(buf.array(), 0, band.length * 4);
         }
-        String key = String.format(
+        tileHashes.put(tileKey(request), md.digest());
+    }
+
+    /** Hashes a tile's solver input: the source values inside the region, float32 little endian. */
+    private void rememberInput(TileRequest request, float[] chw) {
+        java.security.MessageDigest md = sha256();
+        java.nio.ByteBuffer buf = java.nio.ByteBuffer.allocate(chw.length * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        buf.asFloatBuffer().put(chw);
+        md.update(buf.array());
+        inputHashes.put(tileKey(request), md.digest());
+    }
+
+    private static String tileKey(TileRequest request) {
+        return String.format(
                 java.util.Locale.ROOT,
                 "%05d,%05d,%010d,%010d",
                 request.getT(),
                 request.getZ(),
                 request.getImageY(),
                 request.getImageX());
-        tileHashes.put(key, md.digest());
+    }
+
+    /**
+     * @return SHA-256 over the tiles' input hashes in (t, z, y, x) order: the source values that
+     *     were unmixed (pixels outside the region count as 0, tiles outside it as empty), whatever
+     *     order the tiles were read in
+     */
+    public String inputHash() {
+        return combine(inputHashes);
     }
 
     /**
@@ -216,8 +241,12 @@ public final class UnmixedImageServer extends AbstractTileableImageServer {
      *     values, whatever order the tiles were computed in
      */
     public String pixelHash() {
+        return combine(tileHashes);
+    }
+
+    private static String combine(java.util.SortedMap<String, byte[]> hashes) {
         java.security.MessageDigest md = sha256();
-        tileHashes.forEach((k, v) -> {
+        hashes.forEach((k, v) -> {
             md.update(k.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
             md.update(v);
         });

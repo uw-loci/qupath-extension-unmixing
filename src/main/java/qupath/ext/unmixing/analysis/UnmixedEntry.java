@@ -56,6 +56,10 @@ public final class UnmixedEntry {
     public static final String KEY_RESIDUAL = "Unmixing residual";
     public static final String KEY_REGION = "Unmixing region";
     public static final String KEY_UNMIXED_WITH = "Unmixed with";
+    /** SHA-256 of everything that determines the output ({@link RunFingerprint}). */
+    public static final String KEY_FINGERPRINT = "Unmixing fingerprint";
+    /** The fingerprint's parts ({@link RunFingerprint#partsText()}). */
+    public static final String KEY_FINGERPRINT_PARTS = "Unmixing fingerprint parts";
 
     private UnmixedEntry() {}
 
@@ -63,43 +67,58 @@ public final class UnmixedEntry {
      * Result of {@link #addOrRefresh}.
      *
      * @param entry the output entry
-     * @param refreshed true when an earlier output entry was updated
+     * @param refreshed true when an earlier output entry with the same fingerprint was updated
      * @param supersededFile the file the refreshed entry pointed to before, or null
      * @param annotationsCopied annotations added to the output's hierarchy
+     * @param decision what was done and why, for the run record
+     * @param earlier the earlier output entry compared with (refreshed, or left alone), or null
      */
     public record Added(
-            ProjectImageEntry<BufferedImage> entry, boolean refreshed, Path supersededFile, int annotationsCopied) {}
+            ProjectImageEntry<BufferedImage> entry,
+            boolean refreshed,
+            Path supersededFile,
+            int annotationsCopied,
+            String decision,
+            ProjectImageEntry<BufferedImage> earlier) {}
 
     /** @return true for an entry this extension made */
     public static boolean isOutput(ProjectImageEntry<?> entry) {
         return entry != null && VALUE_KIND.equals(entry.getMetadata().get(KEY_KIND));
     }
 
-    /** @return the output entry made from this source with this reference set, or null */
-    public static ProjectImageEntry<BufferedImage> findExisting(
+    /** @return the output entries made from this source with this reference set name, oldest run first */
+    public static List<ProjectImageEntry<BufferedImage>> findExisting(
             Project<BufferedImage> project, String sourceEntryId, String referenceSet) {
+        List<ProjectImageEntry<BufferedImage>> out = new ArrayList<>();
         for (ProjectImageEntry<BufferedImage> e : project.getImageList()) {
             Map<String, String> m = e.getMetadata();
             if (isOutput(e)
                     && sourceEntryId.equals(m.get(KEY_SOURCE_ID))
                     && referenceSet.equals(m.get(KEY_REFERENCE_SET))) {
-                return e;
+                out.add(e);
             }
         }
-        return null;
+        out.sort(java.util.Comparator.comparing(
+                e -> String.valueOf(e.getMetadata().get(KEY_RUN))));
+        return out;
     }
 
     /**
-     * Adds the written file as an entry, or points an earlier output entry of the same source and
-     * reference set at it (keeping that entry's objects), then copies annotations and metadata.
+     * Adds the written file as an entry, or, with {@code update}, points an earlier output entry
+     * of the same source and reference set name whose fingerprint equals the new one at it
+     * (nothing that affects the pixels changed, so that entry's objects stay valid). When no
+     * earlier entry has the same fingerprint, a new entry is added and the earlier ones are left
+     * alone. A name another entry already has gets {@code (run <runId>)} added. Then annotations
+     * and metadata are copied.
      *
      * @param project the project
-     * @param source the source entry, or null when the image was opened outside the project
+     * @param source the source entry
      * @param annotations annotations to copy, already in output coordinates ({@link #annotationsFor})
      * @param file the written OME-TIFF
      * @param name the new entry's name
-     * @param metadata keys to set (source metadata is copied first)
-     * @param update refresh an existing output entry when there is one
+     * @param metadata keys to set (source metadata is copied first); holds {@link #KEY_FINGERPRINT},
+     *     {@link #KEY_FINGERPRINT_PARTS} and {@link #KEY_RUN}
+     * @param update refresh an earlier output entry with the same fingerprint
      */
     public static Added addOrRefresh(
             Project<BufferedImage> project,
@@ -110,9 +129,34 @@ public final class UnmixedEntry {
             Map<String, String> metadata,
             boolean update)
             throws IOException {
-        ProjectImageEntry<BufferedImage> existing = update && source != null
-                ? findExisting(project, source.getID(), metadata.get(KEY_REFERENCE_SET))
-                : null;
+        String fingerprint = metadata.get(KEY_FINGERPRINT);
+        List<ProjectImageEntry<BufferedImage>> earlierOnes =
+                findExisting(project, source.getID(), metadata.get(KEY_REFERENCE_SET));
+        ProjectImageEntry<BufferedImage> existing = null;
+        if (update && fingerprint != null) {
+            for (ProjectImageEntry<BufferedImage> e : earlierOnes) {
+                if (fingerprint.equals(e.getMetadata().get(KEY_FINGERPRINT))) {
+                    existing = e;
+                }
+            }
+        }
+        ProjectImageEntry<BufferedImage> latest =
+                earlierOnes.isEmpty() ? null : earlierOnes.get(earlierOnes.size() - 1);
+        String decision;
+        if (existing != null) {
+            decision = "refreshed entry " + existing.getID() + " in place, its objects kept: same fingerprint "
+                    + "(source pixels, region, references, settings and versions unchanged)";
+        } else if (latest == null) {
+            decision = "added a new entry";
+        } else if (!update) {
+            decision = "added a new entry beside entry " + latest.getID() + " (existing: add)";
+        } else {
+            RunFingerprint now = RunFingerprint.of(RunFingerprint.parseParts(metadata.get(KEY_FINGERPRINT_PARTS)));
+            List<String> why = now.differencesFrom(
+                    RunFingerprint.parseParts(latest.getMetadata().get(KEY_FINGERPRINT_PARTS)));
+            decision = "added a new entry; entry " + latest.getID() + " was left unchanged because "
+                    + String.join("; ", why);
+        }
         ImageServer<BufferedImage> server;
         try {
             server = ImageServers.buildServer(file.toUri());
@@ -136,7 +180,7 @@ public final class UnmixedEntry {
                     entry.getMetadata().putAll(source.getMetadata());
                 }
             }
-            entry.setImageName(name);
+            entry.setImageName(uniqueName(project, name, entry, metadata.get(KEY_RUN)));
             int copied = addMissing(data.getHierarchy(), annotations);
             entry.getMetadata().putAll(metadata);
             entry.saveImageData(data);
@@ -147,12 +191,13 @@ public final class UnmixedEntry {
             }
             project.syncChanges();
             logger.info(
-                    "{} entry '{}' ({} annotations copied){}",
-                    existing == null ? "Added" : "Refreshed",
-                    name,
+                    "Entry '{}': {} ({} annotations copied){}",
+                    entry.getImageName(),
+                    decision,
                     copied,
                     superseded == null ? "" : "; earlier file kept: " + superseded);
-            return new Added(entry, existing != null, superseded, copied);
+            return new Added(
+                    entry, existing != null, superseded, copied, decision, existing != null ? existing : latest);
         } finally {
             closeQuietly(server);
         }
@@ -193,6 +238,17 @@ public final class UnmixedEntry {
             out.add(copy);
         }
         return out;
+    }
+
+    /** @return {@code name}, or {@code name (run <runId>)} when another entry has that name */
+    static String uniqueName(
+            Project<BufferedImage> project, String name, ProjectImageEntry<BufferedImage> self, String runId) {
+        boolean taken = project.getImageList().stream()
+                .anyMatch(e -> e != self && !e.getID().equals(self.getID()) && name.equals(e.getImageName()));
+        if (!taken || runId == null) {
+            return name;
+        }
+        return name + " (run " + runId + ")";
     }
 
     private static int addMissing(PathObjectHierarchy hierarchy, List<PathObject> annotations) {

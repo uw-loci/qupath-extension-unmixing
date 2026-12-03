@@ -87,8 +87,14 @@ public final class ScriptTemplates {
         StringJoiner j = new StringJoiner(", ", "[", "]");
         for (Map.Entry<String, ?> e : map.entrySet()) {
             Object v = e.getValue();
-            String lit =
-                    v instanceof Number || v instanceof Boolean ? String.valueOf(v) : groovyString(String.valueOf(v));
+            String lit;
+            if (v instanceof Number || v instanceof Boolean) {
+                lit = String.valueOf(v);
+            } else if (v instanceof Collection<?> c) {
+                lit = "[" + groovyList(c.stream().map(String::valueOf).toList()) + "]";
+            } else {
+                lit = groovyString(String.valueOf(v));
+            }
             j.add(e.getKey() + ": " + lit);
         }
         return map.isEmpty() ? "[:]" : j.toString();

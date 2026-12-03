@@ -264,7 +264,9 @@ public final class UnmixImagesDialog {
         copyBox.setTooltip(new Tooltip("Copy this image's annotations to the new image."));
         existingCombo.getItems().addAll("Update it (old file kept)", "Add another");
         existingCombo.setTooltip(
-                new Tooltip("Update the earlier unmixed image (its file is kept on disk) or add another."));
+                new Tooltip("Update: refresh the earlier unmixed image, keeping its objects, only when nothing that "
+                        + "affects the pixels changed (same image pixels, region, reference values and settings); "
+                        + "otherwise add a new image and leave the earlier one alone. Its old file is kept on disk."));
         existingCombo.valueProperty().addListener((v, o, n) -> rerender());
 
         // Advanced
@@ -696,28 +698,32 @@ public final class UnmixImagesDialog {
         Project<BufferedImage> p = project();
         if (isProjectMode() && outputImage.isSelected() && refs != null) {
             long n = selector.getSelectedEntries().stream()
-                    .filter(x -> UnmixedEntry.findExisting(p, x.getID(), refs.name()) != null)
+                    .filter(x -> !UnmixedEntry.findExisting(p, x.getID(), refs.name())
+                            .isEmpty())
                     .count();
             if (n > 0) {
-                lines.add(String.format(
-                        "[NOTE]    %d image%s already ha%s an unmixed image; %s.",
-                        n,
-                        n == 1 ? "" : "s",
-                        n == 1 ? "s" : "ve",
-                        existingCombo.getSelectionModel().getSelectedIndex() == 1
-                                ? "another will be added"
-                                : (n == 1 ? "it" : "they") + " will be updated"));
+                lines.add(
+                        String.format(
+                                "[NOTE]    %d image%s already ha%s an unmixed image; %s.",
+                                n,
+                                n == 1 ? "" : "s",
+                                n == 1 ? "s" : "ve",
+                                existingCombo.getSelectionModel().getSelectedIndex() == 1
+                                        ? "another will be added"
+                                        : (n == 1 ? "it is" : "they are")
+                                                + " updated if nothing that affects the pixels changed, else a new one is added"));
             }
         } else if (!isProjectMode()
                 && outputImage.isSelected()
                 && p != null
                 && e != null
                 && refs != null
-                && UnmixedEntry.findExisting(p, e.getID(), refs.name()) != null) {
+                && !UnmixedEntry.findExisting(p, e.getID(), refs.name()).isEmpty()) {
             lines.add(
                     existingCombo.getSelectionModel().getSelectedIndex() == 1
                             ? "[NOTE]    This image already has an unmixed image; another will be added."
-                            : "[NOTE]    This image already has an unmixed image; it will be updated.");
+                            : "[NOTE]    This image already has an unmixed image; it is updated if nothing that "
+                                    + "affects the pixels changed, else a new one is added beside it.");
         }
         showRows(lines);
         long warnings = r.rows().stream()

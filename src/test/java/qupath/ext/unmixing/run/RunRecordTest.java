@@ -65,6 +65,7 @@ class RunRecordTest {
                         "finished_utc",
                         "status",
                         "trigger",
+                        "rerun_of",
                         "software",
                         "project",
                         "references",

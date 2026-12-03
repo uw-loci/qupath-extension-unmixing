@@ -75,6 +75,9 @@ public final class RunRecord {
     public String finishedUtc;
     public String status = STATUS_RUNNING;
     public String trigger;
+    /** The run this run replays (rerun.groovy, workflow steps), or null. */
+    public String rerunOf;
+
     public Software software = new Software();
     public ProjectInfo project;
     public References references;
@@ -139,6 +142,44 @@ public final class RunRecord {
         public int workers;
         public String compression;
         public String solver;
+        /** "update" (refresh an earlier output entry whose fingerprint matches) or "add". */
+        public String existing;
+        /** Name template of the new image. */
+        public String name;
+
+        public Boolean copyAnnotations;
+        public Boolean failOnWarnings;
+        /** How data-check warnings were passed, or null when there were none. */
+        public String warningsOverride;
+        /** SHA-256 the reference file had to have (generated scripts), or null. */
+        public String referencesSha256Required;
+    }
+
+    /** The part of an image a run covered. */
+    public static final class Region {
+        /** "whole image", "selected annotations", "annotations by ID" or "annotations of class X". */
+        public String kind;
+
+        public int x;
+        public int y;
+        public int width;
+        public int height;
+        /** Plane covered, or null for every plane. */
+        public Integer z;
+
+        public Integer t;
+        /** One per region annotation: ID, plane and geometry (WKT, image pixels). */
+        public List<Shape> shapes;
+        /** SHA-256 of the bounds, planes and shapes. */
+        public String sha256;
+    }
+
+    /** One region annotation. */
+    public static final class Shape {
+        public String id;
+        public int z;
+        public int t;
+        public String wkt;
     }
 
     /** One image's outcome. */
@@ -169,6 +210,22 @@ public final class RunRecord {
         public String pixelSha256;
         /** What the data check's saturation sample read, or null. */
         public String saturationSample;
+        /** The region unmixed or measured. */
+        public Region region;
+        /** SHA-256 of the source values unmixed (see UnmixedImageServer.inputHash), or null. */
+        public String inputSha256;
+        /** SHA-256 of {@link #fingerprintParts}: everything that determines the output. */
+        public String fingerprint;
+        /** Source pixels, region, references, settings and versions, as compared for "update". */
+        public Map<String, String> fingerprintParts;
+        /** What happened to the project entry and why (added, refreshed, new entry beside another). */
+        public String entryDecision;
+        /** The earlier output entry compared with, or null. */
+        public String earlierEntryId;
+
+        public String earlierFingerprint;
+        /** For a rerun: whether this image's fingerprint matches the replayed run's. */
+        public String rerunCheck;
     }
 
     /** A download from fpbase.org the run used. */
@@ -299,7 +356,7 @@ public final class RunRecord {
         line(sb, "Spectral unmixing run %s (%s)", runId, kind);
         line(sb, "Status: %s", status);
         line(sb, "Started: %s   Finished: %s", startedUtc, finishedUtc == null ? "-" : finishedUtc);
-        line(sb, "Started from: %s", trigger);
+        line(sb, "Started from: %s%s", trigger, rerunOf == null ? "" : " (replays run " + rerunOf + ")");
         String python = software.python == null
                 ? "Python not started in this run"
                 : String.format(
@@ -352,6 +409,18 @@ public final class RunRecord {
                     settings.tileSize,
                     settings.workers,
                     settings.solver);
+            if (settings.existing != null) {
+                line(
+                        sb,
+                        "Earlier outputs: %s; new image name %s; copy annotations %s; failOnWarnings %s",
+                        settings.existing,
+                        settings.name,
+                        settings.copyAnnotations,
+                        settings.failOnWarnings);
+            }
+            if (settings.warningsOverride != null) {
+                line(sb, "Data-check warnings: %s", settings.warningsOverride);
+            }
         }
         if (!preflight.isEmpty()) {
             sb.append("\nData check:\n");
@@ -376,6 +445,33 @@ public final class RunRecord {
                         im.status,
                         im.message == null || im.message.isBlank() ? "" : " - " + im.message,
                         im.outputFile == null ? "" : " -> " + im.outputFile);
+                if (im.region != null) {
+                    line(
+                            sb,
+                            "    region: %s, x %d y %d, %d x %d%s%s",
+                            im.region.kind,
+                            im.region.x,
+                            im.region.y,
+                            im.region.width,
+                            im.region.height,
+                            im.region.z == null ? ", every plane" : ", z " + im.region.z + " t " + im.region.t,
+                            im.region.shapes == null || im.region.shapes.isEmpty()
+                                    ? ""
+                                    : ", " + im.region.shapes.size() + " annotation(s), geometry SHA-256 "
+                                            + im.region.sha256);
+                }
+                if (im.fingerprint != null) {
+                    line(sb, "    fingerprint %s (source pixels SHA-256 %s)", im.fingerprint, im.inputSha256);
+                }
+                if (im.entryDecision != null) {
+                    line(sb, "    project entry: %s", im.entryDecision);
+                }
+                if (im.supersededFile != null) {
+                    line(sb, "    earlier file kept: %s", im.supersededFile);
+                }
+                if (im.rerunCheck != null) {
+                    line(sb, "    rerun check: %s", im.rerunCheck);
+                }
             }
         }
         if (!network.isEmpty()) {

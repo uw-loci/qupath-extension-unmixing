@@ -41,6 +41,12 @@ import qupath.ext.unmixing.run.RunRecord;
  * @param workers Python processes; 0 = the preference
  * @param failOnWarnings stop when the data check has warnings
  * @param trigger what started the run, recorded in the run record
+ * @param rerunOf the run this run replays (rerun.groovy, workflow steps), or empty; the record
+ *     then says whether each image's fingerprint matches that run's
+ * @param referencesSha256 SHA-256 the reference file must have, or empty for no check (generated
+ *     scripts set it, so a set edited later stops the script instead of changing its result)
+ * @param regionIds with {@code region = "annotations"}: IDs of the region annotations, found on
+ *     the image at run time instead of the selection (workflow steps and reruns); empty = selection
  */
 public record UnmixingSettings(
         String normalization,
@@ -57,7 +63,10 @@ public record UnmixingSettings(
         String existing,
         int workers,
         boolean failOnWarnings,
-        String trigger) {
+        String trigger,
+        String rerunOf,
+        String referencesSha256,
+        List<String> regionIds) {
 
     /** Tile edge in pixels; QuPath's preferred size. */
     public static final int TILE_SIZE = 512;
@@ -94,7 +103,10 @@ public record UnmixingSettings(
             "existing",
             "workers",
             "failOnWarnings",
-            "trigger");
+            "trigger",
+            "rerunOf",
+            "referencesSha256",
+            "regionIds");
 
     /** Validates every field. */
     public UnmixingSettings {
@@ -119,6 +131,27 @@ public record UnmixingSettings(
         if ("measurements".equals(output) && !"annotations".equals(region)) {
             throw new IllegalArgumentException(
                     "output 'measurements' needs region 'annotations': the measurements go on the annotations");
+        }
+        rerunOf = rerunOf == null ? "" : rerunOf.strip();
+        if (!rerunOf.isEmpty() && !qupath.ext.unmixing.run.UnmixingPaths.isRunId(rerunOf)) {
+            throw new IllegalArgumentException(
+                    "rerunOf must be a run ID such as 20261203-131834-d9ea99, not " + rerunOf);
+        }
+        referencesSha256 =
+                referencesSha256 == null ? "" : referencesSha256.strip().toLowerCase(Locale.ROOT);
+        if (!referencesSha256.isEmpty() && !referencesSha256.matches("[0-9a-f]{64}")) {
+            throw new IllegalArgumentException("referencesSha256 must be 64 hex digits, not " + referencesSha256);
+        }
+        regionIds = regionIds == null ? List.of() : List.copyOf(regionIds);
+        for (String id : regionIds) {
+            try {
+                java.util.UUID.fromString(id);
+            } catch (IllegalArgumentException e) {
+                throw new IllegalArgumentException("regionIds must be annotation IDs (UUIDs), not " + id);
+            }
+        }
+        if (!regionIds.isEmpty() && (!"annotations".equals(region) || !regionClass.isEmpty())) {
+            throw new IllegalArgumentException("regionIds needs region 'annotations' without regionClass");
         }
     }
 
@@ -155,10 +188,16 @@ public record UnmixingSettings(
                 str(o, "existing", "update"),
                 integer(o, "workers", 0),
                 bool(o, "failOnWarnings", false),
-                str(o, "trigger", RunRecord.TRIGGER_SCRIPT));
+                str(o, "trigger", RunRecord.TRIGGER_SCRIPT),
+                str(o, "rerunOf", ""),
+                str(o, "referencesSha256", ""),
+                stringList(o, "regionIds"));
     }
 
-    /** @return these settings as an option map, every key present, in {@link #KEYS} order */
+    /**
+     * @return these settings as an option map in {@link #KEYS} order; every key is present except
+     *     {@code rerunOf}, {@code referencesSha256} and {@code regionIds} when empty
+     */
     public Map<String, Object> toOptions() {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("normalization", normalization);
@@ -176,13 +215,31 @@ public record UnmixingSettings(
         m.put("workers", workers);
         m.put("failOnWarnings", failOnWarnings);
         m.put("trigger", trigger);
+        if (!rerunOf.isEmpty()) {
+            m.put("rerunOf", rerunOf);
+        }
+        if (!referencesSha256.isEmpty()) {
+            m.put("referencesSha256", referencesSha256);
+        }
+        if (!regionIds.isEmpty()) {
+            m.put("regionIds", regionIds);
+        }
         return m;
     }
 
     /** @return a copy with another trigger */
     public UnmixingSettings withTrigger(String newTrigger) {
+        return with("trigger", newTrigger);
+    }
+
+    /** @return a copy with one option changed ({@code null} removes it) */
+    public UnmixingSettings with(String key, Object value) {
         Map<String, Object> m = toOptions();
-        m.put("trigger", newTrigger);
+        if (value == null) {
+            m.remove(key);
+        } else {
+            m.put(key, value);
+        }
         return fromOptions(m);
     }
 
@@ -249,9 +306,21 @@ public record UnmixingSettings(
                 String up = s.toUpperCase(Locale.ROOT);
                 yield "NONE".equals(up) ? "none" : up;
             }
-            case "name", "regionClass" -> s;
+            case "name", "regionClass", "rerunOf", "referencesSha256" -> s;
             default -> s.toLowerCase(Locale.ROOT);
         };
+    }
+
+    private static List<String> stringList(Map<String, ?> o, String key) {
+        Object v = o.get(key);
+        if (v == null) {
+            return List.of();
+        }
+        if (v instanceof java.util.Collection<?> c) {
+            return c.stream().map(String::valueOf).toList();
+        }
+        String s = v.toString().strip();
+        return s.isEmpty() ? List.of() : List.of(s.split("\\s*,\\s*"));
     }
 
     private static int integer(Map<String, ?> o, String key, int dflt) {
