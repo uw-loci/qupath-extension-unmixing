@@ -22,6 +22,17 @@ public final class LumicCredits {
     public static final String DOCUMENTATION = "https://cci-gu-sweden.github.io/lumic/";
     public static final String DOI_URL = "https://doi.org/10.5281/zenodo.24505172";
     public static final String EXTENSION_REPOSITORY = "https://github.com/uw-loci/qupath-extension-unmixing";
+    public static final String USER_GUIDE = EXTENSION_REPOSITORY + "/blob/main/documentation/user-guide.md";
+
+    /** QuPath, which hosts the extension and reads and writes every image. */
+    public static final String QUPATH_CITATION = "Bankhead P, Loughrey MB, Fernandez JA, et al. QuPath: Open "
+            + "source software for digital pathology image analysis. Scientific Reports 7, 16878 (2017). "
+            + "doi:10.1038/s41598-017-17204-5";
+
+    /** The research-use statement shown in the About text and the README. */
+    public static final String RESEARCH_USE = "For research use only. This extension and LUMIC have not been "
+            + "validated for clinical or diagnostic use; do not use their results to make decisions about "
+            + "patient care.";
 
     /** FPbase, the source of every fluorophore curve (LUMIC's bundled ones and downloads). */
     public static final String FPBASE_CITATION = "Lambert TJ. FPbase: a community-editable fluorescent protein "
@@ -38,9 +49,12 @@ public final class LumicCredits {
             + "of the version you used):\n\n"
             + CITATION + "\n\n"
             + "Fluorophore curves come from FPbase (fpbase.org). If you use them, cite: " + FPBASE_CITATION + "\n\n"
+            + "The extension runs inside QuPath; please cite it too: " + QUPATH_CITATION + "\n\n"
+            + RESEARCH_USE + "\n\n"
             + "LUMIC: " + REPOSITORY + "\n"
             + "LUMIC documentation: " + DOCUMENTATION + "\n"
-            + "This extension: " + EXTENSION_REPOSITORY;
+            + "This extension: " + EXTENSION_REPOSITORY + "\n"
+            + "User guide: " + USER_GUIDE;
 
     private LumicCredits() {}
 }

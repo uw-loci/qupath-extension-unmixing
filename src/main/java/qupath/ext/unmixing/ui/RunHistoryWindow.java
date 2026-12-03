@@ -44,6 +44,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import qupath.ext.unmixing.analysis.UnmixedEntry;
 import qupath.ext.unmixing.run.RunHistory;
+import qupath.ext.unmixing.run.RunRecord;
 import qupath.ext.unmixing.run.UnmixingPaths;
 import qupath.fx.dialogs.Dialogs;
 import qupath.lib.gui.QuPathGUI;
@@ -76,6 +77,7 @@ public final class RunHistoryWindow {
     private final Button rerun = new Button("Show rerun script");
     private final Button loadRefs = new Button("Load its reference set");
     private final Button copy = new Button("Copy details");
+    private final Button copyRedacted = new Button("Copy without image names");
     private List<RunHistory.Row> rows = List.of();
 
     /** Sets what Load its reference set does with the run's copy of the set; null disables the button. */
@@ -111,11 +113,11 @@ public final class RunHistoryWindow {
         top.setAlignment(Pos.CENTER_LEFT);
         note.setWrapText(true);
 
-        table.getColumns().add(column("Started (local)", RunHistory.Row::started, 170));
-        table.getColumns().add(column("Images", RunHistory.Row::images, 150));
-        table.getColumns().add(column("Reference set", RunHistory.Row::referenceSet, 200));
-        table.getColumns().add(column("Comps", RunHistory.Row::components, 60));
-        table.getColumns().add(column("Norm", RunHistory.Row::normalization, 60));
+        table.getColumns().add(column("Started (local)", RunHistory.Row::started, 160));
+        table.getColumns().add(column("Images", RunHistory.Row::images, 130));
+        table.getColumns().add(column("Reference set", RunHistory.Row::referenceSet, 170));
+        table.getColumns().add(column("Components", RunHistory.Row::components, 110));
+        table.getColumns().add(column("Normalization", RunHistory.Row::normalization, 120));
         table.getColumns().add(column("LUMIC", RunHistory.Row::lumic, 60));
         table.getColumns().add(column("Outcome", RunHistory.Row::outcome, 100));
         table.setPlaceholder(new Label("No unmixing runs in this project yet."));
@@ -137,18 +139,19 @@ public final class RunHistoryWindow {
         rerun.setTooltip(new Tooltip("Show the script that replays this run."));
         rerun.setOnAction(e -> showRerunScript());
         loadRefs.setOnAction(e -> loadReferences());
-        copy.setTooltip(new Tooltip("Copy the run details to the clipboard."));
-        copy.setOnAction(e -> {
-            ClipboardContent c = new ClipboardContent();
-            c.putString(details.getText());
-            Clipboard.getSystemClipboard().setContent(c);
-        });
+        copy.setTooltip(new Tooltip("Copy the run details to the clipboard. They name every image and the "
+                + "project folder: use Copy without image names for anything public, such as a GitHub issue."));
+        copy.setOnAction(e -> toClipboard(details.getText()));
+        copyRedacted.setTooltip(new Tooltip("Copy the run details with image names, file names and folders replaced "
+                + "by labels (image 1, <project folder>), for a public bug report. Set, component and class names "
+                + "stay: read the text before posting it."));
+        copyRedacted.setOnAction(e -> copyWithoutNames());
         Button close = new Button("Close");
         close.setCancelButton(true);
         close.setOnAction(e -> stage.close());
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
-        HBox buttons = new HBox(8, openFolder, rerun, loadRefs, copy, spacer, close);
+        HBox buttons = new HBox(8, openFolder, rerun, loadRefs, copy, copyRedacted, spacer, close);
 
         VBox root = new VBox(8, top, note, split, buttons);
         root.setPadding(new Insets(10));
@@ -158,6 +161,8 @@ public final class RunHistoryWindow {
         stage.setTitle(TITLE);
         stage.initOwner(qupath.getStage());
         stage.initModality(Modality.NONE);
+        // Focus the table, not the filter box, whose prompt text a focused field hides.
+        stage.setOnShown(e -> table.requestFocus());
 
         qupath.projectProperty().addListener((v, o, n) -> {
             if (stage.isShowing()) {
@@ -254,6 +259,7 @@ public final class RunHistoryWindow {
         RunHistory.Row r = table.getSelectionModel().getSelectedItem();
         openFolder.setDisable(r == null);
         copy.setDisable(r == null);
+        copyRedacted.setDisable(r == null || !r.readable());
         rerun.setDisable(r == null || r.rerunScript() == null);
         boolean canLoad = loadReferencesHandler != null && r != null && r.referencesFile() != null;
         loadRefs.setDisable(!canLoad);
@@ -261,6 +267,28 @@ public final class RunHistoryWindow {
                 loadReferencesHandler == null
                         ? "Open this run's reference set. Not available in this version."
                         : "Open this run's reference set."));
+    }
+
+    private static void toClipboard(String text) {
+        ClipboardContent c = new ClipboardContent();
+        c.putString(text);
+        Clipboard.getSystemClipboard().setContent(c);
+    }
+
+    private void copyWithoutNames() {
+        RunHistory.Row r = table.getSelectionModel().getSelectedItem();
+        if (r == null) {
+            return;
+        }
+        try {
+            RunRecord rec = RunRecord.read(r.runDir().resolve("run.json"));
+            toClipboard(RecordRedactor.redact(details.getText(), rec, System.getProperty("user.home")));
+            Dialogs.showInfoNotification(TITLE, "Copied without image names. Read it before posting it.");
+        } catch (IOException | RuntimeException e) {
+            logger.error("Could not read the record of run {}: {}", r.runId(), e.getMessage(), e);
+            Dialogs.showErrorMessage(
+                    TITLE + " - Error", "Could not read this run's record, so nothing was copied: " + e.getMessage());
+        }
     }
 
     private void openRunFolder() {

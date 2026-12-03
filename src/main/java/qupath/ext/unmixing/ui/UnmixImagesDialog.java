@@ -122,6 +122,9 @@ public final class UnmixImagesDialog {
     private final ComboBox<String> existingCombo = new ComboBox<>();
     private final Spinner<Integer> workersSpinner;
     private final Label workersNote = new Label();
+    /** True until the user changes the process count: runs and scripts then use the automatic count. */
+    private boolean workersAuto;
+
     private final ComboBox<String> unfitCombo = new ComboBox<>();
     private final VBox checkRows = new VBox(3);
     private final CheckBox acknowledge = new CheckBox();
@@ -172,6 +175,7 @@ public final class UnmixImagesDialog {
                 maxWorkers,
                 WorkerSizing.resolve(UnmixingPreferences.getWorkers()).count());
         workersSpinner = new Spinner<>(1, maxWorkers, Math.max(1, initialWorkers));
+        workersAuto = UnmixingPreferences.getWorkers() <= 0;
         workersSpinner.setEditable(true);
         workersSpinner.setPrefWidth(80);
         workersSpinner.setMinWidth(Region.USE_PREF_SIZE);
@@ -272,7 +276,10 @@ public final class UnmixImagesDialog {
         // Advanced
         workersSpinner.setTooltip(
                 new Tooltip("Run several Python processes at once. Faster above 6 components; uses more memory."));
-        workersSpinner.valueProperty().addListener((v, o, n) -> updateWorkersNote());
+        workersSpinner.valueProperty().addListener((v, o, n) -> {
+            workersAuto = false; // the user chose a number; it is kept and written into scripts
+            updateWorkersNote();
+        });
         workersNote.setWrapText(true);
         unfitCombo.getItems().addAll("Write 0 and count them", "Leave them empty (NaN)");
         unfitCombo.setTooltip(new Tooltip("Write these pixels as 0 (counted in the record) or leave them empty."));
@@ -331,6 +338,9 @@ public final class UnmixImagesDialog {
         form.addRow(r++, new Label("Output:"), new VBox(4, outputImage, outputMeasurements));
         form.addRow(r++, labelFor("Name:", nameField), new VBox(2, nameField, nameExample));
         FlowPane boxes = new FlowPane(16, 4, residualBox, copyBox);
+        // A FlowPane in a GridPane asks for the height it needs at its preferred wrap length (400 by
+        // default); these rows fit on one line at the default width, so ask for that.
+        boxes.setPrefWrapLength(470);
         form.add(boxes, 1, r++);
         Label existingLabel = new Label("If an unmixed image already exists:");
         existingLabel.setMinWidth(Region.USE_PREF_SIZE);
@@ -338,6 +348,7 @@ public final class UnmixImagesDialog {
         existingCombo.setMinWidth(Region.USE_PREF_SIZE);
         FlowPane existingRow = new FlowPane(8, 4, existingLabel, existingCombo);
         existingRow.setAlignment(Pos.CENTER_LEFT);
+        existingRow.setPrefWrapLength(470);
         form.add(existingRow, 1, r++);
 
         VBox center = new VBox(10, form, advanced, check);
@@ -480,8 +491,12 @@ public final class UnmixImagesDialog {
 
     private void updateWorkersNote() {
         int n = workersSpinner.getValue() == null ? 1 : workersSpinner.getValue();
-        workersNote.setText("(suggested: 1 for up to 6 components, 4 above)"
-                + (n > 1 ? " Each Python process uses about 0.3-0.7 GB." : ""));
+        String memory = n > 1 ? " Each process uses about 0.3-0.7 GB." : "";
+        workersNote.setText(
+                workersAuto
+                        ? "Automatic: " + n + " on this computer (fewer if memory is short). One is enough for up to "
+                                + "6 components; more help above 6." + memory
+                        : "One is enough for up to 6 components; more help above 6." + memory);
     }
 
     private void followImage(ImageData<BufferedImage> data) {
@@ -598,6 +613,10 @@ public final class UnmixImagesDialog {
                 refsSummary.setText(String.format(
                         "%d components: %s; %d channels",
                         refs.nComponents(), String.join(", ", names), refs.nChannels()));
+            } catch (java.nio.file.NoSuchFileException e) {
+                refsError = e.getMessage();
+                refsSummary.setText("No reference set named " + v + " here. Choose one from the list, or build one "
+                        + "with Edit... (Reference Spectra).");
             } catch (IOException | RuntimeException e) {
                 refsError = e.getMessage();
                 refsSummary.setText("Could not read the reference set " + v + ": " + e.getMessage()
@@ -763,7 +782,10 @@ public final class UnmixImagesDialog {
         runOff.setText(why == null ? "" : "Run is off: " + why);
         String imageName = imageData == null ? null : imageName(imageData);
         boolean warn = report != null && report.hasWarnings() && !acknowledge.isSelected();
-        String warnText = warn ? "   [WARNING] Warnings need your acknowledgment" : "";
+        boolean refused = !isProjectMode() && report != null && imageName != null && report.isRefused(imageName);
+        String warnText = refused
+                ? "   [REFUSED] This image cannot be unmixed with this set; see the data check"
+                : warn ? "   [WARNING] Warnings need your acknowledgment" : "";
         if (isProjectMode()) {
             banner.setText("Project: " + selector.getSelectedCount() + " of " + selector.getTotalCount()
                     + " images selected" + warnText);
@@ -771,7 +793,7 @@ public final class UnmixImagesDialog {
             banner.setText(
                     imageName == null ? "Open an image or a project first." : "Current image: " + imageName + warnText);
         }
-        String color = warn ? "#f0c36d" : isProjectMode() ? "#a8d5a2" : "#9cc3e6";
+        String color = refused ? "#f2a29b" : warn ? "#f0c36d" : isProjectMode() ? "#a8d5a2" : "#9cc3e6";
         banner.setStyle("-fx-background-color: " + color + "; -fx-text-fill: black;");
         String noPreview = whyNoPreview();
         previewButton.setDisable(noPreview != null);
@@ -798,7 +820,7 @@ public final class UnmixImagesDialog {
 
     private String whyOff() {
         if (UnmixProgressWindow.isRunning()) {
-            return "a run is in progress (see Unmixing Progress).";
+            return "a run is in progress (Extensions > Spectral Unmixing > Show run progress).";
         }
         if (isProjectMode()) {
             String why = whyNoScript();
@@ -839,7 +861,7 @@ public final class UnmixImagesDialog {
         }
         if (regionAnnotations.isSelected()
                 && UnmixingScripts.selectedAreaAnnotations(imageData).isEmpty()) {
-            return "Select at least one area annotation, or choose Whole image.";
+            return "select at least one area annotation, or choose Whole image.";
         }
         if (regionClass.isSelected()
                 && (classCombo.getValue() == null || classCombo.getValue().isBlank())) {
@@ -867,7 +889,7 @@ public final class UnmixImagesDialog {
         o.put("name", nameField.getText());
         o.put("copyAnnotations", copyBox.isSelected());
         o.put("existing", existingCombo.getSelectionModel().getSelectedIndex() == 1 ? "add" : "update");
-        o.put("workers", workersSpinner.getValue());
+        o.put("workers", workersAuto ? 0 : workersSpinner.getValue());
         o.put("trigger", RunRecord.TRIGGER_DIALOG);
         return o;
     }
@@ -909,7 +931,7 @@ public final class UnmixImagesDialog {
             showError(e);
             return;
         }
-        if (workersSpinner.getValue() != null) {
+        if (workersSpinner.getValue() != null && !workersAuto) {
             UnmixingPreferences.setWorkers(workersSpinner.getValue());
         }
         saveSettings();
@@ -1061,13 +1083,7 @@ public final class UnmixImagesDialog {
         List<String> names =
                 isProjectMode() ? selectedNames() : List.of(entry(imageData).getImageName());
         Map<String, Object> options = options();
-        // A script runs on other computers: keep the automatic process count automatic.
-        int auto = Math.min(
-                Math.max(1, Runtime.getRuntime().availableProcessors() - 1),
-                WorkerSizing.resolve(0).count());
-        if (java.util.Objects.equals(workersSpinner.getValue(), auto)) {
-            options.put("workers", 0);
-        }
+        // options() already writes workers 0 (automatic) unless the user changed the count.
         // Run needs the warnings acknowledged; a script made without that skips the warned images.
         options.put("failOnWarnings", report != null && report.hasWarnings() && !acknowledge.isSelected());
         if (!isProjectMode() && regionAnnotations.isSelected()) {

@@ -198,6 +198,7 @@ public final class UnmixPreviewWindow {
                 + " values, saved images and run records do not change."));
         scaling.setAccessibleText("Contrast");
         scaling.valueProperty().addListener((v, o, n) -> showPanels());
+        panels.setRowValignment(javafx.geometry.VPos.TOP);
         ScrollPane scroll = new ScrollPane(panels);
         scroll.setFitToWidth(true);
         VBox.setVgrow(scroll, Priority.ALWAYS);
@@ -351,9 +352,26 @@ public final class UnmixPreviewWindow {
             return;
         }
         List<VBox> boxes = new ArrayList<>();
+        boolean relativeMode = options != null && "relative".equals(options.get("residual"));
         for (int b = 0; b < nb; b++) {
             boolean component = b < nb - 1;
             float[] mm = sameRange.isSelected() && component ? chosen.shared() : chosen.own()[b];
+            String note = null;
+            if (!component) {
+                // The residual never gets a stretch of its own: from 0, up to at least the typical signal.
+                float signal = typicalSignal(r.bands()[b], r.stats().relativeResidual(), relativeMode);
+                boolean known = signal > 0;
+                float top = known ? Math.max(mm[1], signal) : mm[1];
+                if (!known) {
+                    note = "Black = explained by the references.";
+                } else if (mm[1] > signal) {
+                    note = "Black = explained by the references. Some pixels keep more than the region's typical "
+                            + "signal unexplained.";
+                } else {
+                    note = "Black = explained by the references; white = as large as the region's typical signal.";
+                }
+                mm = new float[] {0, top > 0 ? top : 1};
+            }
             ImageView view = new ImageView(render(r, b, mm[0], mm[1]));
             view.setPreserveRatio(true);
             view.setSmooth(false);
@@ -368,10 +386,53 @@ public final class UnmixPreviewWindow {
             });
             Label name = new Label(r.names().get(b));
             name.setStyle("-fx-font-weight: bold;");
-            Label range = new Label(GeneralTools.formatNumber(mm[0], 3) + " - " + GeneralTools.formatNumber(mm[1], 3));
-            boxes.add(new VBox(2, name, view, range));
+            Label range = new Label(formatValue(mm[0]) + " - " + formatValue(mm[1]));
+            VBox box = new VBox(2, name, view, range);
+            if (note != null) {
+                Label help = new Label(note);
+                help.setWrapText(true);
+                help.setMaxWidth(PANEL);
+                help.setPrefWidth(PANEL);
+                help.setMinHeight(Region.USE_PREF_SIZE);
+                help.setStyle("-fx-font-size: 90%; -fx-opacity: 0.85;");
+                box.getChildren().add(help);
+            }
+            boxes.add(box);
         }
         panels.getChildren().setAll(boxes);
+    }
+
+    /**
+     * The region's typical pixel signal in the residual's units: the root mean square of the
+     * input, which is rms(residual) / (||R|| / ||X||) for the per-pixel rms residual, and 1 for
+     * the relative residual. A residual scaled up to this reads dark when the fit is good, instead
+     * of being stretched from its own minimum to its own maximum.
+     *
+     * @return the signal, or NaN when it cannot be known (no signal, or every value NaN)
+     */
+    static float typicalSignal(float[] residual, double relativeResidual, boolean relativeMode) {
+        if (relativeMode) {
+            return 1f;
+        }
+        if (!(relativeResidual > 0) || Double.isInfinite(relativeResidual)) {
+            return Float.NaN;
+        }
+        double sum = 0;
+        long n = 0;
+        for (float v : residual) {
+            if (!Float.isNaN(v)) {
+                sum += (double) v * v;
+                n++;
+            }
+        }
+        return n == 0 ? Float.NaN : (float) (Math.sqrt(sum / n) / relativeResidual);
+    }
+
+    /** About four significant figures, so ranges stay readable at any scale. */
+    static String formatValue(double v) {
+        double a = Math.abs(v);
+        int decimals = a >= 1000 || a == 0 ? 0 : a >= 100 ? 1 : a >= 10 ? 2 : a >= 1 ? 3 : 4;
+        return GeneralTools.formatNumber(v, decimals);
     }
 
     static String pointerText(UnmixPreview.Result r, int px, int py) {
@@ -381,10 +442,7 @@ public final class UnmixPreviewWindow {
                 r.box().getX() + px,
                 r.box().getY() + py));
         for (int b = 0; b < r.names().size(); b++) {
-            sb.append("  ")
-                    .append(r.names().get(b))
-                    .append(' ')
-                    .append(GeneralTools.formatNumber(r.value(b, px, py), 3));
+            sb.append("  ").append(r.names().get(b)).append(' ').append(formatValue(r.value(b, px, py)));
         }
         return sb.toString();
     }

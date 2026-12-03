@@ -69,6 +69,7 @@ public final class UnmixProgressWindow {
     private final Button console = new Button("Show Python console");
     private final Button cancel = new Button("Cancel run");
     private final Button openRecord = new Button("Open run record");
+    private final Button openImage = new Button("Open unmixed image");
     private final Button close = new Button("Close");
     private final Timeline poll;
     private volatile boolean finished;
@@ -93,6 +94,9 @@ public final class UnmixProgressWindow {
         openRecord.setOnAction(e -> openRecord());
         openRecord.setVisible(false);
         openRecord.setManaged(false);
+        openImage.setTooltip(new Tooltip("Open the new unmixed image in the viewer."));
+        openImage.setVisible(false);
+        openImage.setManaged(false);
         close.setOnAction(e -> stage.close());
         close.setVisible(false);
         close.setManaged(false);
@@ -105,7 +109,7 @@ public final class UnmixProgressWindow {
 
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
-        HBox buttons = new HBox(8, openRecord, spacer, console, cancel, close);
+        HBox buttons = new HBox(8, openRecord, openImage, spacer, console, cancel, close);
         VBox root = new VBox(
                 6, header, image, imageBar, tiles, tileBar, time, step, counts, file, summary, credit, buttons);
         root.setPadding(new Insets(12));
@@ -119,8 +123,9 @@ public final class UnmixProgressWindow {
         stage.initModality(Modality.NONE);
         stage.setOnCloseRequest(e -> {
             if (!finished) {
-                e.consume(); // the run keeps going; the window is how it is stopped
-                stage.toBack();
+                // The run keeps going; say where to find the window again.
+                Dialogs.showInfoNotification(
+                        TITLE, "The run continues. Extensions > Spectral Unmixing > Show run progress reopens this.");
             }
         });
         poll = new Timeline(new KeyFrame(Duration.millis(250), e -> refresh()));
@@ -133,7 +138,12 @@ public final class UnmixProgressWindow {
         return w != null && !w.finished;
     }
 
-    /** Brings the running job's window to the front, if any. */
+    /** @return true when a run has been started in this QuPath session (running or finished) */
+    public static boolean hasRun() {
+        return current != null;
+    }
+
+    /** Brings the latest run's window to the front, if any. */
     public static void showCurrent() {
         UnmixProgressWindow w = current;
         if (w != null) {
@@ -267,6 +277,17 @@ public final class UnmixProgressWindow {
         summary.setManaged(true);
         openRecord.setVisible(true);
         openRecord.setManaged(true);
+        List<UnmixOutcome> made = outcome == null
+                ? List.of()
+                : outcome.images().stream()
+                        .filter(o -> o.isComplete() && o.outputEntryId() != null)
+                        .toList();
+        if (made.size() == 1 && qupath != null) {
+            String id = made.get(0).outputEntryId();
+            openImage.setOnAction(e -> openEntry(id));
+            openImage.setVisible(true);
+            openImage.setManaged(true);
+        }
         close.setVisible(true);
         close.setManaged(true);
         close.setDefaultButton(true);
@@ -274,6 +295,21 @@ public final class UnmixProgressWindow {
             qupath.refreshProject();
         }
         Dialogs.showInfoNotification(TITLE, notify);
+    }
+
+    private void openEntry(String entryId) {
+        var project = qupath.getProject();
+        var entry = project == null
+                ? null
+                : project.getImageList().stream()
+                        .filter(e -> entryId.equals(e.getID()))
+                        .findFirst()
+                        .orElse(null);
+        if (entry == null) {
+            Dialogs.showWarningNotification(TITLE, "The unmixed image is no longer in the open project.");
+            return;
+        }
+        qupath.openImageEntry(entry);
     }
 
     private void openRecord() {

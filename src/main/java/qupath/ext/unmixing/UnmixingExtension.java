@@ -21,6 +21,7 @@ import qupath.ext.unmixing.ui.ReferenceSpectraWindow;
 import qupath.ext.unmixing.ui.RunHistoryWindow;
 import qupath.ext.unmixing.ui.SetupEnvironmentDialog;
 import qupath.ext.unmixing.ui.UnmixImagesDialog;
+import qupath.ext.unmixing.ui.UnmixProgressWindow;
 import qupath.fx.dialogs.Dialogs;
 import qupath.lib.common.Version;
 import qupath.lib.gui.QuPathGUI;
@@ -86,11 +87,17 @@ public class UnmixingExtension implements QuPathExtension, GitHubProject {
         history.setOnAction(e -> RunHistoryWindow.show(qupath));
         history.disableProperty().bind(qupath.projectProperty().isNull());
 
+        MenuItem progress = new MenuItem("Show run progress");
+        progress.setOnAction(e -> UnmixProgressWindow.showCurrent());
+
         MenuItem setup = new MenuItem("Set up Python environment...");
         setup.setOnAction(e -> new SetupEnvironmentDialog(qupath.getStage()).show());
 
         MenuItem console = new MenuItem("Python console");
         console.setOnAction(e -> PythonConsoleWindow.getInstance().show());
+
+        MenuItem guide = new MenuItem("User guide (web)");
+        guide.setOnAction(e -> QuPathGUI.openInBrowser(LumicCredits.USER_GUIDE));
 
         MenuItem about = new MenuItem("About LUMIC and how to cite it...");
         about.setOnAction(e -> showAbout());
@@ -100,11 +107,16 @@ public class UnmixingExtension implements QuPathExtension, GitHubProject {
                         references,
                         unmix,
                         history,
+                        progress,
                         new SeparatorMenuItem(),
                         setup,
                         console,
                         new SeparatorMenuItem(),
+                        guide,
                         about);
+        // Only offered once a run has been started in this session.
+        menu.setOnShowing(e -> progress.setDisable(!UnmixProgressWindow.hasRun()));
+        progress.setDisable(true);
 
         logger.info("Installed {} (LUMIC {})", NAME, LumicCredits.LUMIC_VERSION);
     }
@@ -114,8 +126,10 @@ public class UnmixingExtension implements QuPathExtension, GitHubProject {
         TextArea text = new TextArea(LumicCredits.ABOUT_TEXT);
         text.setEditable(false);
         text.setWrapText(true);
-        text.setPrefColumnCount(60);
-        text.setPrefRowCount(18);
+        text.setPrefColumnCount(72);
+        text.setPrefRowCount(26);
+        // Tall enough at the default font for every line, including the links at the end.
+        text.setPrefHeight(470);
         Dialogs.showMessageDialog("About LUMIC", text);
     }
 }
