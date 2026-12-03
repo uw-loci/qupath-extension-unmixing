@@ -106,7 +106,7 @@ public final class UnmixingScripts {
      * (plus a residual channel). With {@code region: 'annotations'} the selected area annotations
      * set the region. Sets up the Python environment first if needed.
      *
-     * @param imageData the image; it must belong to the current project, or be a local file
+     * @param imageData the image; it must belong to the current project
      * @param references reference file: absolute, or relative to {@code <project>/unmixing/references/}
      *     or the project folder
      * @param options see {@link UnmixingSettings}; null for the defaults
@@ -114,12 +114,14 @@ public final class UnmixingScripts {
      */
     public static UnmixOutcome unmixImage(ImageData<BufferedImage> imageData, String references, Map<String, ?> options)
             throws IOException {
-        Project<BufferedImage> project = QP.getProject();
-        ProjectImageEntry<BufferedImage> entry = project == null ? null : project.getEntry(imageData);
-        if (entry == null) {
-            project = null;
-        }
-        return unmixEntry(project, entry, imageData, references, options, selectedAreaAnnotations(imageData));
+        Project<BufferedImage> project = UnmixingPaths.requireProject(QP.getProject());
+        return unmixEntry(
+                project,
+                entryOf(project, imageData),
+                imageData,
+                references,
+                options,
+                selectedAreaAnnotations(imageData));
     }
 
     /**
@@ -219,10 +221,9 @@ public final class UnmixingScripts {
         Map<String, Object> opts = new LinkedHashMap<>(options == null ? Map.of() : options);
         opts.put("output", "measurements");
         opts.put("region", "annotations");
-        Project<BufferedImage> project = QP.getProject();
-        ProjectImageEntry<BufferedImage> entry = project == null ? null : project.getEntry(imageData);
+        Project<BufferedImage> project = UnmixingPaths.requireProject(QP.getProject());
         UnmixOutcome outcome =
-                unmixEntry(entry == null ? null : project, entry, imageData, references, opts, List.of(annotation));
+                unmixEntry(project, entryOf(project, imageData), imageData, references, opts, List.of(annotation));
         if (!outcome.isComplete()) {
             throw new IOException(outcome.message());
         }
@@ -269,9 +270,7 @@ public final class UnmixingScripts {
             UnmixImageJob.Engine engine)
             throws IOException {
         UnmixingSettings settings = UnmixingSettings.fromOptions(options);
-        Path refsPath = project != null
-                ? UnmixingPaths.forProject(project).resolveReferences(references)
-                : Path.of(references).toAbsolutePath();
+        Path refsPath = UnmixingPaths.forProject(project).resolveReferences(references);
         ReferenceSet refs = ReferenceSet.read(refsPath);
         return new UnmixImageJob(
                 project,
@@ -401,7 +400,7 @@ public final class UnmixingScripts {
      * Unmixes one region of at most 1024 x 1024 pixels in memory and returns the abundances and
      * residual (Preview). Nothing is written to the project or to disk.
      *
-     * @param project the project the reference name is resolved in, or null
+     * @param project the project the reference name is resolved in
      * @param options as for {@link #unmixImage} (normalization, residual, nanPolicy; the rest is ignored)
      * @param box region in image pixels, or null for the annotation's bounds (or the image's center)
      * @param annotation area annotation whose pixels are kept (the rest of the box is 0), or null
@@ -433,9 +432,7 @@ public final class UnmixingScripts {
             BiConsumer<Integer, Integer> progress)
             throws IOException {
         UnmixingSettings settings = UnmixingSettings.fromOptions(options);
-        Path refsPath = project != null
-                ? UnmixingPaths.forProject(project).resolveReferences(references)
-                : Path.of(references).toAbsolutePath();
+        Path refsPath = UnmixingPaths.forProject(project).resolveReferences(references);
         ReferenceSet refs = ReferenceSet.read(refsPath);
         ImageServer<BufferedImage> server = imageData.getServer();
         ROI roi = annotation == null ? null : annotation.getROI();
@@ -449,7 +446,7 @@ public final class UnmixingScripts {
                     : UnmixPreview.centered(
                             0, 0, server.getWidth(), server.getHeight(), server.getWidth(), server.getHeight(), 0, 0);
         }
-        ProjectImageEntry<BufferedImage> entry = project == null ? null : project.getEntry(imageData);
+        ProjectImageEntry<BufferedImage> entry = project.getEntry(imageData);
         String name =
                 entry != null ? entry.getImageName() : server.getMetadata().getName();
         String regionText = roi != null ? "annotation " + annotation.getDisplayedName() + "," : "region";
@@ -466,6 +463,18 @@ public final class UnmixingScripts {
                 engine.unmixer(refs.values(), settings),
                 canceled,
                 progress);
+    }
+
+    /** @return the image's entry in the project */
+    private static ProjectImageEntry<BufferedImage> entryOf(
+            Project<BufferedImage> project, ImageData<BufferedImage> imageData) {
+        ProjectImageEntry<BufferedImage> entry = project.getEntry(imageData);
+        if (entry == null) {
+            throw new IllegalArgumentException(
+                    "This image is not in the open project. Add it to the project first: unmixing records each "
+                            + "image by its project entry.");
+        }
+        return entry;
     }
 
     /** @return the selected annotations with an area, in selection order */

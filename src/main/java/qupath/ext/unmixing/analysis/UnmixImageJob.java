@@ -108,7 +108,7 @@ public final class UnmixImageJob {
     /**
      * One image to unmix.
      *
-     * @param entry the project entry, or null for an image opened outside a project
+     * @param entry the project entry
      * @param imageData the open image data, or null to read it from {@code entry} (it is then saved
      *     with the workflow step or measurements, and closed)
      * @param regionAnnotations the region for {@code region = "annotations"} without a class, else null
@@ -120,11 +120,7 @@ public final class UnmixImageJob {
 
         /** @return the image name users see */
         public String name() {
-            if (entry != null) {
-                return entry.getImageName();
-            }
-            String n = imageData.getServer().getMetadata().getName();
-            return n == null || n.isBlank() ? "image" : n;
+            return entry.getImageName();
         }
     }
 
@@ -212,7 +208,7 @@ public final class UnmixImageJob {
     private final Set<Path> outputFiles = new java.util.HashSet<>();
 
     /**
-     * @param project the project, or null for one image opened outside a project
+     * @param project the project the images belong to
      * @param targets images, in order
      * @param refs the reference set
      * @param settings run settings
@@ -224,11 +220,15 @@ public final class UnmixImageJob {
             ReferenceSet refs,
             UnmixingSettings settings,
             Engine engine) {
+        UnmixingPaths.requireProject(project);
         if (targets == null || targets.isEmpty()) {
             throw new IllegalArgumentException("No images to unmix.");
         }
-        if (project == null && targets.size() > 1) {
-            throw new IllegalArgumentException("Several images need a project.");
+        for (Target t : targets) {
+            if (t.entry() == null) {
+                throw new IllegalArgumentException(
+                        "Add the image to the project first: unmixing records each image by its project entry.");
+            }
         }
         this.project = project;
         this.targets = List.copyOf(targets);
@@ -236,9 +236,7 @@ public final class UnmixImageJob {
         this.settings = settings;
         this.engine = engine;
         Target first = this.targets.get(0);
-        this.paths = project != null
-                ? UnmixingPaths.forProject(project)
-                : UnmixingPaths.forFolder(imageFolder(first.imageData()));
+        this.paths = UnmixingPaths.forProject(project);
         this.runId = UnmixingPaths.newRunId(LocalDateTime.now(), settings.hash(refs.sha256(), first.name()));
         this.refsName = referenceSetName(refs, paths);
         if ("annotations".equals(settings.region()) && !settings.regionByClass()) {
@@ -366,7 +364,7 @@ public final class UnmixImageJob {
             for (Target t : targets) {
                 RunRecord.ImageResult r = new RunRecord.ImageResult();
                 r.sourceName = t.name();
-                r.sourceEntryId = t.entry() == null ? null : t.entry().getID();
+                r.sourceEntryId = t.entry().getID();
                 record.images.add(r);
                 results.add(r);
                 boolean output = UnmixedEntry.isOutput(t.entry());
@@ -626,7 +624,7 @@ public final class UnmixImageJob {
         double rel = stats.relativeResidual();
         result.relativeResidual = Double.isFinite(rel) ? rel : null;
 
-        if (project != null) {
+        {
             step = Step.ADDING;
             UnmixedEntry.Added added = UnmixedEntry.addOrRefresh(
                     project,
@@ -818,11 +816,9 @@ public final class UnmixImageJob {
 
     private void fillRecordHeader(RunRecord record) {
         fillSoftware(record);
-        if (project != null) {
-            record.project = new RunRecord.ProjectInfo();
-            record.project.name = project.getName();
-            record.project.path = paths.baseDir().toString();
-        }
+        record.project = new RunRecord.ProjectInfo();
+        record.project.name = project.getName();
+        record.project.path = paths.baseDir().toString();
         record.setReferences(refs, paths);
         record.references.name = refsName;
         RunRecord.Settings s = new RunRecord.Settings();
@@ -849,7 +845,7 @@ public final class UnmixImageJob {
 
     /** Facts for the data check; an image that cannot be opened becomes an E5 row. */
     private static ImageFacts readFacts(Target t) {
-        String id = t.entry() == null ? null : t.entry().getID();
+        String id = t.entry().getID();
         if (t.imageData() != null) {
             return ImageFacts.read(t.name(), id, t.imageData().getServer(), true);
         }
@@ -887,9 +883,7 @@ public final class UnmixImageJob {
         Map<String, String> m = new LinkedHashMap<>();
         m.put(UnmixedEntry.KEY_KIND, UnmixedEntry.VALUE_KIND);
         m.put(UnmixedEntry.KEY_SOURCE_IMAGE, t.name());
-        if (t.entry() != null) {
-            m.put(UnmixedEntry.KEY_SOURCE_ID, t.entry().getID());
-        }
+        m.put(UnmixedEntry.KEY_SOURCE_ID, t.entry().getID());
         m.put(UnmixedEntry.KEY_REFERENCE_SET, refsName);
         m.put(UnmixedEntry.KEY_REFERENCES, paths.relative(refs.path()));
         m.put(UnmixedEntry.KEY_REFERENCES_SHA, refs.sha256());
@@ -961,10 +955,7 @@ public final class UnmixImageJob {
             v.put(
                     "PROJECT_PATH_LITERAL",
                     ScriptTemplates.groovyString(paths.baseDir().toString()));
-            v.put(
-                    "ENTRY_ID_LITERAL",
-                    ScriptTemplates.groovyString(
-                            first.entry() == null ? "" : first.entry().getID()));
+            v.put("ENTRY_ID_LITERAL", ScriptTemplates.groovyString(first.entry().getID()));
             v.put("IMAGE_NAME_LITERAL", ScriptTemplates.groovyString(first.name()));
             v.put("REFERENCES_LITERAL", ScriptTemplates.groovyString(refsCopy));
             v.put("OPTIONS_LITERAL", ScriptTemplates.groovyMap(options));
@@ -1044,21 +1035,6 @@ public final class UnmixImageJob {
         } catch (Exception e) {
             logger.debug("Closing {} failed: {}", s.getPath(), e.toString());
         }
-    }
-
-    private static Path imageFolder(ImageData<BufferedImage> imageData) {
-        if (imageData != null) {
-            for (var uri : imageData.getServer().getURIs()) {
-                if ("file".equals(uri.getScheme())) {
-                    Path p = Path.of(uri).getParent();
-                    if (p != null) {
-                        return p;
-                    }
-                }
-            }
-        }
-        throw new IllegalArgumentException(
-                "The image is not in a project and not a local file, so there is no folder to write to.");
     }
 
     /**

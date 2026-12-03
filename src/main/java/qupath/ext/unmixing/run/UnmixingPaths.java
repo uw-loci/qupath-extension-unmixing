@@ -33,7 +33,7 @@ import qupath.lib.projects.Project;
  * .temp/&lt;runId&gt;/                pass-1 files
  * </pre>
  *
- * A run without a project uses {@code <image folder>/unmixing/} with the same layout.
+ * Every unmixing run and reference build needs an open project ({@link #requireProject}).
  */
 public final class UnmixingPaths {
 
@@ -62,16 +62,31 @@ public final class UnmixingPaths {
 
     /** Paths inside a project's folder. */
     public static UnmixingPaths forProject(Project<?> project) {
-        Path qpproj = project.getPath();
+        Path qpproj = requireProject(project).getPath();
         return new UnmixingPaths(Files.isDirectory(qpproj) ? qpproj : qpproj.getParent());
     }
 
-    /** Paths inside a folder: a project folder, or an image's folder for a run without a project. */
-    public static UnmixingPaths forFolder(Path folder) {
+    /** Paths inside a project folder (the folder that holds {@code project.qpproj}). */
+    public static UnmixingPaths forProjectFolder(Path folder) {
         return new UnmixingPaths(folder);
     }
 
-    /** @return the project (or image) folder that holds {@code unmixing/} */
+    /** Message for an action that needs a project. */
+    public static final String NEEDS_PROJECT = "Open a project first: unmixing and reference builds save their "
+            + "images, reference sets and records (run.json, run.txt, run.log) in the project folder.";
+
+    /**
+     * @return the project, never null
+     * @throws IllegalArgumentException with {@link #NEEDS_PROJECT} when there is none
+     */
+    public static <T extends Project<?>> T requireProject(T project) {
+        if (project == null) {
+            throw new IllegalArgumentException(NEEDS_PROJECT);
+        }
+        return project;
+    }
+
+    /** @return the project folder that holds {@code unmixing/} */
     public Path baseDir() {
         return baseDir;
     }

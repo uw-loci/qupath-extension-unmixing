@@ -289,11 +289,12 @@ class PreflightTest {
 
     @Test
     void e6OutputPathTooLong() throws IOException {
-        UnmixingPaths deep = UnmixingPaths.forFolder(tmp.resolve("p".repeat(200)));
+        UnmixingPaths deep = UnmixingPaths.forProjectFolder(tmp.resolve("p".repeat(200)));
         PreflightReport r = check(refs4(), new Preflight.Options("all", -1, deep), image("a"));
         PreflightReport.Row row = only(r, "E6");
         assertTrue(row.message().startsWith("a: the output file path would be "), row.message());
-        PreflightReport ok = check(refs4(), new Preflight.Options("all", -1, UnmixingPaths.forFolder(tmp)), image("a"));
+        PreflightReport ok =
+                check(refs4(), new Preflight.Options("all", -1, UnmixingPaths.forProjectFolder(tmp)), image("a"));
         assertEquals(0, ok.rows("E6").size());
     }
 

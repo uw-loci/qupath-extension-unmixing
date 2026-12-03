@@ -813,6 +813,12 @@ public final class UnmixImagesDialog {
         if (imageData == null) {
             return "open an image first.";
         }
+        if (project() == null) {
+            return "open a project first.";
+        }
+        if (entry(imageData) == null) {
+            return "the open image is not in the project.";
+        }
         if (refs == null) {
             return refsError != null ? "the reference set cannot be read." : "choose a reference set.";
         }

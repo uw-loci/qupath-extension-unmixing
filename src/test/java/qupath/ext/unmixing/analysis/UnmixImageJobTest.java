@@ -543,6 +543,23 @@ class UnmixImageJobTest {
     }
 
     @Test
+    void unmixingNeedsAProjectAndAnEntry() {
+        String refsFile = refs.path().toAbsolutePath().toString();
+        IllegalArgumentException noProject = org.junit.jupiter.api.Assertions.assertThrows(
+                IllegalArgumentException.class,
+                () -> UnmixingScripts.createJob(
+                                null, null, imageData, refsFile, opts(), List.of(), new FakeEngine(refs.values()))
+                        .run());
+        assertTrue(noProject.getMessage().startsWith("Open a project first"), noProject.getMessage());
+        IllegalArgumentException noEntry = org.junit.jupiter.api.Assertions.assertThrows(
+                IllegalArgumentException.class,
+                () -> UnmixingScripts.createJob(
+                                project, null, imageData, refsName, opts(), List.of(), new FakeEngine(refs.values()))
+                        .run());
+        assertTrue(noEntry.getMessage().startsWith("Add the image to the project first"), noEntry.getMessage());
+    }
+
+    @Test
     void checkOfEveryImageSkipsUnmixedOutputsAsUnmixProjectDoes() throws Exception {
         ProjectImageEntry<BufferedImage> output = addImage("bands_32ch_unmixed_output.ome.tif", 32);
         output.getMetadata().put(UnmixedEntry.KEY_KIND, UnmixedEntry.VALUE_KIND);

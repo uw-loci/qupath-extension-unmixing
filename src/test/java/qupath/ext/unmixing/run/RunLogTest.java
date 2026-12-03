@@ -29,7 +29,7 @@ class RunLogTest {
 
     @Test
     void recordsEventsAndPythonLinesOnlyWhileOpen() throws IOException {
-        UnmixingPaths paths = UnmixingPaths.forFolder(tmp);
+        UnmixingPaths paths = UnmixingPaths.forProjectFolder(tmp);
         String id = "20261201-142233-3fa9c1";
         RunLog.forwardPython("before the run");
         RunLog log = RunLog.open(paths, id, RunRecord.KIND_UNMIX);
@@ -50,7 +50,7 @@ class RunLogTest {
 
     @Test
     void indexGetsAHeaderAndOneCleanLinePerRun() throws IOException {
-        UnmixingPaths paths = UnmixingPaths.forFolder(tmp);
+        UnmixingPaths paths = UnmixingPaths.forProjectFolder(tmp);
         RunLog.open(paths, "20261201-142233-3fa9c1", RunRecord.KIND_UNMIX)
                 .close(RunRecord.STATUS_PARTIAL, 3, "my\trefs\n.json");
         try (RunLog second = RunLog.open(paths, "20261201-150000-000001", RunRecord.KIND_UNMIX)) {
@@ -72,6 +72,6 @@ class RunLogTest {
 
     @Test
     void readIndexOfANewProjectIsEmpty() throws IOException {
-        assertEquals(List.of(), RunLog.readIndex(UnmixingPaths.forFolder(tmp)));
+        assertEquals(List.of(), RunLog.readIndex(UnmixingPaths.forProjectFolder(tmp)));
     }
 }

@@ -43,13 +43,14 @@ public final class ReferenceBuilders {
             String name,
             Map<String, ?> options)
             throws IOException {
+        UnmixingPaths.requireProject(project);
         Opts o = new Opts(options, "grouping", "brighterHalf", "skipSaturated", "overwrite");
         Path target = target(project, name);
         AnnotationReferences.Options ao = new AnnotationReferences.Options(
                 o.string("grouping", AnnotationReferences.GROUP_AUTO),
                 o.bool("brighterHalf", false),
                 o.bool("skipSaturated", true));
-        ProjectImageEntry<BufferedImage> entry = project == null ? null : project.getEntry(imageData);
+        ProjectImageEntry<BufferedImage> entry = project.getEntry(imageData);
         AnnotationReferences.Result r = AnnotationReferences.measure(
                 runner,
                 imageData,
@@ -81,6 +82,7 @@ public final class ReferenceBuilders {
             ImageData<BufferedImage> imageForDetector,
             Map<String, ?> options)
             throws IOException {
+        UnmixingPaths.requireProject(project);
         Opts o = new Opts(options, "overwrite");
         Path target = target(project, name);
         SpectrumCache cache = cache(project);
@@ -103,6 +105,7 @@ public final class ReferenceBuilders {
             int components,
             Map<String, ?> options)
             throws IOException {
+        UnmixingPaths.requireProject(project);
         Opts o = new Opts(
                 options,
                 "name",
@@ -118,7 +121,7 @@ public final class ReferenceBuilders {
                 "overwrite",
                 "z",
                 "t");
-        ProjectImageEntry<BufferedImage> entry = project == null ? null : project.getEntry(imageData);
+        ProjectImageEntry<BufferedImage> entry = project.getEntry(imageData);
         String imageName = imageName(entry, imageData);
         String name = o.string("name", "candidates " + UnmixingPaths.sanitize(stripExtension(imageName), 60, "image"));
         Path target = target(project, name);
@@ -240,7 +243,11 @@ public final class ReferenceBuilders {
                 "detector must be 'profile:980_32ch', 'image' or 'centers:<nm>,<nm>,...', not '" + detector + "'");
     }
 
-    /** The curve cache: the project's, or a folder in the user's home outside a project. */
+    /**
+     * The project's curve cache ({@code unmixing/spectra-cache/}). Without a project (the
+     * Reference Spectra window browsing curves) a folder in the user's home; no build runs without
+     * a project.
+     */
     public static SpectrumCache cache(Project<?> project) {
         if (project != null) {
             return new SpectrumCache(UnmixingPaths.forProject(project).spectraCache());
@@ -248,19 +255,11 @@ public final class ReferenceBuilders {
         return new SpectrumCache(Path.of(System.getProperty("user.home"), ".qupath-unmixing", "spectra-cache"));
     }
 
-    /**
-     * Where a set named {@code name} is saved: the project's {@code unmixing/references/}, or an
-     * absolute path ending in {@code .json}.
-     */
+    /** Where a set named {@code name} is saved: the project's {@code unmixing/references/<name>.json}. */
     public static Path target(Project<?> project, String name) {
+        UnmixingPaths.requireProject(project);
         if (name == null || name.isBlank()) {
             throw new IllegalArgumentException("Name the reference set.");
-        }
-        if (name.toLowerCase(Locale.ROOT).endsWith(".json") && Path.of(name).isAbsolute()) {
-            return Path.of(name);
-        }
-        if (project == null) {
-            throw new IllegalArgumentException("Open a project, or give a full path ending in .json.");
         }
         String problem = ReferenceDraft.setNameProblem(name);
         if (problem != null) {

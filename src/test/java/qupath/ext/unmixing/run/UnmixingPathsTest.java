@@ -32,7 +32,7 @@ class UnmixingPathsTest {
 
     @Test
     void layoutFollowsTheDesign() {
-        UnmixingPaths p = UnmixingPaths.forFolder(tmp);
+        UnmixingPaths p = UnmixingPaths.forProjectFolder(tmp);
         String id = "20261201-142233-3fa9c1";
         assertEquals(tmp.resolve("unmixing"), p.root());
         assertEquals("unmixing/references/my refs.json", p.relative(p.referenceFile("my refs")));
@@ -57,7 +57,7 @@ class UnmixingPathsTest {
         assertEquals("20261201-142233-3fa9c1", id);
         assertTrue(UnmixingPaths.isRunId(id));
         assertEquals("20261201-142233-ab0000", UnmixingPaths.newRunId(LocalDateTime.of(2026, 12, 1, 14, 22, 33), "ab"));
-        UnmixingPaths p = UnmixingPaths.forFolder(tmp);
+        UnmixingPaths p = UnmixingPaths.forProjectFolder(tmp);
         assertThrows(IllegalArgumentException.class, () -> p.runDir("../escape"));
         assertThrows(IllegalArgumentException.class, () -> p.tempRun("20261201-142233"));
     }
@@ -73,16 +73,16 @@ class UnmixingPathsTest {
         assertEquals("fallback", UnmixingPaths.sanitize("///", 60, "fallback"));
         assertEquals(60, UnmixingPaths.sanitize("x".repeat(100), 60, "x").length());
         String id = "20261201-142233-3fa9c1";
-        Path out = UnmixingPaths.forFolder(tmp).outputImage("y".repeat(200), "z".repeat(200), id);
+        Path out = UnmixingPaths.forProjectFolder(tmp).outputImage("y".repeat(200), "z".repeat(200), id);
         String name = out.getFileName().toString();
         assertTrue(name.matches("y{51}~[0-9a-f]{8}__z{30}__" + id + "\\.ome\\.tif"), name);
         // Names that differ only past the cut give different files; short names are kept whole.
-        Path a = UnmixingPaths.forFolder(tmp).outputImage("x".repeat(70) + "a", "r", id);
-        Path b = UnmixingPaths.forFolder(tmp).outputImage("x".repeat(70) + "b", "r", id);
+        Path a = UnmixingPaths.forProjectFolder(tmp).outputImage("x".repeat(70) + "a", "r", id);
+        Path b = UnmixingPaths.forProjectFolder(tmp).outputImage("x".repeat(70) + "b", "r", id);
         assertNotEquals(a, b);
         assertEquals(
                 "slide 1.czi__r__" + id + ".ome.tif",
-                UnmixingPaths.forFolder(tmp)
+                UnmixingPaths.forProjectFolder(tmp)
                         .outputImage("slide 1.czi", "r", id)
                         .getFileName()
                         .toString());
@@ -91,7 +91,7 @@ class UnmixingPathsTest {
     @Test
     void uniqueOutputNamesAddACounterForTakenOrExistingFiles() throws IOException {
         String id = "20261201-142233-3fa9c1";
-        UnmixingPaths p = UnmixingPaths.forFolder(tmp);
+        UnmixingPaths p = UnmixingPaths.forProjectFolder(tmp);
         java.util.Set<Path> taken = new java.util.HashSet<>();
         Path first = p.uniqueOutputImage("same.tif", "r", id, taken);
         Path second = p.uniqueOutputImage("same.tif", "r", id, taken);
@@ -107,7 +107,7 @@ class UnmixingPathsTest {
 
     @Test
     void referencesResolveAgainstTheReferencesFolderThenTheProject() throws IOException {
-        UnmixingPaths p = UnmixingPaths.forFolder(tmp);
+        UnmixingPaths p = UnmixingPaths.forProjectFolder(tmp);
         p.createFolders();
         Files.writeString(p.references().resolve("a.json"), "{}");
         Files.writeString(tmp.resolve("b.json"), "{}");
@@ -120,7 +120,7 @@ class UnmixingPathsTest {
 
     @Test
     void aSetNameWithoutJsonFindsItsFile() throws Exception {
-        UnmixingPaths p = UnmixingPaths.forFolder(tmp.resolve("project"));
+        UnmixingPaths p = UnmixingPaths.forProjectFolder(tmp.resolve("project"));
         java.nio.file.Files.createDirectories(p.references());
         java.nio.file.Files.writeString(p.references().resolve("liver 4dyes.json"), "{}");
         assertEquals(p.references().resolve("liver 4dyes.json"), p.resolveReferences("liver 4dyes"));
@@ -129,7 +129,7 @@ class UnmixingPathsTest {
 
     @Test
     void relativeKeepsOutsidePathsAbsolute() {
-        UnmixingPaths p = UnmixingPaths.forFolder(tmp.resolve("project"));
+        UnmixingPaths p = UnmixingPaths.forProjectFolder(tmp.resolve("project"));
         Path outside = tmp.resolve("other/file.json").toAbsolutePath();
         assertEquals(outside.toString(), p.relative(outside));
         assertFalse(p.relative(p.indexTsv()).contains("\\"));
@@ -137,6 +137,7 @@ class UnmixingPathsTest {
 
     @Test
     void freeBytesIsKnownForARealFolder() {
-        assertTrue(UnmixingPaths.forFolder(tmp.resolve("not/yet/created")).freeBytes() > 0);
+        assertTrue(
+                UnmixingPaths.forProjectFolder(tmp.resolve("not/yet/created")).freeBytes() > 0);
     }
 }

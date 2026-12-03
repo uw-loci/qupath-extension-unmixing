@@ -31,6 +31,26 @@ class ReferenceBuildersTest {
     Path dir;
 
     @Test
+    void savingAReferenceSetNeedsAProject() {
+        IllegalArgumentException e = assertThrows(
+                IllegalArgumentException.class,
+                () -> ReferenceBuilders.target(null, dir.resolve("refs.json").toString()));
+        assertTrue(e.getMessage().startsWith("Open a project first"), e.getMessage());
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> ReferenceBuilders.fromLibrary(
+                        (script, inputs, progress) -> {
+                            throw new AssertionError("ran without a project");
+                        },
+                        null,
+                        List.of("bundled:EGFP"),
+                        "profile:980_32ch",
+                        dir.resolve("refs.json").toString(),
+                        null,
+                        null));
+    }
+
+    @Test
     void curveStringsResolveToBundledCachedAndUserCurves() throws Exception {
         SpectrumCache cache = new SpectrumCache(dir);
         Path csv = dir.resolve("mydye.csv");
@@ -70,9 +90,13 @@ class ReferenceBuildersTest {
     }
 
     @Test
-    void namesBecomeFilesInTheProjectOrAnAbsoluteJsonPath() {
-        Path abs = dir.resolve("x.json");
-        assertEquals(abs, ReferenceBuilders.target(null, abs.toString()));
+    void namesBecomeFilesInTheProjectsReferencesFolder() throws IOException {
+        Files.createDirectories(dir.resolve("p"));
+        var project = qupath.lib.projects.Projects.createProject(
+                dir.resolve("p").toFile(), java.awt.image.BufferedImage.class);
+        assertEquals(
+                dir.resolve("p/unmixing/references/refs.json").toAbsolutePath(),
+                ReferenceBuilders.target(project, "refs").toAbsolutePath());
         var e = assertThrows(IllegalArgumentException.class, () -> ReferenceBuilders.target(null, "refs"));
         assertTrue(e.getMessage().contains("Open a project"), e.getMessage());
     }

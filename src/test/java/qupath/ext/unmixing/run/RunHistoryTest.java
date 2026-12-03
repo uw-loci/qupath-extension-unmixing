@@ -43,7 +43,7 @@ class RunHistoryTest {
 
     @BeforeEach
     void setUp() throws IOException {
-        paths = UnmixingPaths.forFolder(tmp);
+        paths = UnmixingPaths.forProjectFolder(tmp);
         writeRun(COMPLETE, RunRecord.STATUS_COMPLETE, "L1", image("a.tif", "id-a", "complete", "a [unmixed]"));
         writeRun(
                 PARTIAL,
@@ -166,8 +166,8 @@ class RunHistoryTest {
 
     @Test
     void noRunsFolderGivesNoRows() throws IOException {
-        assertTrue(
-                RunHistory.read(UnmixingPaths.forFolder(tmp.resolve("empty"))).isEmpty());
+        assertTrue(RunHistory.read(UnmixingPaths.forProjectFolder(tmp.resolve("empty")))
+                .isEmpty());
     }
 
     @Test

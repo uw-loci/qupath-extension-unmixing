@@ -95,7 +95,7 @@ class RunRecordTest {
 
     @Test
     void writesJsonAndTextAndReadsBack() throws IOException {
-        UnmixingPaths paths = UnmixingPaths.forFolder(tmp);
+        UnmixingPaths paths = UnmixingPaths.forProjectFolder(tmp);
         RunRecord r = sample();
         r.finish(RunRecord.STATUS_COMPLETE);
         r.write(paths);
