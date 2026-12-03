@@ -417,8 +417,12 @@ public final class UnmixImageJob {
                     skip(r, "an unmixed image; it is not unmixed again");
                 } else if (report.isRefused(r.sourceName)) {
                     skip(r, "refused by the data check: " + refusal(report, r.sourceName));
-                } else if (settings.failOnWarnings() && report.hasWarnings()) {
-                    skip(r, "stopped on data-check warnings (failOnWarnings)");
+                } else if (settings.failOnWarnings()
+                        && !warningCodes(report, r.sourceName).isEmpty()) {
+                    skip(
+                            r,
+                            "skipped because of its data-check warnings (" + warningCodes(report, r.sourceName)
+                                    + "; failOnWarnings)");
                 } else {
                     toRun.add(i);
                 }
@@ -838,6 +842,12 @@ public final class UnmixImageJob {
                 default -> {}
             }
         }
+        if (RunRecord.STATUS_SKIPPED.equals(record.status)) {
+            return String.format(
+                    Locale.ROOT,
+                    "Nothing unmixed: all %d image(s) were skipped; see the reasons.",
+                    record.images.size());
+        }
         if (RunRecord.STATUS_CANCELED.equals(record.status)) {
             return String.format(Locale.ROOT, "Stopped by you after %d of %d images.", ok, record.images.size());
         }
@@ -850,7 +860,10 @@ public final class UnmixImageJob {
                 skipped);
     }
 
-    /** complete: every image unmixed; partial: some; failed: none; canceled: stopped. */
+    /**
+     * complete: every image unmixed; partial: some; failed: none, and at least one failed;
+     * skipped: none ran (refused, outputs, warnings with failOnWarnings); canceled: stopped.
+     */
     private String runStatus(RunRecord record) {
         if (canceled) {
             return RunRecord.STATUS_CANCELED;
@@ -861,7 +874,11 @@ public final class UnmixImageJob {
         if (ok == record.images.size()) {
             return RunRecord.STATUS_COMPLETE;
         }
-        return ok > 0 ? RunRecord.STATUS_PARTIAL : RunRecord.STATUS_FAILED;
+        if (ok > 0) {
+            return RunRecord.STATUS_PARTIAL;
+        }
+        boolean anyFailed = record.images.stream().anyMatch(r -> RunRecord.STATUS_FAILED.equals(r.status));
+        return anyFailed ? RunRecord.STATUS_FAILED : RunRecord.STATUS_SKIPPED;
     }
 
     private void skip(RunRecord.ImageResult r, String why) {
@@ -1214,6 +1231,18 @@ public final class UnmixImageJob {
             }
         }
         return refs.name();
+    }
+
+    /** @return the codes of warnings that concern this image (its own rows and set-wide rows) */
+    private static String warningCodes(PreflightReport report, String image) {
+        java.util.Set<String> codes = new java.util.TreeSet<>();
+        for (var r : report.rows()) {
+            if (r.severity() == PreflightReport.Severity.WARNING
+                    && (r.image() == null || r.image().equals(image))) {
+                codes.add(r.code());
+            }
+        }
+        return String.join(", ", codes);
     }
 
     private static String refusal(PreflightReport report, String image) {

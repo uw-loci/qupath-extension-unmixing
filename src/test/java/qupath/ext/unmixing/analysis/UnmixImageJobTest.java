@@ -609,7 +609,7 @@ class UnmixImageJobTest {
         assertNull(job.server());
         assertEquals(1, project.getImageList().size());
         RunRecord rec = RunRecord.read(UnmixingPaths.forProject(project).runJson(outcome.runId()));
-        assertEquals(RunRecord.STATUS_FAILED, rec.status);
+        assertEquals(RunRecord.STATUS_SKIPPED, rec.status, "nothing failed: the only image was refused");
         assertEquals(RunRecord.STATUS_SKIPPED, rec.images.get(0).status);
         assertEquals("E3", rec.preflight.get(0).get("code"));
     }
@@ -644,8 +644,12 @@ class UnmixImageJobTest {
 
     /** Adds an image written from the bands server with {@code channels} channels. */
     private ProjectImageEntry<BufferedImage> addImage(String name, int channels) throws Exception {
+        return addImage(name, channels, 0.2);
+    }
+
+    private ProjectImageEntry<BufferedImage> addImage(String name, int channels, double pixelSize) throws Exception {
         Path file = tmp.resolve("images/" + name);
-        try (var s = new BandsServer(refs.values(), channels)) {
+        try (var s = new BandsServer(refs.values(), channels, pixelSize)) {
             new OMEPyramidWriter.Builder(s)
                     .downsamples(1.0)
                     .tileSize(256)
@@ -771,6 +775,48 @@ class UnmixImageJobTest {
         IllegalArgumentException e = org.junit.jupiter.api.Assertions.assertThrows(
                 IllegalArgumentException.class, () -> run(scriptOptions, new FakeEngine(refs.values()), List.of()));
         assertTrue(e.getMessage().startsWith("The reference set egfp_mcherry has changed"), e.getMessage());
+    }
+
+    @Test
+    void failOnWarningsSkipsOnlyTheImagesWithWarnings() throws Exception {
+        addImage("second_32ch.ome.tif", 32);
+        addImage("coarse_32ch.ome.tif", 32, 0.5);
+        // A copy without the measured-on image, so only the coarse image has a warning (W4).
+        var json = com.google.gson.JsonParser.parseString(Files.readString(refs.path()))
+                .getAsJsonObject();
+        json.getAsJsonObject("provenance").remove("image");
+        Files.writeString(UnmixingPaths.forProject(project).references().resolve("plain.json"), json.toString());
+
+        BatchOutcome batch = UnmixingScripts.createJob(
+                        project,
+                        project.getImageList().stream()
+                                .map(e -> new UnmixImageJob.Target(e, null, null))
+                                .toList(),
+                        "plain.json",
+                        opts("failOnWarnings", true),
+                        new FakeEngine(refs.values()))
+                .run();
+
+        assertEquals(RunRecord.STATUS_PARTIAL, batch.status(), batch.toString());
+        assertEquals(2, batch.withStatus("complete").size(), batch.toString());
+        UnmixOutcome skipped = batch.withStatus("skipped").get(0);
+        assertEquals("coarse_32ch.ome.tif", skipped.imageName());
+        assertTrue(skipped.message().contains("W4"), skipped.message());
+    }
+
+    @Test
+    void imagesTheCheckRefusesDoNotFormTheMajority() throws Exception {
+        addImage("short_a_31ch.ome.tif", 31, 0.5);
+        addImage("short_b_31ch.ome.tif", 31, 0.5);
+
+        var report = UnmixingScripts.check(project, null, refsName);
+
+        assertEquals(2, report.refusedImages().size(), report.toText());
+        assertTrue(
+                report.rows().stream()
+                        .filter(r -> "bands_32ch.ome.tif".equals(r.image()))
+                        .noneMatch(r -> List.of("W3", "W4", "W5").contains(r.code())),
+                report.toText());
     }
 
     @Test
@@ -994,6 +1040,11 @@ class UnmixImageJobTest {
 
         /** Only the first {@code channels} channels (a short image for rule E3). */
         BandsServer(double[][] refs, int nChannels) {
+            this(refs, nChannels, 0.2);
+        }
+
+        /** With another pixel size (rule W4). */
+        BandsServer(double[][] refs, int nChannels, double pixelSize) {
             this.refs = new double[refs.length][];
             for (int k = 0; k < refs.length; k++) {
                 this.refs[k] = java.util.Arrays.copyOf(refs[k], nChannels);
@@ -1006,7 +1057,7 @@ class UnmixImageJobTest {
                     .pixelType(PixelType.UINT16)
                     .channels(channels)
                     .rgb(false)
-                    .pixelSizeMicrons(0.2, 0.2)
+                    .pixelSizeMicrons(pixelSize, pixelSize)
                     .preferredTileSize(256, 256)
                     .levelsFromDownsamples(1.0)
                     .build();

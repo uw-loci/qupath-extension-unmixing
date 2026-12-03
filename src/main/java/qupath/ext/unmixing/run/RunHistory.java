@@ -126,7 +126,7 @@ public final class RunHistory {
         return out;
     }
 
-    /** @return Finished, Partial, Stopped, Failed or Not finished for a record status */
+    /** @return Finished, Partial, Stopped, Failed, Nothing run or Not finished for a record status */
     public static String outcomeWord(String status) {
         if (status == null) {
             return UNREADABLE;
@@ -136,6 +136,7 @@ public final class RunHistory {
             case RunRecord.STATUS_PARTIAL -> "Partial";
             case RunRecord.STATUS_CANCELED -> "Stopped";
             case RunRecord.STATUS_FAILED -> "Failed";
+            case RunRecord.STATUS_SKIPPED -> "Nothing run";
             case RunRecord.STATUS_RUNNING -> "Not finished";
             default -> status;
         };

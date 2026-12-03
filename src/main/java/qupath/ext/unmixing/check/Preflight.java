@@ -129,9 +129,11 @@ public final class Preflight {
             }
         }
 
-        // Majorities over the readable multichannel images.
-        List<ImageFacts> usable =
-                images.stream().filter(f -> f.readable() && !f.rgb()).toList();
+        // Majorities over the images that can run: readable, multichannel, the references' channel count.
+        List<ImageFacts> usable = images.stream()
+                .filter(f -> f.readable() && !f.rgb() && f.nChannels() >= 2)
+                .filter(f -> refs == null || f.nChannels() == refs.nChannels())
+                .toList();
         List<String> majorityNames = usable.size() >= 2 ? mode(usable, ImageFacts::channelNames) : null;
         Double majorityPixel =
                 mode(usable.stream().filter(f -> f.pixelSizeUm() != null).toList(), ImageFacts::pixelSizeUm);
