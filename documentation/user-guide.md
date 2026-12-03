@@ -300,7 +300,7 @@ brackets (see [Scripting](#scripting)).
     lines, read them and check **I have read the N warnings and want to run anyway**.
 12. **Press Run.** The **Unmixing Progress** window opens.
 
-![Unmix Images dialog in Current image mode: reference set refs_egfp_mcherry.json with 2 components and 32 channels, normalization L1, whole image, a new image with abundance channels named "{image} [unmixed: {refs}]", the Advanced section open with Python processes set automatically to 4, and the Data check reading "[OK] 1 image passes every check."](images/Docs_UnmixImages_Dialog.png)
+![Unmix Images dialog in Current image mode: reference set refs_egfp_mcherry with 2 components and 32 channels, normalization L1, whole image, a new image with abundance channels named "{image} [unmixed: {refs}]", the Advanced section open with Python processes set automatically to 4, and the Data check reading "[OK] 1 image passes every check."](images/Docs_UnmixImages_Dialog.png)
 
 *The **Unmix Images** dialog in QuPath 0.7 on Linux, on a synthetic 32-channel test image, with
 **Advanced** expanded.*

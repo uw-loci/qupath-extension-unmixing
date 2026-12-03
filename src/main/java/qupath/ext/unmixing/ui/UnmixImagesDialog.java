@@ -544,13 +544,14 @@ public final class UnmixImagesDialog {
         if (keep == null || keep.isBlank()) {
             keep = UnmixingPreferences.getLastReferenceSet();
         }
+        keep = setName(keep);
         List<String> items = new ArrayList<>();
         Project<BufferedImage> p = project();
         if (p != null) {
             Path dir = UnmixingPaths.forProject(p).references();
             if (Files.isDirectory(dir)) {
                 try (DirectoryStream<Path> files = Files.newDirectoryStream(dir, "*.json")) {
-                    files.forEach(f -> items.add(f.getFileName().toString()));
+                    files.forEach(f -> items.add(setName(f.getFileName().toString())));
                 } catch (IOException e) {
                     logger.error("Could not list the reference sets in {}: {}", dir, e.getMessage(), e);
                 }
@@ -583,12 +584,25 @@ public final class UnmixImagesDialog {
                         .normalize()
                         .getParent()
                         .equals(dir.toPath().toAbsolutePath().normalize())) {
-            value = f.getName();
+            value = setName(f.getName());
         }
         if (!refsCombo.getItems().contains(value)) {
             refsCombo.getItems().add(0, value);
         }
         refsCombo.setValue(value);
+    }
+
+    /**
+     * A set in the project's references folder is shown by its name, as Reference Spectra and the
+     * new image's name show it; ".json" can be left off when resolving it.
+     */
+    private static String setName(String value) {
+        if (value == null || value.contains("/") || value.contains("\\")) {
+            return value;
+        }
+        return value.toLowerCase(java.util.Locale.ROOT).endsWith(".json")
+                ? value.substring(0, value.length() - 5)
+                : value;
     }
 
     private Path resolveReferences(String value) {
