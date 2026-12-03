@@ -149,9 +149,16 @@ public final class RunHistoryWindow {
         Button close = new Button("Close");
         close.setCancelButton(true);
         close.setOnAction(e -> stage.close());
-        Region spacer = new Region();
-        HBox.setHgrow(spacer, Priority.ALWAYS);
-        HBox buttons = new HBox(8, openFolder, rerun, loadRefs, copy, copyRedacted, spacer, close);
+        // The action buttons wrap onto a second line in a narrow window instead of being cut.
+        javafx.scene.layout.FlowPane actions =
+                new javafx.scene.layout.FlowPane(8, 6, openFolder, rerun, loadRefs, copy, copyRedacted);
+        for (Button button : List.of(openFolder, rerun, loadRefs, copy, copyRedacted, close)) {
+            button.setMinWidth(Region.USE_PREF_SIZE);
+        }
+        HBox.setHgrow(actions, Priority.ALWAYS);
+        actions.setPrefWrapLength(760);
+        HBox buttons = new HBox(8, actions, close);
+        buttons.setAlignment(Pos.BOTTOM_LEFT);
 
         VBox root = new VBox(8, top, note, split, buttons);
         root.setPadding(new Insets(10));

@@ -285,8 +285,13 @@ public final class ReferenceSpectraWindow {
                 .selectedProperty()
                 .addListener(
                         (v, o, n) -> UnmixingPreferences.setReferenceSetting("refs.withoutNames", String.valueOf(n)));
-        HBox setRow = new HBox(
-                8, new Label("Reference set:"), setCombo, loadButton, saveButton, saveAs, withoutNames, unsaved);
+        Label setLabel = new Label("Reference set:");
+        setLabel.setMinWidth(Region.USE_PREF_SIZE);
+        setCombo.setMinWidth(120); // the name box gives way first in a narrow window
+        for (javafx.scene.control.Control c : List.of(loadButton, saveButton, saveAs, withoutNames)) {
+            c.setMinWidth(Region.USE_PREF_SIZE);
+        }
+        HBox setRow = new HBox(8, setLabel, setCombo, loadButton, saveButton, saveAs, withoutNames, unsaved);
         setRow.setAlignment(Pos.CENTER_LEFT);
         matchLine.setTooltip(new Tooltip(
                 "Compares the set with the open image: channel count, and wavelengths when both have them."));
@@ -426,7 +431,10 @@ public final class ReferenceSpectraWindow {
         });
         color.setPrefWidth(76);
         table.getColumns().setAll(List.of(inc, name, source, color));
-        table.setPlaceholder(new Label("No components yet. Add them with the tabs below."));
+        Label placeholder = new Label("No components yet. Add them with the tabs below.");
+        placeholder.setWrapText(true);
+        placeholder.setPadding(new Insets(0, 8, 0, 8));
+        table.setPlaceholder(placeholder);
         table.setTooltip(new Tooltip("Include this component when saving and unmixing. Double-click a name to edit "
                 + "it; it names the output channel and measurements."));
 
@@ -572,6 +580,7 @@ public final class ReferenceSpectraWindow {
         VBox.setVgrow(curveTable, Priority.ALWAYS);
 
         cacheLabel.setWrapText(true);
+        cacheLabel.setMinHeight(Region.USE_PREF_SIZE);
         cacheLabel.setStyle("-fx-opacity: 0.8;");
         Label caution = new Label("[!] Curves describe the dye alone. Filters, laser lines, detector gain and your "
                 + "sample change real spectra; references measured on your sample are usually closer.");
