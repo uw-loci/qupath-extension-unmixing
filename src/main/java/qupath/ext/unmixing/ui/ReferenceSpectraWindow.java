@@ -161,6 +161,7 @@ public final class ReferenceSpectraWindow {
     private final RadioButton useClass = new RadioButton("All with class");
     private final ComboBox<String> classCombo = new ComboBox<>();
     private final Label foundLabel = new Label();
+    private final RadioButton perAuto = new RadioButton("Automatic");
     private final RadioButton perClass = new RadioButton("One component per class");
     private final RadioButton perAnnotation = new RadioButton("One component per annotation");
     private final CheckBox brighterHalf = new CheckBox("Use only the brighter half of the pixels in each annotation");
@@ -197,6 +198,9 @@ public final class ReferenceSpectraWindow {
     private boolean dirty;
     private volatile Thread taskThread;
     private final AtomicBoolean taskCanceled = new AtomicBoolean();
+    /** True while a step waits for the Python environment to be built or started. */
+    private volatile boolean settingUp;
+
     private CandidateSearch.Sample lastSample;
     private double[][] lastCandidates;
 
@@ -268,7 +272,7 @@ public final class ReferenceSpectraWindow {
         saveButton.setTooltip(new Tooltip("Save the checked components as a reference set in this project."));
         saveButton.setOnAction(e -> save(false));
         Button saveAs = new Button("Save as...");
-        saveAs.setTooltip(new Tooltip("Save the checked components as a reference set in this project."));
+        saveAs.setTooltip(new Tooltip("Save the checked components under a new name, keeping the set you loaded."));
         saveAs.setOnAction(e -> save(true));
         unsaved.setStyle("-fx-font-weight: bold;");
         HBox setRow = new HBox(8, new Label("Reference set:"), setCombo, loadButton, saveButton, saveAs, unsaved);
@@ -289,10 +293,7 @@ public final class ReferenceSpectraWindow {
 
         SplitPane split = new SplitPane(componentPane(), chartPane());
         split.setDividerPositions(0.42);
-        TabPane tabs = new TabPane(
-                tab("From annotations", annotationsTab()),
-                tab("From fluorophore curves", curvesTab()),
-                tab("Find in image", findTab()));
+        TabPane tabs = new TabPane(annotationsTab(), curvesTab(), findTab());
         tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
         progress.setPrefWidth(160);
         progress.setVisible(false);
@@ -304,11 +305,14 @@ public final class ReferenceSpectraWindow {
         statusRow.setAlignment(Pos.CENTER_LEFT);
         HBox.setHgrow(status, Priority.ALWAYS);
         status.setMaxWidth(Double.MAX_VALUE);
+        // Long messages wrap onto more lines instead of ending in "...".
+        status.setMinHeight(Region.USE_PREF_SIZE);
+        cancelTask.setMinWidth(Region.USE_PREF_SIZE);
         VBox addBox = new VBox(4, new Label("Add components:"), tabs, statusRow);
         addBox.setPadding(new Insets(4, 10, 0, 10));
         SplitPane vertical = new SplitPane(split, addBox);
         vertical.setOrientation(Orientation.VERTICAL);
-        vertical.setDividerPositions(0.5);
+        vertical.setDividerPositions(0.45);
 
         Label credit = new Label(
                 "Unmixing by LUMIC (CCI, Univ. of Gothenburg). Please cite LUMIC " + LumicCredits.LUMIC_VERSION + " ");
@@ -361,10 +365,16 @@ public final class ReferenceSpectraWindow {
 
     // ---------------------------------------------------------------- layout
 
-    private static Tab tab(String title, javafx.scene.Node content) {
+    /**
+     * A tab whose options scroll and whose action row stays at the bottom, visible at any window
+     * size. The options fill the height when there is room (tables grow), and scroll when not.
+     */
+    private static Tab tab(String title, Region content, javafx.scene.Node actions) {
         ScrollPane sp = new ScrollPane(content);
         sp.setFitToWidth(true);
-        return new Tab(title, sp);
+        sp.setFitToHeight(true);
+        BorderPane.setMargin(actions, new Insets(6, 0, 2, 0));
+        return new Tab(title, new BorderPane(sp, null, null, actions, null));
     }
 
     private VBox componentPane() {
@@ -386,7 +396,7 @@ public final class ReferenceSpectraWindow {
         source.setCellValueFactory(
                 c -> new SimpleStringProperty(c.getValue().component.sourceLabel()));
         source.setPrefWidth(120);
-        TableColumn<Row, Integer> color = new TableColumn<>("Line");
+        TableColumn<Row, Integer> color = new TableColumn<>("Chart line");
         color.setCellValueFactory(c -> new javafx.beans.property.SimpleObjectProperty<>(rows.indexOf(c.getValue())));
         color.setCellFactory(col -> new TableCell<>() {
             @Override
@@ -403,7 +413,7 @@ public final class ReferenceSpectraWindow {
                 setGraphic(line);
             }
         });
-        color.setPrefWidth(56);
+        color.setPrefWidth(76);
         table.getColumns().setAll(List.of(inc, name, source, color));
         table.setPlaceholder(new Label("No components yet. Add them with the tabs below."));
         table.setTooltip(new Tooltip("Include this component when saving and unmixing. Double-click a name to edit "
@@ -456,7 +466,7 @@ public final class ReferenceSpectraWindow {
         return box;
     }
 
-    private VBox annotationsTab() {
+    private Tab annotationsTab() {
         ToggleGroup use = new ToggleGroup();
         useSelected.setToggleGroup(use);
         useClass.setToggleGroup(use);
@@ -467,12 +477,19 @@ public final class ReferenceSpectraWindow {
         classCombo.setOnAction(e -> updateFound());
         classCombo.setTooltip(new Tooltip("Use every area annotation of this class."));
         ToggleGroup group = new ToggleGroup();
+        perAuto.setToggleGroup(group);
         perClass.setToggleGroup(group);
         perAnnotation.setToggleGroup(group);
-        perClass.setTooltip(new Tooltip("Pool all annotations of a class into one reference."));
+        perAuto.setTooltip(new Tooltip("One component per class when every annotation has a class; otherwise one "
+                + "per annotation, named after the annotation."));
+        perClass.setTooltip(new Tooltip(
+                "Pool all annotations of a class into one reference. Every annotation " + "needs a class."));
         perAnnotation.setTooltip(new Tooltip("Make a separate reference from each annotation."));
-        String g = UnmixingPreferences.getReferenceSetting("refs.grouping", "class");
-        (AnnotationReferences.GROUP_ANNOTATION.equals(g) ? perAnnotation : perClass).setSelected(true);
+        String g = UnmixingPreferences.getReferenceSetting("refs.grouping", AnnotationReferences.GROUP_AUTO);
+        (AnnotationReferences.GROUP_ANNOTATION.equals(g)
+                        ? perAnnotation
+                        : AnnotationReferences.GROUP_CLASS.equals(g) ? perClass : perAuto)
+                .setSelected(true);
         brighterHalf.setTooltip(
                 new Tooltip("Ignore the dimmer half of each annotation's pixels, where noise dominates."));
         skipSaturated.setTooltip(
@@ -487,16 +504,16 @@ public final class ReferenceSpectraWindow {
         Button measure =
                 taskButton("Measure spectra", "Read each annotation and add its mean spectrum as a component.");
         measure.setOnAction(e -> measureAnnotations());
-        return new VBox(
+        VBox content = new VBox(
                 6,
                 help,
                 new HBox(8, new Label("Use annotations:"), useSelected, useClass, classCombo, foundLabel),
-                new HBox(8, new Label("Make:"), perClass, perAnnotation),
-                advanced,
-                measure);
+                new HBox(8, new Label("Make:"), perAuto, perClass, perAnnotation),
+                advanced);
+        return tab("From annotations", content, measure);
     }
 
-    private VBox curvesTab() {
+    private Tab curvesTab() {
         ToggleGroup det = new ToggleGroup();
         detImage.setToggleGroup(det);
         detProfile.setToggleGroup(det);
@@ -540,6 +557,8 @@ public final class ReferenceSpectraWindow {
         curveTable.getColumns().setAll(List.of(check, name, note));
         curveTable.setEditable(true);
         curveTable.setPrefHeight(150);
+        curveTable.setMinHeight(96);
+        VBox.setVgrow(curveTable, Priority.ALWAYS);
 
         cacheLabel.setWrapText(true);
         cacheLabel.setStyle("-fx-opacity: 0.8;");
@@ -551,24 +570,33 @@ public final class ReferenceSpectraWindow {
         add.setOnAction(e -> addCurves());
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
-        return new VBox(
+        VBox content = new VBox(
                 6,
                 new HBox(8, new Label("Detector:"), detImage, editWl, detImageNote),
                 new HBox(8, new Label("          "), detProfile),
                 new HBox(8, new Label("Curves:"), curveFilter, spacer, addCsv, download),
                 curveTable,
-                cacheLabel,
-                caution,
-                add);
+                cacheLabel);
+        // The caution sits beside the action it qualifies, so it is never scrolled out of view.
+        HBox actions = new HBox(10, add, caution);
+        actions.setAlignment(Pos.CENTER_LEFT);
+        HBox.setHgrow(caution, Priority.ALWAYS);
+        caution.setMaxWidth(Double.MAX_VALUE);
+        caution.setMinWidth(0);
+        add.setMinWidth(Region.USE_PREF_SIZE);
+        return tab("From fluorophore curves", content, actions);
     }
 
-    private VBox findTab() {
+    private Tab findTab() {
         ToggleGroup sample = new ToggleGroup();
         sampleSelected.setToggleGroup(sample);
         sampleWhole.setToggleGroup(sample);
         sampleSelected.setSelected(true);
-        sampleSelected.setTooltip(new Tooltip("Where to take the pixels MCR-ALS learns from."));
-        sampleWhole.setTooltip(new Tooltip("Where to take the pixels MCR-ALS learns from."));
+        sampleSelected.setTooltip(new Tooltip(
+                "Sample the pixels for Find candidates and MCR-ALS from the annotations selected in the viewer."));
+        sampleWhole.setTooltip(
+                new Tooltip(
+                        "Sample the pixels for Find candidates and MCR-ALS from the whole image (random tiles when it is large)."));
         ToggleGroup start = new ToggleGroup();
         startCandidates.setToggleGroup(start);
         startChecked.setToggleGroup(start);
@@ -617,7 +645,7 @@ public final class ReferenceSpectraWindow {
         Label info = new Label("[i] MCR-ALS adjusts the starting spectra until abundances x spectra reproduce the "
                 + "sampled pixels. It finds spectra that fit; check that each one looks like a real dye.");
         info.setWrapText(true);
-        return new VBox(
+        VBox content = new VBox(
                 6,
                 new HBox(
                         8,
@@ -629,9 +657,12 @@ public final class ReferenceSpectraWindow {
                 new HBox(8, new Label("Number of components:"), componentsSpinner),
                 new HBox(8, new Label("Start from:"), startCandidates, startChecked),
                 advanced,
-                new HBox(8, find, refine),
-                mcrResult,
                 info);
+        HBox actions = new HBox(8, find, refine, mcrResult);
+        actions.setAlignment(Pos.CENTER_LEFT);
+        HBox.setHgrow(mcrResult, Priority.ALWAYS);
+        mcrResult.setMaxWidth(Double.MAX_VALUE);
+        return tab("Find in image", content, actions);
     }
 
     private Button taskButton(String text, String tooltip) {
@@ -750,11 +781,19 @@ public final class ReferenceSpectraWindow {
     private void validate() {
         unsaved.setText(dirty && !draft.components().isEmpty() ? "* unsaved" : "");
         List<String> problems = draft.components().isEmpty() ? List.of() : draft.problems(setName());
+        // A missing name is the next step, not a mistake: say so in plain text, not red.
+        boolean onlyName = setName().isEmpty() && problems.size() == 1;
+        errors.setStyle(onlyName ? "" : ERROR_TEXT);
         errors.setText(
                 problems.isEmpty()
                         ? ""
-                        : String.join(
-                                "\n", problems.stream().map(p -> "[ERROR] " + p).toList()));
+                        : onlyName
+                                ? "Next: type a name for the set above and press Save."
+                                : String.join(
+                                        "\n",
+                                        problems.stream()
+                                                .map(p -> "[ERROR] " + p)
+                                                .toList()));
         saveButton.setDisable(draft.components().isEmpty() || !problems.isEmpty());
         matchLine.setText(matchText());
     }
@@ -945,9 +984,22 @@ public final class ReferenceSpectraWindow {
                             : "No annotations of class " + classCombo.getValue() + " on " + facts.name() + ".");
             return;
         }
-        String grouping =
-                perClass.isSelected() ? AnnotationReferences.GROUP_CLASS : AnnotationReferences.GROUP_ANNOTATION;
+        String grouping = perClass.isSelected()
+                ? AnnotationReferences.GROUP_CLASS
+                : perAnnotation.isSelected() ? AnnotationReferences.GROUP_ANNOTATION : AnnotationReferences.GROUP_AUTO;
         UnmixingPreferences.setReferenceSetting("refs.grouping", grouping);
+        // Checked here, before any Python setup prompt, so nobody waits out a download to read it.
+        long unclassified = list.stream().filter(a -> a.getPathClass() == null).count();
+        if (perClass.isSelected() && unclassified > 0) {
+            status.setText(String.format(
+                    Locale.ROOT,
+                    "[FAIL] One component per class needs a class on every annotation, and %d of %d have none. "
+                            + "Choose Automatic (one per annotation, named after it), or classify them "
+                            + "(right-click an annotation > Set classification).",
+                    unclassified,
+                    list.size()));
+            return;
+        }
         var options = new AnnotationReferences.Options(grouping, brighterHalf.isSelected(), skipSaturated.isSelected());
         ImageData<BufferedImage> data = imageData;
         String name = facts.name();
@@ -1010,6 +1062,9 @@ public final class ReferenceSpectraWindow {
                         r.detectorProvenance(),
                         null);
                 StringBuilder sb = new StringBuilder("Added " + r.components().size() + " curve(s).");
+                for (String w : cutOffWarnings(chosen, r.centersNm())) {
+                    sb.append(' ').append(w);
+                }
                 for (ReferenceDraft.Component c : r.components()) {
                     Object cov = c.provenance().get("detector_coverage");
                     if (cov instanceof Double d && d < 0.9) {
@@ -1023,6 +1078,33 @@ public final class ReferenceSpectraWindow {
                 status.setText(sb.toString());
             });
         });
+    }
+
+    /** Warnings for downloaded or added curves cut off inside the detector (04b finding 6). */
+    private static List<String> cutOffWarnings(List<SpectrumCache.Curve> chosen, double[] centers) {
+        List<String> out = new ArrayList<>();
+        if (centers == null || centers.length == 0) {
+            return out;
+        }
+        double lo = Arrays.stream(centers).min().orElse(0);
+        double hi = Arrays.stream(centers).max().orElse(0);
+        for (SpectrumCache.Curve c : chosen) {
+            if (c.directory() == null) {
+                continue; // LUMIC's bundled curves are complete
+            }
+            Path csv = c.directory().resolve(c.key() + "_emission.csv");
+            try {
+                if (Files.isRegularFile(csv)) {
+                    String w = CurveEnds.warning(c.displayName(), csv, lo, hi);
+                    if (w != null) {
+                        out.add(w);
+                    }
+                }
+            } catch (IOException e) {
+                logger.warn("Could not read {} to check its ends: {}", csv, e.getMessage());
+            }
+        }
+        return out;
     }
 
     private CandidateSearch.Settings settings() {
@@ -1184,9 +1266,11 @@ public final class ReferenceSpectraWindow {
         Thread t = new Thread(
                 () -> {
                     try {
+                        startPython(startText);
                         work.run();
                     } catch (CancellationException e) {
-                        Platform.runLater(() -> status.setText("Stopped by you."));
+                        Platform.runLater(
+                                () -> status.setText(e.getMessage() != null ? e.getMessage() : "Stopped by you."));
                     } catch (Exception e) {
                         boolean canceled = taskCanceled.get();
                         if (canceled) {
@@ -1216,12 +1300,49 @@ public final class ReferenceSpectraWindow {
         t.start();
     }
 
+    /**
+     * Builds or starts the Python environment before a step, with its progress on the status line.
+     * Setup cannot be interrupted, so a Cancel pressed meanwhile takes effect once it finishes.
+     */
+    private void startPython(String startText) throws IOException {
+        ApposeUnmixingService svc = ApposeUnmixingService.getInstance();
+        if (svc.isAvailable()) {
+            return;
+        }
+        boolean building = !ApposeUnmixingService.isEnvironmentBuilt();
+        settingUp = true;
+        try {
+            String what = building
+                    ? "Setting up the Python environment (several minutes, once; details in Extensions > "
+                            + "Spectral Unmixing > Python console): "
+                    : "Preparing Python: ";
+            svc.initialize(msg -> Platform.runLater(() -> {
+                if (!taskCanceled.get()) {
+                    status.setText(what + msg);
+                }
+            }));
+        } finally {
+            settingUp = false;
+        }
+        if (taskCanceled.get()) {
+            throw new CancellationException(
+                    building ? "Stopped by you. The Python environment finished setting up first." : "Stopped by you.");
+        }
+        Platform.runLater(() -> status.setText(startText));
+    }
+
     private void cancelRunningTask() {
         Thread t = taskThread;
         if (t == null) {
             return;
         }
         taskCanceled.set(true);
+        if (settingUp) {
+            status.setText("Python setup cannot be interrupted. The step stops as soon as setup finishes; "
+                    + "you can keep working meanwhile.");
+            cancelTask.setDisable(true);
+            return;
+        }
         int restarted = ApposeUnmixingService.getInstance().restartBusyFor(t);
         status.setText(
                 restarted > 0
