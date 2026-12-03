@@ -43,7 +43,7 @@ project.
 - Preview: one region of at most 1024 x 1024 pixels unmixed in memory, one panel per component
   plus the residual, shown over the 0.5-99.5 percentile range by default (2-98 % and minimum to
   maximum available) so a few saturated pixels do not hide the rest; the residual is shown from 0
-  to at least the region's typical signal, so a good fit looks dark. Nothing is saved.
+  to at least the region's typical signal, so a good fit looks dark. No image is saved; the preview is logged.
 - Progress window with Cancel (stops the run and removes partial files); closing it does not stop
   the run, and Show run progress brings it back; Open unmixed image after a single-image run.
 - Create script: one script that checks and unmixes the same images with the same settings, and
@@ -56,8 +56,11 @@ project.
   copy of the reference set, `rerun.groovy`; `runs/index.tsv` lists every run. Records keep the
   data check, the settings, software versions, per-image outcome, the fingerprint and a hash of
   the computed pixels, and credit FPbase when downloaded curves were used.
-- Run history window: every run of the project, its record, folder, rerun script, and its
-  reference set; Copy without image names for public bug reports.
+- Reference builds (each step, including saves and FPbase downloads) and previews leave run
+  records too; every component carries the run ID that made it, and measured annotations name
+  their run.
+- Run history window: every run of the project, what it did, its record, folder, rerun script,
+  and its reference set; Copy without image names for public bug reports.
 - Python console window, Set up Python environment window, User guide (web), About LUMIC and how
   to cite it.
 - Preferences: Python environment location; Python processes (0 = automatic).

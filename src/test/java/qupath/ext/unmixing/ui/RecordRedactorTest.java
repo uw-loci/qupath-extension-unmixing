@@ -46,4 +46,17 @@ class RecordRedactorTest {
         assertTrue(out.contains("Project: <project> (<project folder>)"), out);
         assertTrue(out.contains("Log: <home>/QuPath/log.txt"), out);
     }
+
+    @Test
+    void aReferenceBuildRecordLosesItsImageName() {
+        RunRecord rec = RunRecord.start(
+                "20261203-170000-aaaaaa", RunRecord.KIND_REFERENCES_FROM_ANNOTATIONS, RunRecord.TRIGGER_DIALOG);
+        rec.build = new RunRecord.Build();
+        rec.build.imageName = "S26-009999_B2.tif";
+        rec.build.imageUri = "file:/home/someone/slides/S26-009999_B2.tif";
+        String text = "Image: S26-009999_B2.tif (file:/home/someone/slides/S26-009999_B2.tif)\n";
+        String out = RecordRedactor.redact(text, rec, "/home/someone");
+        assertFalse(out.contains("S26-009999"), out);
+        assertTrue(out.contains("Image: the image (<image file>)"), out);
+    }
 }

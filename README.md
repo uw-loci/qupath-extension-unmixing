@@ -132,7 +132,7 @@ an image when there is not about twice the uncompressed size free.
    **Reference set:**. Read the **Data check** box: `[OK]` means you can run. If it lists
    `[WARNING]` lines, read them, then check **I have read the N warnings and want to run anyway**.
    Optional: press **Preview...** to unmix the selected annotation, or the visible part of the
-   viewer, without saving anything.
+   viewer, without saving an image.
 6. **Press Run.** The **Unmixing Progress** window shows the tiles.
 7. A new image `<your image> [unmixed: <reference set>]` appears in the project, with one channel
    per component plus `Residual`. Double-click it in the **Project** tab to open it, and use

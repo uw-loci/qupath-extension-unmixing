@@ -113,13 +113,14 @@ public final class RunHistoryWindow {
         top.setAlignment(Pos.CENTER_LEFT);
         note.setWrapText(true);
 
-        table.getColumns().add(column("Started (local)", RunHistory.Row::started, 160));
-        table.getColumns().add(column("Images", RunHistory.Row::images, 130));
-        table.getColumns().add(column("Reference set", RunHistory.Row::referenceSet, 170));
-        table.getColumns().add(column("Components", RunHistory.Row::components, 110));
-        table.getColumns().add(column("Normalization", RunHistory.Row::normalization, 120));
-        table.getColumns().add(column("LUMIC", RunHistory.Row::lumic, 60));
-        table.getColumns().add(column("Outcome", RunHistory.Row::outcome, 100));
+        table.getColumns().add(column("Started (local)", RunHistory.Row::started, 145));
+        table.getColumns().add(column("Run", r -> kindText(r.kind()), 145));
+        table.getColumns().add(column("Images", RunHistory.Row::images, 105));
+        table.getColumns().add(column("Reference set", RunHistory.Row::referenceSet, 135));
+        table.getColumns().add(column("Components", RunHistory.Row::components, 100));
+        table.getColumns().add(column("Normalization", RunHistory.Row::normalization, 110));
+        table.getColumns().add(column("LUMIC", RunHistory.Row::lumic, 55));
+        table.getColumns().add(column("Outcome", RunHistory.Row::outcome, 90));
         table.setPlaceholder(new Label("No unmixing runs in this project yet."));
         table.getSelectionModel().selectedItemProperty().addListener((v, o, n) -> showDetails(n));
         table.setAccessibleText("Unmixing runs");
@@ -196,6 +197,21 @@ public final class RunHistoryWindow {
         c.setCellValueFactory(cd -> new ReadOnlyStringWrapper(value.apply(cd.getValue())));
         c.setPrefWidth(width);
         return c;
+    }
+
+    /** The run's kind in words, for the Run column. */
+    static String kindText(String kind) {
+        return switch (kind == null ? "" : kind) {
+            case RunRecord.KIND_UNMIX -> "Unmix";
+            case RunRecord.KIND_REFERENCES_FROM_ANNOTATIONS -> "Measure annotations";
+            case RunRecord.KIND_REFERENCES_FROM_LIBRARY -> "Curves to references";
+            case RunRecord.KIND_CANDIDATE_SPECTRA -> "Find candidates";
+            case RunRecord.KIND_MCR_ALS -> "MCR-ALS";
+            case RunRecord.KIND_REFERENCES_SAVED -> "Save reference set";
+            case RunRecord.KIND_FPBASE_DOWNLOAD -> "FPbase download";
+            case RunRecord.KIND_PREVIEW -> "Preview";
+            default -> kind == null ? "" : kind;
+        };
     }
 
     private void reload() {

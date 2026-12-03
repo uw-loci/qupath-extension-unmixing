@@ -47,6 +47,11 @@ final class RecordRedactor {
             put(swaps, im.supersededFile, "<earlier output file " + n + ">");
             put(swaps, im.sourceName, "image " + n);
         }
+        if (rec.build != null) {
+            // Reference builds and previews name the one image they read here.
+            put(swaps, rec.build.imageUri, "<image file>");
+            put(swaps, rec.build.imageName, "the image");
+        }
         put(swaps, home, "<home>");
         // Longest first, so a file name is replaced whole before the image name inside it.
         List<Map.Entry<String, String>> order = new ArrayList<>(swaps.entrySet());

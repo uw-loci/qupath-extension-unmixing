@@ -214,9 +214,9 @@ never download.
 3. **Select a match and press Download.** Only the FPbase spectrum number is sent. The status line
    says "Downloaded <name> from fpbase.org and cached it."
 
-Downloaded and added curves are kept in `<project>/unmixing/spectra-cache/` (or
-`~/.qupath-unmixing/spectra-cache` when no project is open, for browsing); the tab shows the
-folder.
+Downloaded and added curves are kept in `<project>/unmixing/spectra-cache/`; the tab shows the
+folder. Without a project the list shows LUMIC's bundled curves only, and downloading or adding a
+curve needs a project.
 
 </details>
 
@@ -347,7 +347,9 @@ are not part of the fingerprint.
 <summary><strong>4a. Preview a small region first</strong></summary>
 
 **Preview...** in Unmix Images unmixes one small region in memory and shows the result without
-saving anything. It works in **Current image** mode, on the one selected area annotation, or on
+saving an image. It leaves a short record (a run of kind `preview`: the image, the box, the
+reference set and its SHA-256, the settings and the relative residual), so the look that led you
+to a choice of settings is traceable. It works in **Current image** mode, on the one selected area annotation, or on
 the visible part of the viewer when nothing is selected, at most 1024 x 1024 pixels (a larger
 region is cropped about its center). When it is off, hold the pointer over it: the tooltip says
 why, for example "Preview is off: preview works on the current image; choose Current image."
@@ -393,6 +395,10 @@ switches to **Inside selected annotations** for the current image. For project i
   that could be fit;
 - `LUMIC: Relative residual` (the relative residual over the annotation, as a fraction);
 - `LUMIC: Unmixed pixels` and `LUMIC: Unresolved pixels`.
+
+Each measured annotation's metadata also names the run ID, the reference set, its SHA-256 and the
+normalization, so an exported measurement table can be traced to its run. A later run writes the
+measurements again under the same names and updates that metadata.
 
 Each annotation is read in one piece, so its bounding box x channels must stay under 1 GiB as
 32-bit values (about 2,900 x 2,900 pixels at 32 channels). A larger one is refused with a message
@@ -463,10 +469,10 @@ or the current values. Create script writes `workers: 0` (automatic, sized for w
 runs it) unless you changed the count, and `failOnWarnings: true` when the data check showed
 warnings you had not acknowledged.
 
-**Many images: one run, not one per image.** Starting Python costs about 2-3 s per run. Running
-the workflow step through **Run for project** starts one run per image; on 12 small test images
-that took 47 s, against 15 s for one `unmixProject` call (generated scripts make one call). For
-many images, use Create script or `unmixProject`.
+**Many images: one run, not one per image.** Each run starts its Python processes (fewer for small
+images: never more than the image has 512-pixel tiles). Running the workflow step through **Run
+for project** starts one run per image, so for many images Create script or one `unmixProject`
+call (generated scripts make one call) is faster.
 
 In current-image mode with **Inside selected annotations**, a selection cannot be scripted, so
 Create script writes a whole-image script and says so.
@@ -477,8 +483,10 @@ Create script writes a whole-image script and says so.
 <summary><strong>8. Look back at earlier runs</strong></summary>
 
 **Extensions > Spectral Unmixing > Run history...** opens the **Unmixing Run History** window. It
-lists every run of the project, newest first, with **Started (local)**, **Images**, **Reference
-set**, **Components**, **Normalization**, **LUMIC** and **Outcome**. **Filter** keeps runs with that text in any
+lists every run of the project, newest first, with **Started (local)**, **Run** (what the run
+did: **Unmix**, **Preview**, or a reference step such as **Measure annotations**, **Curves to
+references**, **Find candidates**, **MCR-ALS**, **Save reference set**, **FPbase download**),
+**Images**, **Reference set**, **Components**, **Normalization**, **LUMIC** and **Outcome**. **Filter** keeps runs with that text in any
 column; **Show runs for this image only** keeps runs that read or wrote the open image. Selecting
 a run shows its `run.txt`. The buttons:
 
@@ -783,6 +791,11 @@ the record (a development build, `-SNAPSHOT`, names no fixed release).
 
 Each saved reference set also records how it was made (from annotations, curves or candidates),
 the image and annotations it came from, and the LUMIC version, inside LUMIC's own file format.
+Building references leaves run records too, one per step (measuring annotations, sampling curves,
+finding candidates, MCR-ALS, saving, FPbase downloads), with the step's settings, the annotations'
+IDs and outlines, and the components it made; saving freezes a copy of the set in its run folder.
+Every component carries the ID of the run that made it (`run_id` in its provenance), so a saved
+set leads back to how each row was derived. A script build is one run that includes the save.
 
 **Absolute paths in records.** `run.json` and `run.txt` hold the project folder and each source
 image's location as full paths, which include your user name and folder layout. Before you
@@ -1005,11 +1018,6 @@ on the computer, then packages come from conda-forge (`conda.anaconda.org`) and 
 `files.pythonhosted.org`), all over HTTPS. After that, unmixing runs offline; the only other
 connection is **Download from FPbase...** (`www.fpbase.org`), which you start yourself. There is
 no supported offline installer in 0.1.0.
-
-**`[ERROR]` lines mentioning OpenSlide during a successful whole-slide run.** When the pyramid is
-written, QuPath lets each installed image reader try the extension's working file; OpenSlide
-cannot read 32-bit samples and logs an error before another reader opens the file. The run is not
-affected.
 
 **"Could not download ... from fpbase.org: ... Check the connection, or add a CSV curve
 instead."** FPbase is unreachable from this computer. Bundled and already cached curves still
