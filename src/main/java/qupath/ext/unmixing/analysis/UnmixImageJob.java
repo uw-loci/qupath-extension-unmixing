@@ -405,6 +405,8 @@ public final class UnmixImageJob {
                 int wanted = Math.max(1, record.settings.workers);
                 workers = engine.start(wanted);
                 record.settings.workers = workers;
+                // The service learns the Python versions only once a process has started.
+                fillSoftware(record);
                 log.event("Python processes: %d (wanted %d), LUMIC %s", workers, wanted, engine.lumicVersion());
             }
 
@@ -801,7 +803,8 @@ public final class UnmixImageJob {
         skippedCount++;
     }
 
-    private void fillRecordHeader(RunRecord record) {
+    /** Software versions; called again once the Python processes have started. */
+    private void fillSoftware(RunRecord record) {
         String ext = GeneralTools.getPackageVersion(UnmixImageJob.class);
         record.software.extension = ext == null ? "dev" : ext;
         record.software.lumic = engine.lumicVersion();
@@ -811,6 +814,10 @@ public final class UnmixImageJob {
         record.software.numpy = py.get("numpy");
         record.software.scipy = py.get("scipy");
         record.software.scikitLearn = py.get("scikit-learn");
+    }
+
+    private void fillRecordHeader(RunRecord record) {
+        fillSoftware(record);
         if (project != null) {
             record.project = new RunRecord.ProjectInfo();
             record.project.name = project.getName();

@@ -521,6 +521,28 @@ class UnmixImageJobTest {
     }
 
     @Test
+    void versionsLearnedWhenPythonStartsDuringTheRunAreRecorded() throws Exception {
+        // A fresh QuPath: the service knows the versions only once a process has started.
+        FakeEngine engine = new FakeEngine(refs.values()) {
+            @Override
+            public int start(int wanted) {
+                versions = Map.of("python", "3.12.16", "numpy", "2.5.5", "scipy", "1.18.1", "scikit-learn", "1.9.1");
+                return wanted;
+            }
+        };
+
+        UnmixOutcome outcome = run(opts(), engine, List.of());
+
+        RunRecord rec = RunRecord.read(UnmixingPaths.forProject(project).runJson(outcome.runId()));
+        assertEquals("3.12.16", rec.software.python);
+        assertEquals("2.5.5", rec.software.numpy);
+        assertEquals("1.18.1", rec.software.scipy);
+        assertEquals("1.9.1", rec.software.scikitLearn);
+        String txt = Files.readString(UnmixingPaths.forProject(project).runText(outcome.runId()));
+        assertTrue(txt.contains("Python 3.12.16 (numpy 2.5.5"), txt);
+    }
+
+    @Test
     void checkOfEveryImageSkipsUnmixedOutputsAsUnmixProjectDoes() throws Exception {
         ProjectImageEntry<BufferedImage> output = addImage("bands_32ch_unmixed_output.ome.tif", 32);
         output.getMetadata().put(UnmixedEntry.KEY_KIND, UnmixedEntry.VALUE_KIND);

@@ -300,18 +300,23 @@ public final class RunRecord {
         line(sb, "Status: %s", status);
         line(sb, "Started: %s   Finished: %s", startedUtc, finishedUtc == null ? "-" : finishedUtc);
         line(sb, "Started from: %s", trigger);
+        String python = software.python == null
+                ? "Python not started in this run"
+                : String.format(
+                        Locale.ROOT,
+                        "Python %s (numpy %s, scipy %s, scikit-learn %s)",
+                        software.python,
+                        software.numpy,
+                        software.scipy,
+                        software.scikitLearn);
         line(
                 sb,
-                "Software: extension %s, LUMIC %s, QuPath %s, Java %s, Python %s (numpy %s, scipy %s, "
-                        + "scikit-learn %s)",
+                "Software: extension %s, LUMIC %s, QuPath %s, Java %s, %s",
                 software.extension,
                 software.lumic,
                 software.qupath,
                 software.java,
-                software.python,
-                software.numpy,
-                software.scipy,
-                software.scikitLearn);
+                python);
         if (project != null) {
             line(sb, "Project: %s (%s)", project.name, project.path);
         }
