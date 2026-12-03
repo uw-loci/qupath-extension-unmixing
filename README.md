@@ -146,6 +146,9 @@ an image when there is not about twice the uncompressed size free.
 - [Developer guide](documentation/developer-guide.md): building, tests, the reference-file
   format, and how a LUMIC version change moves through the repository.
 - LUMIC's own documentation: https://cci-gu-sweden.github.io/lumic/
+- No reference spectra and one marker per filter channel? Egor Zindy's Mosaic-PICASSO workflow
+  for QuPath unmixes blind; the user guide compares the two under
+  [Other ways to unmix in QuPath](documentation/user-guide.md#other-ways).
 
 ## Getting help
 

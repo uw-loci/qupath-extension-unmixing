@@ -942,6 +942,57 @@ Reference Spectra tab settings). The acknowledgment of warnings is never remembe
 
 </details>
 
+<a id="other-ways"></a>
+<details>
+<summary><strong>Other ways to unmix in QuPath</strong></summary>
+
+**Mosaic-PICASSO workflow (Egor Zindy).** In the image.sc thread "Using QuPath for spectral
+unmixing" (https://forum.image.sc/t/using-qupath-for-spectral-unmixing/55376/21), Egor Zindy
+describes a QuPath workflow around Mosaic-PICASSO, with QuPath scripts (`qupath/run_mosaic.groovy`
+and `run_mosaic.py`) in his fork https://github.com/diapath/mosaic-picasso of the
+`xing-lab-pitt/mosaic-picasso` repository. It is a separate workflow; this extension does not
+include or adapt its code. In outline:
+
+1. The image, or a crop of it, is exported as OME-TIFF, with a JSON file naming the channels and
+   the crop (kept next to the source image and rewritten on each run).
+2. Python, in a conda environment you create yourself (its path and the script's path are set in
+   the Groovy script), corrects drift, subtracts a per-channel background (the 25th percentile),
+   and estimates a square channel-to-channel matrix *blind*, without reference spectra: it
+   removes crosstalk between pairs of channels step by step, choosing the amounts that minimize
+   the channels' mutual information or structural similarity, with the coefficients bounded in
+   each cycle.
+3. Back in QuPath, a new project entry applies that matrix to the original image as linear
+   combinations of its channels, computed whenever the image is viewed (QuPath's
+   `ColorTransforms` and `TransformedServerBuilder`); no unmixed pixels are written. Annotations
+   are copied, and display ranges are set from the 2nd and 98th percentiles. The matrix is
+   estimated on the preprocessed crop and applied to the raw image.
+
+The method: Mosaic-PICASSO (Cang H, Liu Y, Xing J. *Bioinformatics* 40(1):btad784, 2024,
+https://doi.org/10.1093/bioinformatics/btad784), built on PICASSO (Seo J et al. *Nature
+Communications* 13:2475, 2022, https://doi.org/10.1038/s41467-022-30168-z).
+
+| | This extension (LUMIC) | Mosaic-PICASSO workflow |
+|---|---|---|
+| Reference spectra | Needed: from annotations, curves, or found in the image (candidates + MCR-ALS) | Not needed: the matrix is estimated blind from the image |
+| Data it suits | Spectral (lambda) stacks with more channels than components | One target per channel with bleed-through between channels, such as filter-based multiplex images (for example a 5-filter scan); as many outputs as channels |
+| Constraints | Nonnegative abundances, plus a residual channel showing the misfit | Linear combination of channels; values can go below zero; no residual |
+| Output | A written pyramidal OME-TIFF per image: costs disk, does not change if the source changes later | Computed on view: no disk, recomputed every time the image is shown |
+| Python environment | Managed and locked, installed from QuPath | A conda environment and paths you set up by hand |
+| Records | Run folder with the settings, SHA-256 fingerprints, data check and a rerun script | The JSON file |
+
+**When to use which.** If you have no reference spectra and each filter channel holds one marker
+with some bleed-through from its neighbors, Mosaic-PICASSO is a reasonable choice. If you have a
+lambda stack, or references you trust (single-stained controls, known dyes), and want abundances
+that cannot go negative, a residual to judge the fit, and a record of each run, use this
+extension.
+
+**A matrix you already have.** If vendor software or a calibration gave you an unmixing matrix,
+QuPath can apply it without either tool: `ColorTransforms.createLinearCombinationChannelTransform`
+makes each output channel a weighted sum of the input channels, which is what the last step of
+the Mosaic-PICASSO workflow uses.
+
+</details>
+
 <a id="limitations"></a>
 <details>
 <summary><strong>Limitations</strong></summary>
