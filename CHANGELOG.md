@@ -31,7 +31,8 @@ First release. All unmixing, reference refinement and candidate search is done b
   skipped with the reason, warnings need an acknowledgment, unmixed outputs are never unmixed
   again, and saturation is checked on a sample of up to about 4 million pixels.
 - Preview: one region of at most 1024 x 1024 pixels unmixed in memory, one panel per component
-  plus the residual. Nothing is saved.
+  plus the residual, shown over the 0.5-99.5 percentile range by default (2-98 % and minimum to
+  maximum available) so a few saturated pixels do not hide the rest. Nothing is saved.
 - Progress window with Cancel (stops the run and removes partial files).
 - Create script: one script that checks and unmixes the same images with the same settings.
   Each unmixing also adds a runnable step to the source image's Workflow history.

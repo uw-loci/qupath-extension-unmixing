@@ -11,6 +11,8 @@ package qupath.ext.unmixing.ui;
 
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -21,6 +23,7 @@ import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
+import javafx.scene.control.ChoiceBox;
 import javafx.scene.control.Label;
 import javafx.scene.control.ProgressBar;
 import javafx.scene.control.RadioButton;
@@ -73,6 +76,10 @@ public final class UnmixPreviewWindow {
     private final Label status = new Label();
     private final ProgressBar progress = new ProgressBar(0);
     private final FlowPane panels = new FlowPane(10, 10);
+    /** Contrast choices and the fraction each cuts off at each end; the first is the default. */
+    static final Map<String, Double> SCALINGS = scalings();
+
+    private final ChoiceBox<String> scaling = new ChoiceBox<>();
     private final RadioButton ownRange = new RadioButton("Each panel its own range");
     private final RadioButton sameRange = new RadioButton("Same range for all components");
     private final Label pointer = new Label(" ");
@@ -84,8 +91,31 @@ public final class UnmixPreviewWindow {
     private String references;
     private Map<String, Object> options;
     private UnmixPreview.Result result;
+    private Map<String, Ranges> ranges = Map.of();
     private volatile Thread worker;
     private volatile AtomicBoolean canceled = new AtomicBoolean();
+
+    /**
+     * Display ranges of one preview for one contrast choice.
+     *
+     * @param own {low, high} of each band alone (components, then the residual)
+     * @param shared {low, high} of all components pooled
+     */
+    record Ranges(float[][] own, float[] shared) {
+
+        static Ranges of(UnmixPreview.Result r, double clip) {
+            int nb = r.names().size();
+            float[][] own = new float[nb][];
+            int[] components = new int[nb - 1];
+            for (int b = 0; b < nb; b++) {
+                own[b] = r.displayRange(clip, b);
+                if (b < nb - 1) {
+                    components[b] = b;
+                }
+            }
+            return new Ranges(own, r.displayRange(clip, components));
+        }
+    }
 
     /** A preview area: a box in image pixels and the annotation it came from (or null). */
     public record Area(ImageRegion box, PathObject annotation) {}
@@ -160,19 +190,20 @@ public final class UnmixPreviewWindow {
         sameRange.setToggleGroup(g);
         ownRange.setSelected(true);
         g.selectedToggleProperty().addListener((v, o, n) -> showPanels());
+        scaling.getItems().setAll(SCALINGS.keySet());
+        scaling.setValue(scaling.getItems().get(0));
+        scaling.setTooltip(new Tooltip("How values are scaled to gray. A percentile range ignores the darkest"
+                + " and brightest pixels (0.5 % or 2 % at each end), so a few very bright pixels, for"
+                + " example saturated ones, do not turn the rest of a panel black. Display only:"
+                + " values, saved images and run records do not change."));
+        scaling.setAccessibleText("Contrast");
+        scaling.valueProperty().addListener((v, o, n) -> showPanels());
         ScrollPane scroll = new ScrollPane(panels);
         scroll.setFitToWidth(true);
         VBox.setVgrow(scroll, Priority.ALWAYS);
         pointer.setTooltip(new Tooltip("Values under the pointer, in image pixel coordinates."));
         summary.setWrapText(true);
-        VBox center = new VBox(
-                8,
-                header,
-                new HBox(8, status, progress),
-                scroll,
-                new HBox(12, new Label("Contrast:"), ownRange, sameRange),
-                pointer,
-                summary);
+        VBox center = new VBox(8, header, new HBox(8, status, progress), scroll, contrastRow(), pointer, summary);
         center.setPadding(new Insets(10));
 
         Label credit = new Label("Computed by LUMIC " + LumicCredits.LUMIC_VERSION + ".");
@@ -201,11 +232,26 @@ public final class UnmixPreviewWindow {
         stage.setOnHidden(e -> stop());
     }
 
+    private static Map<String, Double> scalings() {
+        Map<String, Double> m = new LinkedHashMap<>();
+        m.put("Percentile 0.5 to 99.5", UnmixPreview.DEFAULT_CLIP);
+        m.put("Percentile 2 to 98", 0.02);
+        m.put("Minimum to maximum", 0.0);
+        return Collections.unmodifiableMap(m);
+    }
+
+    private HBox contrastRow() {
+        HBox row = new HBox(12, new Label("Contrast:"), scaling, ownRange, sameRange);
+        row.setAlignment(Pos.CENTER_LEFT);
+        return row;
+    }
+
     private void compute(Area area) {
         stop();
         AtomicBoolean flag = new AtomicBoolean();
         canceled = flag;
         result = null;
+        ranges = Map.of();
         panels.getChildren().clear();
         pointer.setText(" ");
         summary.setText("");
@@ -233,9 +279,11 @@ public final class UnmixPreviewWindow {
                                         progress.setProgress(done / (double) total);
                                     }
                                 }));
+                        Map<String, Ranges> rs = new LinkedHashMap<>();
+                        SCALINGS.forEach((name, clip) -> rs.put(name, Ranges.of(r, clip)));
                         Platform.runLater(() -> {
                             if (!flag.get()) {
-                                show(r);
+                                show(r, rs);
                             }
                         });
                     } catch (CancellationException e) {
@@ -277,8 +325,9 @@ public final class UnmixPreviewWindow {
         again.setDisable(false);
     }
 
-    private void show(UnmixPreview.Result r) {
+    private void show(UnmixPreview.Result r, Map<String, Ranges> rs) {
         result = r;
+        ranges = rs;
         header.setText(r.header());
         status.setText("");
         var s = r.stats();
@@ -297,17 +346,14 @@ public final class UnmixPreviewWindow {
             return;
         }
         int nb = r.names().size();
-        float sharedMin = Float.POSITIVE_INFINITY;
-        float sharedMax = Float.NEGATIVE_INFINITY;
-        for (int b = 0; b < nb - 1; b++) {
-            float[] mm = r.range(b);
-            sharedMin = Math.min(sharedMin, mm[0]);
-            sharedMax = Math.max(sharedMax, mm[1]);
+        Ranges chosen = ranges.get(scaling.getValue());
+        if (chosen == null) {
+            return;
         }
         List<VBox> boxes = new ArrayList<>();
         for (int b = 0; b < nb; b++) {
             boolean component = b < nb - 1;
-            float[] mm = sameRange.isSelected() && component ? new float[] {sharedMin, sharedMax} : r.range(b);
+            float[] mm = sameRange.isSelected() && component ? chosen.shared() : chosen.own()[b];
             ImageView view = new ImageView(render(r, b, mm[0], mm[1]));
             view.setPreserveRatio(true);
             view.setSmooth(false);

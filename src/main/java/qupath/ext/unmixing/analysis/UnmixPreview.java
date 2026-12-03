@@ -14,6 +14,7 @@ import java.awt.image.BufferedImage;
 import java.awt.image.Raster;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CancellationException;
@@ -67,17 +68,21 @@ public final class UnmixPreview {
             return bands[b][py * width() + px];
         }
 
-        /** @return {min, max} of band {@code b}, ignoring NaN; {0, 0} when every value is NaN */
-        public float[] range(int b) {
-            float min = Float.POSITIVE_INFINITY;
-            float max = Float.NEGATIVE_INFINITY;
-            for (float v : bands[b]) {
-                if (!Float.isNaN(v)) {
-                    min = Math.min(min, v);
-                    max = Math.max(max, v);
-                }
+        /**
+         * The display range of one or more bands taken together, for scaling panels to gray.
+         * Display only: it never changes a computed value.
+         *
+         * @param clip fraction of the values cut off at each end (0 = min to max, 0.005 = the
+         *     0.5th to the 99.5th percentile)
+         * @param band band indices pooled into one range
+         * @return {low, high}, ignoring NaN; {0, 0} when every value is NaN
+         */
+        public float[] displayRange(double clip, int... band) {
+            float[][] values = new float[band.length][];
+            for (int i = 0; i < band.length; i++) {
+                values[i] = bands[band[i]];
             }
-            return min > max ? new float[] {0, 0} : new float[] {min, max};
+            return UnmixPreview.displayRange(clip, values);
         }
 
         /** @return the 02a header line */
@@ -97,6 +102,41 @@ public final class UnmixPreview {
     }
 
     private UnmixPreview() {}
+
+    /** Fraction cut off at each end by the default percentile contrast (0.5 % to 99.5 %). */
+    public static final double DEFAULT_CLIP = 0.005;
+
+    /**
+     * The display range of the pooled values, ignoring NaN.
+     *
+     * @param clip fraction cut off at each end, 0 to below 0.5 (0 = min to max)
+     * @return {low, high}; {0, 0} when every value is NaN
+     */
+    public static float[] displayRange(double clip, float[]... values) {
+        if (!(clip >= 0 && clip < 0.5)) {
+            throw new IllegalArgumentException("clip must be at least 0 and below 0.5, not " + clip);
+        }
+        int n = 0;
+        for (float[] a : values) {
+            n += a.length;
+        }
+        float[] all = new float[n];
+        int k = 0;
+        for (float[] a : values) {
+            for (float v : a) {
+                if (!Float.isNaN(v)) {
+                    all[k++] = v;
+                }
+            }
+        }
+        if (k == 0) {
+            return new float[] {0, 0};
+        }
+        Arrays.sort(all, 0, k);
+        int lo = (int) Math.floor(clip * (k - 1));
+        int hi = (int) Math.ceil((1 - clip) * (k - 1));
+        return new float[] {all[lo], all[Math.max(lo, hi)]};
+    }
 
     /**
      * The box for one area annotation: its bounds clipped to the image, cropped about its center

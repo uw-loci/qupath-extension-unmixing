@@ -176,9 +176,38 @@ class UnmixPreviewTest {
                 "refs",
                 "L1",
                 "region");
-        assertArrayEquals(new float[] {3f, 3f}, p.range(0));
-        assertArrayEquals(new float[] {0f, 0f}, p.range(1));
+        assertArrayEquals(new float[] {3f, 3f}, p.displayRange(0, 0));
+        assertArrayEquals(new float[] {0f, 0f}, p.displayRange(0, 1));
+        assertArrayEquals(new float[] {3f, 3f}, p.displayRange(UnmixPreview.DEFAULT_CLIP, 0));
         assertEquals("Preview of img.tif, region 2 x 1 at (5, 6), refs, L1. Not saved.", p.header());
         assertTrue(p.header().endsWith("Not saved."));
+    }
+
+    @Test
+    void percentileRangeIgnoresAFewSaturatedPixels() {
+        // 1000 values 0..999 plus 4 saturated pixels (0.4 %) and NaN: the 0.5 % clip skips the
+        // saturated ones, so the panel is scaled to the real signal, not to 65535.
+        float[] a = new float[1010];
+        for (int i = 0; i < 1000; i++) {
+            a[i] = i;
+        }
+        for (int i = 1000; i < 1004; i++) {
+            a[i] = 65535f;
+        }
+        for (int i = 1004; i < a.length; i++) {
+            a[i] = Float.NaN;
+        }
+        float[] r = UnmixPreview.displayRange(UnmixPreview.DEFAULT_CLIP, a);
+        assertEquals(5f, r[0], 1f, "low end: 0.5th percentile of 1004 values");
+        assertEquals(998f, r[1], 2f, "high end: below the saturated pixels");
+        assertArrayEquals(new float[] {0f, 65535f}, UnmixPreview.displayRange(0, a), "clip 0 is min to max");
+    }
+
+    @Test
+    void pooledRangeCoversEveryBandGiven() {
+        float[] a = {1f, 2f, 3f};
+        float[] b = {10f, 20f, Float.NaN};
+        assertArrayEquals(new float[] {1f, 20f}, UnmixPreview.displayRange(0, a, b));
+        assertArrayEquals(new float[] {0f, 0f}, UnmixPreview.displayRange(0.005, new float[] {Float.NaN}));
     }
 }

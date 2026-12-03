@@ -294,10 +294,16 @@ why, for example "Preview is off: preview works on the current image; choose Cur
 ![Unmixing Preview of three test bands: pure EGFP, pure mCherry and a mixture. Each pure band is bright only in its own panel, the mixed band shows in both, and the bottom line reads "Unresolved pixels: 0. Residual / signal over the region: 0.01 %"](images/Docs_Preview_SameRange.png)
 
 *The **Unmixing Preview** window in QuPath 0.7 on Linux, on a synthetic test image with three
-bands (pure EGFP, pure mCherry, a mixture), contrast **Same range for all components**.*
+bands (pure EGFP, pure mCherry, a mixture), contrast **Percentile 0.5 to 99.5** and **Same range
+for all components**.*
 
-Each component and the residual get a grayscale panel with its value range. **Contrast:** **Each
-panel its own range** or **Same range for all components** (the residual always keeps its own).
+Each component and the residual get a grayscale panel with the value range it is shown over.
+**Contrast** sets how values are scaled to gray. **Percentile 0.5 to 99.5** (the default) ignores
+the darkest and brightest 0.5 % of pixels, so a few saturated pixels do not turn the rest of a
+panel black; **Percentile 2 to 98** ignores more, for regions where saturation covers more than a
+few pixels; **Minimum to maximum** uses the full range. Next to it, choose **Each panel its own
+range** or **Same range for all components** (the residual always keeps its own). Contrast changes
+only the display: the values under the pointer, saved images and run records are not affected.
 Values under the pointer are shown in image pixel coordinates. The bottom line gives the number of
 unresolved pixels and "Residual / signal over the region" (the [relative residual](#concepts), as
 a percentage). **Preview again** reruns on the current selection; **Close** stops a preview that
