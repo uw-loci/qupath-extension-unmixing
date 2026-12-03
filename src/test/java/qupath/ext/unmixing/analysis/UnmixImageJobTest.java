@@ -426,6 +426,34 @@ class UnmixImageJobTest {
         assertEquals("E3", rec.preflight.get(0).get("code"));
     }
 
+    @Test
+    void imagesWhoseNamesShareTheirStartGetTheirOwnOutputFiles() throws Exception {
+        String prefix = "S26-001234_A1_LuCa_Panel7_PhenoImagerHT_Batch03_2026-11-14_Run2_";
+        ProjectImageEntry<BufferedImage> a = addImage(prefix + "[13860,52919]_component_data.tif", 32);
+        ProjectImageEntry<BufferedImage> b = addImage(prefix + "[17572,60173]_component_data.tif", 32);
+        ProjectImageEntry<BufferedImage> c = addImage("same name.tif", 32);
+        ProjectImageEntry<BufferedImage> d = addImage("same name 2.tif", 32);
+        d.setImageName("same name.tif");
+
+        BatchOutcome batch = UnmixingScripts.createJob(
+                        project,
+                        List.of(a, b, c, d).stream()
+                                .map(e -> new UnmixImageJob.Target(e, null, null))
+                                .toList(),
+                        refsName,
+                        opts(),
+                        new FakeEngine(refs.values()))
+                .run();
+
+        assertEquals(RunRecord.STATUS_COMPLETE, batch.status(), batch.toString());
+        List<String> files =
+                batch.images().stream().map(UnmixOutcome::outputFile).toList();
+        assertEquals(4, new java.util.HashSet<>(files).size(), "two images wrote one file: " + files);
+        for (String f : files) {
+            assertTrue(Files.isRegularFile(Path.of(f)), f);
+        }
+    }
+
     /** Adds an image written from the bands server with {@code channels} channels. */
     private ProjectImageEntry<BufferedImage> addImage(String name, int channels) throws Exception {
         Path file = tmp.resolve("images/" + name);

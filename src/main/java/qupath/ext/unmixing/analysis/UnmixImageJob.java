@@ -208,6 +208,8 @@ public final class UnmixImageJob {
     private volatile int failedCount;
     private volatile int skippedCount;
     private final List<UnmixedImageServer> servers = new ArrayList<>(); // guarded by itself
+    /** Output files chosen in this run, so two images never write one file. */
+    private final Set<Path> outputFiles = new java.util.HashSet<>();
 
     /**
      * @param project the project, or null for one image opened outside a project
@@ -537,7 +539,7 @@ public final class UnmixImageJob {
         Path level0 = temp.resolve("level0_" + imageIndex + ".ome.tif");
         Files.createDirectories(temp);
         String outName = settings.outputName(t.name(), refsName, LocalDate.now().toString());
-        Path finalFile = paths.outputImage(t.name(), refsName, runId);
+        Path finalFile = paths.uniqueOutputImage(t.name(), refsName, runId, outputFiles);
 
         // Pass 1: level 0 only, interleaved, so the writer asks for each tile once.
         step = Step.UNMIXING;

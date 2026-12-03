@@ -11,6 +11,7 @@ package qupath.ext.unmixing.run;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -73,9 +74,35 @@ class UnmixingPathsTest {
         assertEquals(60, UnmixingPaths.sanitize("x".repeat(100), 60, "x").length());
         String id = "20261201-142233-3fa9c1";
         Path out = UnmixingPaths.forFolder(tmp).outputImage("y".repeat(200), "z".repeat(200), id);
+        String name = out.getFileName().toString();
+        assertTrue(name.matches("y{51}~[0-9a-f]{8}__z{30}__" + id + "\\.ome\\.tif"), name);
+        // Names that differ only past the cut give different files; short names are kept whole.
+        Path a = UnmixingPaths.forFolder(tmp).outputImage("x".repeat(70) + "a", "r", id);
+        Path b = UnmixingPaths.forFolder(tmp).outputImage("x".repeat(70) + "b", "r", id);
+        assertNotEquals(a, b);
         assertEquals(
-                "y".repeat(60) + "__" + "z".repeat(30) + "__" + id + ".ome.tif",
-                out.getFileName().toString());
+                "slide 1.czi__r__" + id + ".ome.tif",
+                UnmixingPaths.forFolder(tmp)
+                        .outputImage("slide 1.czi", "r", id)
+                        .getFileName()
+                        .toString());
+    }
+
+    @Test
+    void uniqueOutputNamesAddACounterForTakenOrExistingFiles() throws IOException {
+        String id = "20261201-142233-3fa9c1";
+        UnmixingPaths p = UnmixingPaths.forFolder(tmp);
+        java.util.Set<Path> taken = new java.util.HashSet<>();
+        Path first = p.uniqueOutputImage("same.tif", "r", id, taken);
+        Path second = p.uniqueOutputImage("same.tif", "r", id, taken);
+        assertEquals("same.tif__r__" + id + "-2.ome.tif", second.getFileName().toString());
+        Files.createDirectories(first.getParent());
+        Files.writeString(first.resolveSibling("other.tif__r__" + id + ".ome.tif"), "x");
+        assertEquals(
+                "other.tif__r__" + id + "-2.ome.tif",
+                p.uniqueOutputImage("other.tif", "r", id, new java.util.HashSet<>())
+                        .getFileName()
+                        .toString());
     }
 
     @Test

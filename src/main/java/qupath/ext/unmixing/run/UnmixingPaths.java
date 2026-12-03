@@ -94,10 +94,51 @@ public final class UnmixingPaths {
         return root.resolve("images");
     }
 
-    /** @return {@code images/<src>__<refs>__<runId>.ome.tif}, each part made safe and capped */
+    /**
+     * {@code images/<src>__<refs>__<runId>.ome.tif}, each part made safe and capped. A source name
+     * longer than {@link #MAX_SOURCE_PART} keeps its start and ends in {@code ~} plus 8 hex digits
+     * of its SHA-256, so names that differ only past the cut still give different files.
+     */
     public Path outputImage(String sourceName, String referencesName, String runId) {
-        return images().resolve(sanitize(sourceName, MAX_SOURCE_PART, "image") + "__"
-                + sanitize(referencesName, MAX_REFS_PART, "references") + "__" + runId + ".ome.tif");
+        return images().resolve(sourcePart(sourceName) + "__" + sanitize(referencesName, MAX_REFS_PART, "references")
+                + "__" + runId + ".ome.tif");
+    }
+
+    /**
+     * {@link #outputImage} made unique: when that file exists or is in {@code taken}, {@code -2},
+     * {@code -3}, ... is added before {@code .ome.tif}. The path returned is added to {@code taken}.
+     *
+     * @param taken output files already chosen in this run
+     */
+    public Path uniqueOutputImage(String sourceName, String referencesName, String runId, Set<Path> taken) {
+        Path first = outputImage(sourceName, referencesName, runId);
+        String stem = first.getFileName().toString().replaceFirst("\\.ome\\.tif$", "");
+        Path p = first;
+        for (int n = 2; taken.contains(p.toAbsolutePath().normalize()) || Files.exists(p); n++) {
+            p = first.resolveSibling(stem + "-" + n + ".ome.tif");
+        }
+        taken.add(p.toAbsolutePath().normalize());
+        return p;
+    }
+
+    private static String sourcePart(String sourceName) {
+        String whole = sanitize(sourceName, Integer.MAX_VALUE, "image");
+        if (whole.length() <= MAX_SOURCE_PART) {
+            return whole;
+        }
+        String hash = sha256Hex(sourceName == null ? "" : sourceName).substring(0, 8);
+        String start = sanitize(sourceName, MAX_SOURCE_PART - 9, "image");
+        return start + "~" + hash;
+    }
+
+    private static String sha256Hex(String text) {
+        try {
+            return java.util.HexFormat.of()
+                    .formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                            .digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     public Path runs() {
