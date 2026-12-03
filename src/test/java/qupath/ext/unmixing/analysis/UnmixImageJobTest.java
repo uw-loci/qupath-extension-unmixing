@@ -840,6 +840,49 @@ class UnmixImageJobTest {
     }
 
     @Test
+    void aPreviewIsLoggedInTheProjectWithoutWritingAnImage() throws Exception {
+        UnmixingScripts.preview(
+                project,
+                imageData,
+                refsName,
+                opts("normalization", "none"),
+                qupath.lib.regions.ImageRegion.createInstance(0, 0, 200, 100, 0, 0),
+                null,
+                null,
+                null,
+                new FakeEngine(refs.values()));
+
+        UnmixingPaths paths = UnmixingPaths.forProject(project);
+        List<String[]> index = RunLog.readIndex(paths);
+        assertEquals(1, index.size(), "no log row for the preview");
+        assertEquals(RunRecord.KIND_PREVIEW, index.get(0)[1]);
+        RunRecord rec = RunRecord.read(paths.runJson(index.get(0)[0]));
+        assertEquals("bands_32ch.ome.tif", rec.build.imageName);
+        assertEquals("none", rec.options.get("normalization"));
+        assertEquals(refs.sha256(), rec.references.sha256);
+        assertTrue(rec.build.result.startsWith("relative residual"), rec.build.result);
+        try (var files = Files.list(paths.images())) {
+            assertEquals(0, files.count(), "the preview wrote an image");
+        }
+    }
+
+    @Test
+    void measuredAnnotationsNameTheRunInTheirMetadata() throws Exception {
+        PathObject a =
+                imageData.getHierarchy().getAnnotationObjects().iterator().next();
+
+        UnmixOutcome o = run(
+                opts("output", "measurements", "region", "annotations", "normalization", "L2"),
+                new FakeEngine(refs.values()),
+                List.of(a));
+
+        assertTrue(o.isComplete(), o.toString());
+        assertEquals(o.runId(), a.getMetadata().get(UnmixedEntry.KEY_RUN));
+        assertEquals(refs.sha256(), a.getMetadata().get(UnmixedEntry.KEY_REFERENCES_SHA));
+        assertEquals("L2", a.getMetadata().get(UnmixedEntry.KEY_NORMALIZATION));
+    }
+
+    @Test
     void checkOfEveryImageSkipsUnmixedOutputsAsUnmixProjectDoes() throws Exception {
         ProjectImageEntry<BufferedImage> output = addImage("bands_32ch_unmixed_output.ome.tif", 32);
         output.getMetadata().put(UnmixedEntry.KEY_KIND, UnmixedEntry.VALUE_KIND);
@@ -1030,7 +1073,11 @@ class UnmixImageJobTest {
 
         @Override
         public UnmixResult measure(ImageData<BufferedImage> d, PathObject a, ReferenceSet r, String norm) {
-            throw new UnsupportedOperationException();
+            UnmixResult res = new UnmixResult(List.of("EGFP", "mCherry"), List.of(1.0, 2.0), 100, 0, 0.01, "test");
+            try (var ml = a.getMeasurementList()) {
+                res.measurements().forEach(ml::put);
+            }
+            return res;
         }
 
         @Override

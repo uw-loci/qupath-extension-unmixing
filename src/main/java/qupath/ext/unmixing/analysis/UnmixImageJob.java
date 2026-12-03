@@ -715,7 +715,12 @@ public final class UnmixImageJob {
         for (PathObject a : region) {
             checkCanceled();
             UnmixResult r = engine.measure(data, a, refs, settings.normalization());
-            log.event("Measured %s: %s", a.getDisplayedName(), r.measurements());
+            // The measurements' names say nothing about the run; the annotation's metadata does.
+            a.getMetadata().put(UnmixedEntry.KEY_RUN, runId);
+            a.getMetadata().put(UnmixedEntry.KEY_REFERENCE_SET, refsName);
+            a.getMetadata().put(UnmixedEntry.KEY_REFERENCES_SHA, refs.sha256());
+            a.getMetadata().put(UnmixedEntry.KEY_NORMALIZATION, settings.normalization());
+            log.event("Measured annotation %s: %s", a.getID(), r.measurements());
             result.solvedPixels += r.pixels() - r.unresolvedPixels();
             result.nanPixels += r.unresolvedPixels();
             done++;

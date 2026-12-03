@@ -37,6 +37,7 @@ import qupath.ext.unmixing.check.ImageFacts;
 import qupath.ext.unmixing.check.Preflight;
 import qupath.ext.unmixing.check.PreflightReport;
 import qupath.ext.unmixing.refs.ReferenceBuilders;
+import qupath.ext.unmixing.refs.ReferenceRuns;
 import qupath.ext.unmixing.refs.ScriptRunner;
 import qupath.ext.unmixing.run.RunRecord;
 import qupath.ext.unmixing.run.UnmixingPaths;
@@ -401,7 +402,8 @@ public final class UnmixingScripts {
 
     /**
      * Unmixes one region of at most 1024 x 1024 pixels in memory and returns the abundances and
-     * residual (Preview). Nothing is written to the project or to disk.
+     * residual (Preview). No image is written; the project's run log gets a {@code preview} row
+     * (image, region, reference set, settings, relative residual).
      *
      * @param project the project the reference name is resolved in
      * @param options as for {@link #unmixImage} (normalization, residual, nanPolicy; the rest is ignored)
@@ -434,6 +436,25 @@ public final class UnmixingScripts {
             BooleanSupplier canceled,
             BiConsumer<Integer, Integer> progress)
             throws IOException {
+        return preview(project, imageData, references, options, box, annotation, canceled, progress, null);
+    }
+
+    /**
+     * {@link #preview} on a given engine.
+     *
+     * @param engine where tiles are solved; null for the Python processes
+     */
+    public static UnmixPreview.Result preview(
+            Project<BufferedImage> project,
+            ImageData<BufferedImage> imageData,
+            String references,
+            Map<String, ?> options,
+            ImageRegion box,
+            PathObject annotation,
+            BooleanSupplier canceled,
+            BiConsumer<Integer, Integer> progress,
+            UnmixImageJob.Engine engine)
+            throws IOException {
         UnmixingSettings settings = UnmixingSettings.fromOptions(options);
         Path refsPath = UnmixingPaths.forProject(project).resolveReferences(references);
         ReferenceSet refs = ReferenceSet.read(refsPath);
@@ -453,19 +474,53 @@ public final class UnmixingScripts {
         String name =
                 entry != null ? entry.getImageName() : server.getMetadata().getName();
         String regionText = roi != null ? "annotation " + annotation.getDisplayedName() + "," : "region";
-        PoolEngine engine = new PoolEngine(ApposeUnmixingService.getInstance(), null);
-        engine.start(1);
-        return UnmixPreview.compute(
-                server,
-                name,
-                refs,
-                settings,
-                region,
-                roi == null ? null : roi.getShape(),
-                regionText,
-                engine.unmixer(refs.values(), settings),
-                canceled,
-                progress);
+        ImageRegion area = region;
+        Map<String, Object> recorded = new LinkedHashMap<>();
+        recorded.put("normalization", settings.normalization());
+        recorded.put("residual", settings.residual());
+        recorded.put("nanPolicy", settings.nanPolicy());
+        recorded.put("references", references);
+        return ReferenceRuns.record(project, RunRecord.KIND_PREVIEW, settings.trigger(), recorded, run -> {
+            run.record().setReferences(refs, UnmixingPaths.forProject(project));
+            run.build().imageName = name;
+            run.build().imageEntryId = entry == null ? null : entry.getID();
+            var uris = server.getURIs();
+            run.build().imageUri =
+                    uris.isEmpty() ? null : uris.iterator().next().toString();
+            run.build().z = area.getZ();
+            run.build().t = area.getT();
+            if (annotation != null) {
+                ReferenceRuns.regions(run, List.of(annotation));
+            }
+            run.build().sample = String.format(
+                    java.util.Locale.ROOT,
+                    "box x %d y %d, %d x %d pixels (nothing written)",
+                    area.getX(),
+                    area.getY(),
+                    area.getWidth(),
+                    area.getHeight());
+            UnmixImageJob.Engine solver =
+                    engine != null ? engine : new PoolEngine(ApposeUnmixingService.getInstance(), null);
+            solver.start(1);
+            UnmixPreview.Result r = UnmixPreview.compute(
+                    server,
+                    name,
+                    refs,
+                    settings,
+                    area,
+                    roi == null ? null : roi.getShape(),
+                    regionText,
+                    solver.unmixer(refs.values(), settings),
+                    canceled,
+                    progress);
+            double rel = r.stats().relativeResidual();
+            run.build().result = String.format(
+                    java.util.Locale.ROOT,
+                    "relative residual %s, %d unresolved pixels",
+                    Double.isFinite(rel) ? String.format(java.util.Locale.ROOT, "%.4g", rel) : "n/a",
+                    r.stats().nanPixels());
+            return r;
+        });
     }
 
     /** @return the image's entry in the project */

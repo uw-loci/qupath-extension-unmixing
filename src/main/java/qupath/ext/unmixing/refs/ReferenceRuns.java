@@ -141,7 +141,8 @@ public final class ReferenceRuns {
     }
 
     /**
-     * Runs a step under a new run record. The record is written whatever happens: complete,
+     * Runs a step under a new run record (reference builds, and Preview, which writes no image
+     * but is logged). The record is written whatever happens: complete,
      * canceled (a {@link CancellationException}) or failed (the exception, which is rethrown).
      *
      * @param project the project; required
@@ -391,7 +392,8 @@ public final class ReferenceRuns {
         }
     }
 
-    static void regions(Run run, Collection<PathObject> annotations) {
+    /** Records the annotations a step read: ID, plane and geometry (names left out). */
+    public static void regions(Run run, Collection<PathObject> annotations) {
         List<RunRecord.Shape> shapes = new ArrayList<>();
         List<String> classes = new ArrayList<>();
         for (PathObject a : annotations == null ? List.<PathObject>of() : annotations) {
