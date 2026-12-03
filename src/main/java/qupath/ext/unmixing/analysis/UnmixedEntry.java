@@ -159,7 +159,7 @@ public final class UnmixedEntry {
         }
         ImageServer<BufferedImage> server;
         try {
-            server = ImageServers.buildServer(file.toUri());
+            server = openWritten(file);
         } catch (Exception e) {
             throw new IOException("Cannot open the written image " + file + ": " + e.getMessage(), e);
         }
@@ -200,6 +200,21 @@ public final class UnmixedEntry {
                     entry, existing != null, superseded, copied, decision, existing != null ? existing : latest);
         } finally {
             closeQuietly(server);
+        }
+    }
+
+    /**
+     * Opens an OME-TIFF this extension wrote, with Bio-Formats only. Letting QuPath try every
+     * reader makes OpenSlide log errors on 32-bit float files ("can not handle images with 32-bit
+     * samples") although Bio-Formats then opens them.
+     */
+    public static ImageServer<BufferedImage> openWritten(Path file) throws IOException {
+        try {
+            return ImageServers.buildServer(file.toUri(), "--classname", "BioFormatsServerBuilder");
+        } catch (IOException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IOException(e.getMessage(), e);
         }
     }
 

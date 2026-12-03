@@ -830,6 +830,16 @@ class UnmixImageJobTest {
     }
 
     @Test
+    void noMoreProcessesStartThanTheImageHasTiles() throws Exception {
+        FakeEngine engine = new FakeEngine(refs.values());
+
+        run(opts("workers", 8), engine, List.of());
+
+        // 600 x 530 at 512: 4 tiles.
+        assertEquals(4, engine.wanted);
+    }
+
+    @Test
     void checkOfEveryImageSkipsUnmixedOutputsAsUnmixProjectDoes() throws Exception {
         ProjectImageEntry<BufferedImage> output = addImage("bands_32ch_unmixed_output.ome.tif", 32);
         output.getMetadata().put(UnmixedEntry.KEY_KIND, UnmixedEntry.VALUE_KIND);
@@ -949,8 +959,11 @@ class UnmixImageJobTest {
             this.basis = basis;
         }
 
+        volatile int wanted;
+
         @Override
         public int start(int wanted) {
+            this.wanted = wanted;
             return wanted;
         }
 

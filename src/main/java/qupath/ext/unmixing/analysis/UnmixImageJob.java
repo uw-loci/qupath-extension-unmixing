@@ -44,7 +44,6 @@ import qupath.ext.unmixing.spectra.ReferenceSet;
 import qupath.lib.common.GeneralTools;
 import qupath.lib.images.ImageData;
 import qupath.lib.images.servers.ImageServer;
-import qupath.lib.images.servers.ImageServers;
 import qupath.lib.images.writers.ome.OMEPyramidWriter;
 import qupath.lib.objects.PathObject;
 import qupath.lib.plugins.workflow.DefaultScriptableWorkflowStep;
@@ -381,6 +380,7 @@ public final class UnmixImageJob {
             List<RunRecord.ImageResult> results = new ArrayList<>();
             List<ImageFacts> facts = new ArrayList<>();
             List<Boolean> isOutput = new ArrayList<>();
+            long[] tiles = new long[targets.size()];
             for (Target t : targets) {
                 RunRecord.ImageResult r = new RunRecord.ImageResult();
                 r.sourceName = t.name();
@@ -393,6 +393,9 @@ public final class UnmixImageJob {
                     ImageFacts f = readFacts(t);
                     fillImage(r, f, t);
                     facts.add(f);
+                    long across = (f.width() + UnmixingSettings.TILE_SIZE - 1) / UnmixingSettings.TILE_SIZE;
+                    long down = (f.height() + UnmixingSettings.TILE_SIZE - 1) / UnmixingSettings.TILE_SIZE;
+                    tiles[results.size() - 1] = across * down * f.planes(settings.planes());
                 }
             }
             report = Preflight.check(facts, refs, new Preflight.Options(settings.planes(), paths.freeBytes(), paths));
@@ -431,7 +434,15 @@ public final class UnmixImageJob {
 
             if (!toRun.isEmpty()) {
                 step = Step.STARTING;
-                int wanted = Math.max(1, record.settings.workers);
+                // No more processes than one image's tiles (images run one after another), and
+                // one for measurements (one region at a time).
+                long mostTiles = 1;
+                for (int i : toRun) {
+                    mostTiles = Math.max(mostTiles, tiles[i]);
+                }
+                int wanted = "measurements".equals(settings.output())
+                        ? 1
+                        : (int) Math.max(1, Math.min(record.settings.workers, mostTiles));
                 workers = engine.start(wanted);
                 record.settings.workers = workers;
                 // The service learns the Python versions only once a process has started.
@@ -622,9 +633,9 @@ public final class UnmixImageJob {
         outputFile = finalFile;
         Files.createDirectories(finalFile.getParent());
         long t1 = System.nanoTime();
-        interruptible = true;
-        try (ImageServer<BufferedImage> level0Server = ImageServers.buildServer(level0.toUri())) {
-            new OMEPyramidWriter.Builder(level0Server)
+        // Not interrupted on cancel: reads turn to zeros (StopOnCancelServer) and the writer ends.
+        try (ImageServer<BufferedImage> level0Server = UnmixedEntry.openWritten(level0)) {
+            new OMEPyramidWriter.Builder(new StopOnCancelServer(level0Server, () -> canceled))
                     .dyadicDownsampling()
                     .tileSize(UnmixingSettings.TILE_SIZE)
                     .channelsInterleaved()
@@ -639,8 +650,6 @@ public final class UnmixImageJob {
                 throw new CanceledException();
             }
             throw e instanceof IOException io ? io : new IOException(e);
-        } finally {
-            interruptible = false;
         }
         checkCanceled();
         deleteQuietly(temp);
@@ -962,7 +971,7 @@ public final class UnmixImageJob {
                     : uris.iterator().next().toString();
         } else {
             try {
-                var uris = t.entry().getUris();
+                var uris = t.entry().getURIs();
                 r.sourceUri = uris.isEmpty() ? null : uris.iterator().next().toString();
             } catch (IOException e) {
                 r.sourceUri = null;
