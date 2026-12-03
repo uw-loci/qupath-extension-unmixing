@@ -30,6 +30,83 @@ class ReferenceBuildersTest {
     @TempDir
     Path dir;
 
+    /** library_references.py stand-in for two curves on 32 channels; save_references as CopyRunner. */
+    static final class LibraryRunner implements ScriptRunner {
+        final ReferenceWriterTest.CopyRunner save = new ReferenceWriterTest.CopyRunner();
+
+        @Override
+        public com.google.gson.JsonObject run(
+                String script, Map<String, Object> inputs, java.util.function.BiConsumer<Long, Long> p)
+                throws IOException {
+            if ("save_references".equals(script)) {
+                return save.run(script, inputs, p);
+            }
+            com.google.gson.JsonObject r = new com.google.gson.JsonObject();
+            com.google.gson.JsonArray values = new com.google.gson.JsonArray();
+            com.google.gson.JsonArray centers = new com.google.gson.JsonArray();
+            com.google.gson.JsonArray edges = new com.google.gson.JsonArray();
+            for (int k = 0; k < 2; k++) {
+                com.google.gson.JsonArray row = new com.google.gson.JsonArray();
+                for (int c = 0; c < 32; c++) {
+                    row.add(k == 0 ? Math.exp(-Math.pow(c - 8, 2) / 8.0) : Math.exp(-Math.pow(c - 20, 2) / 8.0));
+                }
+                values.add(row);
+            }
+            for (int c = 0; c < 32; c++) {
+                centers.add(415 + 10 * c);
+            }
+            for (int c = 0; c <= 32; c++) {
+                edges.add(410 + 10 * c);
+            }
+            com.google.gson.JsonArray coverage = new com.google.gson.JsonArray();
+            coverage.add(1.0);
+            coverage.add(1.0);
+            com.google.gson.JsonArray ranges = new com.google.gson.JsonArray();
+            for (int k = 0; k < 2; k++) {
+                com.google.gson.JsonArray rg = new com.google.gson.JsonArray();
+                rg.add(400);
+                rg.add(700);
+                ranges.add(rg);
+            }
+            r.add("values", values);
+            r.add("coverage", coverage);
+            r.add("curve_range_nm", ranges);
+            r.add("centers", centers);
+            r.add("edges", edges);
+            return r;
+        }
+    }
+
+    @Test
+    void aLibraryBuildFromAScriptWritesARunRecord() throws IOException {
+        Files.createDirectories(dir.resolve("p"));
+        var project = qupath.lib.projects.Projects.createProject(
+                dir.resolve("p").toFile(), java.awt.image.BufferedImage.class);
+        LibraryRunner runner = new LibraryRunner();
+
+        Path saved = ReferenceBuilders.fromLibrary(
+                runner, project, List.of("bundled:EGFP", "bundled:mCherry"), "profile:980_32ch", "lib_set", null, null);
+
+        var paths = qupath.ext.unmixing.run.UnmixingPaths.forProject(project);
+        List<String[]> index = qupath.ext.unmixing.run.RunLog.readIndex(paths);
+        assertEquals(1, index.size(), "no run row for the build");
+        assertEquals(qupath.ext.unmixing.run.RunRecord.KIND_REFERENCES_FROM_LIBRARY, index.get(0)[1]);
+        assertEquals("complete", index.get(0)[4]);
+        String runId = index.get(0)[0];
+        var rec = qupath.ext.unmixing.run.RunRecord.read(paths.runJson(runId));
+        assertEquals("unmixing/references/lib_set.json", rec.outputs.referencesFile);
+        assertEquals(qupath.ext.unmixing.spectra.ReferenceSet.read(saved).sha256(), rec.outputs.referencesSha256);
+        assertEquals(
+                List.of("EGFP", "mCherry"),
+                rec.build.components.stream().map(c -> c.name).toList());
+        assertTrue(Files.isRegularFile(paths.runReferencesCopy(runId)), "no copy of the saved set");
+        assertTrue(Files.readString(paths.runText(runId)).contains("Saved: unmixing/references/lib_set.json"));
+        // Each saved row names the run that made it.
+        assertTrue(
+                runner.save.calls.get(0).toString().contains("\"run_id\":\"" + runId + "\""),
+                runner.save.calls.get(0).toString());
+    }
+
     @Test
     void savingAReferenceSetNeedsAProject() {
         IllegalArgumentException e = assertThrows(

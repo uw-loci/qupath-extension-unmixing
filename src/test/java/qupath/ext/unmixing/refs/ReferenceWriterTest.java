@@ -198,4 +198,32 @@ class ReferenceWriterTest {
                 () -> ReferenceWriter.save(runner, d, dir.resolve("refs.json"), false, false, CLOCK));
         assertEquals(0, runner.calls.size());
     }
+
+    @Test
+    void saveAndFailedStepsAreRecorded() throws Exception {
+        Files.createDirectories(dir.resolve("p"));
+        var project = qupath.lib.projects.Projects.createProject(
+                dir.resolve("p").toFile(), java.awt.image.BufferedImage.class);
+        var paths = qupath.ext.unmixing.run.UnmixingPaths.forProject(project);
+        Path target = paths.references().resolve("mine.json");
+
+        var set = ReferenceRuns.save(project, "dialog", new CopyRunner(), draft(), target, false, false, CLOCK);
+
+        List<String[]> index = qupath.ext.unmixing.run.RunLog.readIndex(paths);
+        assertEquals(qupath.ext.unmixing.run.RunRecord.KIND_REFERENCES_SAVED, index.get(0)[1]);
+        var rec = qupath.ext.unmixing.run.RunRecord.read(paths.runJson(index.get(0)[0]));
+        assertEquals(set.sha256(), rec.outputs.referencesSha256);
+        assertEquals(false, rec.options.get("replaced"));
+
+        IllegalStateException e = assertThrows(
+                IllegalStateException.class,
+                () -> ReferenceRuns.record(project, "candidate_spectra", "dialog", Map.of("npc", 4), run -> {
+                    throw new IllegalStateException("no pixels");
+                }));
+        assertEquals("no pixels", e.getMessage());
+        index = qupath.ext.unmixing.run.RunLog.readIndex(paths);
+        assertEquals("failed", index.get(1)[4]);
+        var failed = qupath.ext.unmixing.run.RunRecord.read(paths.runJson(index.get(1)[0]));
+        assertTrue(failed.build.result.contains("no pixels"), failed.build.result);
+    }
 }

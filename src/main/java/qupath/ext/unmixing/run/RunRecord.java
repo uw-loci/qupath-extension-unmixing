@@ -43,6 +43,10 @@ public final class RunRecord {
     public static final String KIND_REFERENCES_FROM_ANNOTATIONS = "references_from_annotations";
     public static final String KIND_REFERENCES_FROM_LIBRARY = "references_from_library";
     public static final String KIND_CANDIDATE_SPECTRA = "candidate_spectra";
+    public static final String KIND_MCR_ALS = "references_mcr_als";
+    public static final String KIND_REFERENCES_SAVED = "references_saved";
+    public static final String KIND_FPBASE_DOWNLOAD = "fpbase_download";
+    public static final String KIND_PREVIEW = "preview";
 
     /** Run and image statuses. */
     public static final String STATUS_RUNNING = "running";
@@ -86,6 +90,10 @@ public final class RunRecord {
     public List<ImageResult> images = new ArrayList<>();
     public List<NetworkUse> network = new ArrayList<>();
     public Outputs outputs = new Outputs();
+    /** Options of a reference build or Preview, as given; null for unmixing runs. */
+    public Map<String, Object> options;
+    /** What a reference build or Preview read and made; null for unmixing runs. */
+    public Build build;
 
     /** Software versions. */
     public static final class Software {
@@ -242,7 +250,41 @@ public final class RunRecord {
     /** Files the run wrote. */
     public static final class Outputs {
         public String referencesFile;
+        /** SHA-256 of {@link #referencesFile} as written, or null. */
+        public String referencesSha256;
+
         public String rerunScript;
+    }
+
+    /** A reference build or a Preview: its input and what it made. */
+    public static final class Build {
+        public String imageName;
+        public String imageEntryId;
+        public String imageUri;
+        public Integer z;
+        public Integer t;
+        /** Annotations read (ID, plane, geometry); names are left out. */
+        public List<Shape> regions;
+        /** Classes of the annotations read, in the order of {@link #regions}. */
+        public List<String> regionClasses;
+        /** The pixel sample (candidates, MCR-ALS), as described by the search. */
+        public String sample;
+        /** The detector curves were sampled through. */
+        public String detector;
+        /** Curves sampled (library route). */
+        public List<String> curves;
+        /** Components made, with their values. */
+        public List<BuiltComponent> components;
+        /** One-line result, e.g. MCR-ALS's stop reason. */
+        public String result;
+    }
+
+    /** One component a build made. */
+    public static final class BuiltComponent {
+        public String name;
+        public String source;
+        public Long pixels;
+        public double[] values;
     }
 
     /** A new record, started now. */
@@ -473,6 +515,48 @@ public final class RunRecord {
                     line(sb, "    rerun check: %s", im.rerunCheck);
                 }
             }
+        }
+        if (options != null && !options.isEmpty()) {
+            line(sb, "Options: %s", options);
+        }
+        if (build != null) {
+            if (build.imageName != null) {
+                line(
+                        sb,
+                        "Image: %s (entry %s)%s",
+                        build.imageName,
+                        build.imageEntryId,
+                        build.z == null ? "" : ", z " + build.z + " t " + build.t);
+            }
+            if (build.regions != null && !build.regions.isEmpty()) {
+                line(sb, "Annotations read: %d (IDs and geometry in run.json)", build.regions.size());
+            }
+            if (build.sample != null) {
+                line(sb, "Pixel sample: %s", build.sample);
+            }
+            if (build.detector != null) {
+                line(sb, "Detector: %s", build.detector);
+            }
+            if (build.curves != null && !build.curves.isEmpty()) {
+                line(sb, "Curves: %s", String.join(", ", build.curves));
+            }
+            if (build.components != null && !build.components.isEmpty()) {
+                List<String> names = new ArrayList<>();
+                for (BuiltComponent c : build.components) {
+                    names.add(c.name + (c.pixels == null ? "" : " (" + c.pixels + " pixels)"));
+                }
+                line(sb, "Made: %s", String.join(", ", names));
+            }
+            if (build.result != null) {
+                line(sb, "Result: %s", build.result);
+            }
+        }
+        if (outputs != null && outputs.referencesFile != null && !KIND_UNMIX.equals(kind)) {
+            line(
+                    sb,
+                    "Saved: %s%s",
+                    outputs.referencesFile,
+                    outputs.referencesSha256 == null ? "" : " (SHA-256 " + outputs.referencesSha256 + ")");
         }
         if (!network.isEmpty()) {
             sb.append("\nDownloaded from fpbase.org (FPbase, Lambert 2019):\n");

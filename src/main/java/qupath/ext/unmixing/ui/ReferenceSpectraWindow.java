@@ -82,7 +82,7 @@ import qupath.ext.unmixing.refs.CandidateSearch;
 import qupath.ext.unmixing.refs.LibraryReferences;
 import qupath.ext.unmixing.refs.ReferenceBuilders;
 import qupath.ext.unmixing.refs.ReferenceDraft;
-import qupath.ext.unmixing.refs.ReferenceWriter;
+import qupath.ext.unmixing.refs.ReferenceRuns;
 import qupath.ext.unmixing.refs.ScriptRunner;
 import qupath.ext.unmixing.run.RunHistory;
 import qupath.ext.unmixing.run.RunRecord;
@@ -1015,8 +1015,11 @@ public final class ReferenceSpectraWindow {
         ImageData<BufferedImage> data = imageData;
         String name = facts.name();
         String entryId = facts.entryId();
+        Project<BufferedImage> proj = project();
         runTask("Reading annotation 1 of " + list.size() + "...", () -> {
-            var r = AnnotationReferences.measure(
+            var r = ReferenceRuns.measureAnnotations(
+                    proj,
+                    RunRecord.TRIGGER_DIALOG,
                     runner(),
                     data,
                     name,
@@ -1063,7 +1066,8 @@ public final class ReferenceSpectraWindow {
             spec = DetectorSpec.centers(c, typedCenters != null ? DetectorSpec.SOURCE_TYPED : facts.wavelengthSource());
         }
         runTask("Sampling " + chosen.size() + " curve(s) for the " + spec.describe() + "...", () -> {
-            LibraryReferences.Result r = LibraryReferences.sample(runner(), chosen, spec);
+            LibraryReferences.Result r =
+                    ReferenceRuns.sampleCurves(project(), RunRecord.TRIGGER_DIALOG, runner(), chosen, spec);
             Platform.runLater(() -> {
                 addComponents(
                         r.components(),
@@ -1144,6 +1148,11 @@ public final class ReferenceSpectraWindow {
         return CandidateSearch.samplePixels(imageData.getServer(), regions, z, t, s.samplePixels(), s.seed());
     }
 
+    /** The annotations the pixel sample comes from, or empty for the whole image. */
+    private List<PathObject> sampleRegions() {
+        return sampleSelected.isSelected() ? chosenSelection() : List.of();
+    }
+
     private List<PathObject> chosenSelection() {
         List<PathObject> out = new ArrayList<>();
         for (PathObject p : imageData.getHierarchy().getSelectionModel().getSelectedObjects()) {
@@ -1167,22 +1176,31 @@ public final class ReferenceSpectraWindow {
             return;
         }
         int k = componentsSpinner.getValue();
+        ImageData<BufferedImage> data = imageData;
+        String imageName = facts.name();
+        String entryId = facts.entryId();
         runTask("Sampling pixels...", () -> {
             CandidateSearch.Sample sample = sample(s);
             Platform.runLater(() -> status.setText(
                     "Searching " + sample.n() + " pixels for candidate spectra (" + s.npc() + " dimensions)..."));
-            double[][] found = CandidateSearch.findCandidates(runner(), sample, k, s);
+            ReferenceRuns.Found f = ReferenceRuns.findCandidates(
+                    project(),
+                    RunRecord.TRIGGER_DIALOG,
+                    runner(),
+                    data,
+                    imageName,
+                    entryId,
+                    sampleRegions(),
+                    sample,
+                    k,
+                    s);
+            double[][] found = f.spectra();
             Platform.runLater(() -> {
                 lastSample = sample;
                 lastCandidates = found;
                 draft.components().removeIf(c -> "candidate".equals(c.source()));
                 addComponents(
-                        CandidateSearch.components(found, "candidate", sample, s, null),
-                        ReferenceDraft.METHOD_CANDIDATES,
-                        facts.wavelengthsNm(),
-                        null,
-                        null,
-                        null);
+                        f.components(), ReferenceDraft.METHOD_CANDIDATES, facts.wavelengthsNm(), null, null, null);
                 status.setText("Found " + found.length + " candidate spectra in " + sample.n() + " pixels sampled from "
                         + sample.description() + ". Name and check the ones to keep, or refine them with MCR-ALS.");
             });
@@ -1214,11 +1232,34 @@ public final class ReferenceSpectraWindow {
         }
         int k = componentsSpinner.getValue();
         double[][] startFinal = start;
+        ImageData<BufferedImage> data = imageData;
+        String imageName = facts.name();
+        String entryId = facts.entryId();
         runTask("Preparing MCR-ALS...", () -> {
             CandidateSearch.Sample sample = lastSample != null && startFinal != null ? lastSample : sample(s);
-            double[][] st = startFinal != null ? startFinal : CandidateSearch.findCandidates(runner(), sample, k, s);
-            CandidateSearch.Refined r = CandidateSearch.refine(
+            List<PathObject> regions = sampleRegions();
+            double[][] st = startFinal != null
+                    ? startFinal
+                    : ReferenceRuns.findCandidates(
+                                    project(),
+                                    RunRecord.TRIGGER_DIALOG,
+                                    runner(),
+                                    data,
+                                    imageName,
+                                    entryId,
+                                    regions,
+                                    sample,
+                                    k,
+                                    s)
+                            .spectra();
+            ReferenceRuns.Refining refining = ReferenceRuns.refine(
+                    project(),
+                    RunRecord.TRIGGER_DIALOG,
                     runner(),
+                    data,
+                    imageName,
+                    entryId,
+                    regions,
                     sample,
                     st,
                     s,
@@ -1226,11 +1267,12 @@ public final class ReferenceSpectraWindow {
                         status.setText("Iteration " + cur + " of up to " + max);
                         progress.setProgress(cur / (double) max);
                     }));
+            CandidateSearch.Refined r = refining.refined();
             Platform.runLater(() -> {
                 lastSample = sample;
                 draft.components().removeIf(c -> "candidate".equals(c.source()) || "mcr_als".equals(c.source()));
                 addComponents(
-                        CandidateSearch.components(r.spectra(), "mcr_als", sample, s, r),
+                        refining.components(),
                         ReferenceDraft.METHOD_CANDIDATES,
                         facts.wavelengthsNm(),
                         null,
@@ -1263,6 +1305,11 @@ public final class ReferenceSpectraWindow {
     private void runTask(String startText, ThrowingRunnable work) {
         if (taskThread != null) {
             status.setText("Wait for the running step to finish, or cancel it.");
+            return;
+        }
+        if (project() == null) {
+            // Every build step writes its record into the project.
+            status.setText(UnmixingPaths.NEEDS_PROJECT);
             return;
         }
         if (!ApposeUnmixingService.isEnvironmentBuilt() && !confirmSetup()) {
@@ -1390,9 +1437,14 @@ public final class ReferenceSpectraWindow {
     }
 
     private void refreshCurves() {
+        if (project() == null) {
+            cacheLabel.setText("Open a project to download or add curves; they are kept in the project.");
+            curves.setAll(SpectrumCache.bundled().stream().map(CurveRow::new).toList());
+            applyCurveFilter();
+            return;
+        }
         cacheLabel.setText(
-                "Downloaded and added curves are kept in " + cache().root().toAbsolutePath()
-                        + (project() == null ? " (no project is open, so they are kept in your home folder)." : "."));
+                "Downloaded and added curves are kept in " + cache().root().toAbsolutePath() + ".");
         try {
             curves.setAll(cache().list().stream().map(CurveRow::new).toList());
         } catch (IOException e) {
@@ -1420,6 +1472,10 @@ public final class ReferenceSpectraWindow {
     }
 
     private void addCsvCurve() {
+        if (project() == null) {
+            status.setText(UnmixingPaths.NEEDS_PROJECT);
+            return;
+        }
         FileChooser fc = new FileChooser();
         fc.setTitle("Add CSV Emission Curve");
         fc.getExtensionFilters().add(new FileChooser.ExtensionFilter("CSV files", "*.csv"));
@@ -1438,6 +1494,10 @@ public final class ReferenceSpectraWindow {
     }
 
     private void downloadFromFpbase() {
+        if (project() == null) {
+            status.setText(UnmixingPaths.NEEDS_PROJECT);
+            return;
+        }
         Stage d = new Stage();
         d.initOwner(stage);
         d.initModality(Modality.WINDOW_MODAL);
@@ -1523,6 +1583,7 @@ public final class ReferenceSpectraWindow {
                     () -> {
                         try {
                             SpectrumCache.Curve c = cache.storeFpbase(client.fetchEmission(entry.id()));
+                            ReferenceRuns.recordDownload(project(), c);
                             Platform.runLater(() -> {
                                 checkCurve(c.key());
                                 status.setText("Downloaded " + c.displayName() + " from fpbase.org and cached it.");
@@ -1756,19 +1817,11 @@ public final class ReferenceSpectraWindow {
             validate();
             return;
         }
-        Path target;
-        if (project() != null) {
-            target = UnmixingPaths.forProject(project()).references().resolve(name + ".json");
-        } else {
-            FileChooser fc = new FileChooser();
-            fc.setTitle("Save Reference Set");
-            fc.setInitialFileName(name + ".json");
-            var f = fc.showSaveDialog(stage);
-            if (f == null) {
-                return;
-            }
-            target = f.toPath();
+        if (project() == null) {
+            status.setText(UnmixingPaths.NEEDS_PROJECT);
+            return;
         }
+        Path target = UnmixingPaths.forProject(project()).references().resolve(name + ".json");
         boolean overwrite = false;
         if (Files.exists(target)) {
             if (!target.equals(loadedFile)
@@ -1781,8 +1834,15 @@ public final class ReferenceSpectraWindow {
         boolean overwriteFinal = overwrite;
         boolean leaveOutNames = withoutNames.isSelected();
         runTask("Saving " + name + "...", () -> {
-            ReferenceSet saved = ReferenceWriter.save(
-                    runner(), draft, targetFinal, overwriteFinal, leaveOutNames, Clock.systemUTC());
+            ReferenceSet saved = ReferenceRuns.save(
+                    project(),
+                    RunRecord.TRIGGER_DIALOG,
+                    runner(),
+                    draft,
+                    targetFinal,
+                    overwriteFinal,
+                    leaveOutNames,
+                    Clock.systemUTC());
             Platform.runLater(() -> {
                 loadedFile = targetFinal;
                 dirty = false;

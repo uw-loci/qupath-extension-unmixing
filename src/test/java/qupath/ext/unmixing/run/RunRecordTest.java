@@ -73,7 +73,9 @@ class RunRecordTest {
                         "preflight",
                         "images",
                         "network",
-                        "outputs"),
+                        "outputs",
+                        "options",
+                        "build"),
                 o.keySet());
         assertEquals("qupath-unmixing-run", o.get("schema").getAsString());
         assertEquals(1, o.get("schema_version").getAsInt());

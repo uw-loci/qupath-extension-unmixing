@@ -21,6 +21,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import qupath.ext.unmixing.check.ImageFacts;
+import qupath.ext.unmixing.run.RunRecord;
 import qupath.ext.unmixing.run.UnmixingPaths;
 import qupath.ext.unmixing.spectra.DetectorSpec;
 import qupath.ext.unmixing.spectra.SpectrumCache;
@@ -51,26 +52,49 @@ public final class ReferenceBuilders {
                 o.bool("brighterHalf", false),
                 o.bool("skipSaturated", true));
         ProjectImageEntry<BufferedImage> entry = project.getEntry(imageData);
-        AnnotationReferences.Result r = AnnotationReferences.measure(
-                runner,
-                imageData,
-                imageName(entry, imageData),
-                entry == null ? null : entry.getID(),
-                annotations,
-                ao,
-                null,
-                null);
-        ReferenceDraft d = new ReferenceDraft();
-        d.add(
-                r.components(),
-                ReferenceDraft.METHOD_ANNOTATIONS,
-                r.wavelengthsNm(),
-                null,
-                r.detectorProvenance(),
-                r.imageProvenance());
-        return ReferenceWriter.save(
-                        runner, d, target, o.bool("overwrite", false), o.bool("withoutNames", false), Clock.systemUTC())
-                .path();
+        String imageName = imageName(entry, imageData);
+        String entryId = entry == null ? null : entry.getID();
+        return ReferenceRuns.record(
+                project,
+                RunRecord.KIND_REFERENCES_FROM_ANNOTATIONS,
+                RunRecord.TRIGGER_SCRIPT,
+                recorded(o, name),
+                run -> {
+                    ReferenceRuns.image(run, imageData, imageName, entryId);
+                    ReferenceRuns.regions(run, annotations);
+                    AnnotationReferences.Result r = AnnotationReferences.measure(
+                            runner, imageData, imageName, entryId, annotations, ao, null, null);
+                    for (ReferenceDraft.Component c : r.components()) {
+                        c.putProvenance("skip_saturated", ao.skipSaturated());
+                        c.putProvenance("brighter_half", ao.brighterHalf());
+                    }
+                    run.made(r.components());
+                    ReferenceDraft d = new ReferenceDraft();
+                    d.add(
+                            r.components(),
+                            ReferenceDraft.METHOD_ANNOTATIONS,
+                            r.wavelengthsNm(),
+                            null,
+                            r.detectorProvenance(),
+                            r.imageProvenance());
+                    return save(run, runner, d, target, o);
+                });
+    }
+
+    /** Saves the draft and records the file in the run. */
+    private static Path save(ReferenceRuns.Run run, ScriptRunner runner, ReferenceDraft d, Path target, Opts o)
+            throws IOException {
+        var set = ReferenceWriter.save(
+                runner, d, target, o.bool("overwrite", false), o.bool("withoutNames", false), Clock.systemUTC());
+        run.saved(set);
+        return set.path();
+    }
+
+    /** The options as given, plus the set name, for the run record. */
+    private static Map<String, Object> recorded(Opts o, String name) {
+        Map<String, Object> m = new java.util.LinkedHashMap<>(o.map());
+        m.put("name", name);
+        return m;
     }
 
     /** Builds from curves and saves; see {@code UnmixingScripts.referencesFromLibrary}. */
@@ -89,12 +113,28 @@ public final class ReferenceBuilders {
         SpectrumCache cache = cache(project);
         List<SpectrumCache.Curve> resolved = resolveCurves(cache, curves);
         DetectorSpec spec = resolveDetector(detector, imageForDetector);
-        LibraryReferences.Result r = LibraryReferences.sample(runner, resolved, spec);
-        ReferenceDraft d = new ReferenceDraft();
-        d.add(r.components(), ReferenceDraft.METHOD_LIBRARY, r.centersNm(), r.bandsNm(), r.detectorProvenance(), null);
-        return ReferenceWriter.save(
-                        runner, d, target, o.bool("overwrite", false), o.bool("withoutNames", false), Clock.systemUTC())
-                .path();
+        Map<String, Object> rec = recorded(o, name);
+        rec.put("curves", curves);
+        rec.put("detector", detector);
+        return ReferenceRuns.record(
+                project, RunRecord.KIND_REFERENCES_FROM_LIBRARY, RunRecord.TRIGGER_SCRIPT, rec, run -> {
+                    run.build().detector = spec.describe();
+                    run.build().curves = resolved.stream()
+                            .map(c -> c.displayName() + " (" + c.key() + ", " + c.note() + ")")
+                            .toList();
+                    ReferenceRuns.network(run, resolved);
+                    LibraryReferences.Result r = LibraryReferences.sample(runner, resolved, spec);
+                    run.made(r.components());
+                    ReferenceDraft d = new ReferenceDraft();
+                    d.add(
+                            r.components(),
+                            ReferenceDraft.METHOD_LIBRARY,
+                            r.centersNm(),
+                            r.bandsNm(),
+                            r.detectorProvenance(),
+                            null);
+                    return save(run, runner, d, target, o);
+                });
     }
 
     /** Finds, refines and saves; see {@code UnmixingScripts.referencesFromCandidates}. */
@@ -137,39 +177,48 @@ public final class ReferenceBuilders {
                 o.number("tolPercent", d0.tolPercent()),
                 o.string("mcrNorm", d0.norm()),
                 o.integer("seed", (int) d0.seed()));
-        CandidateSearch.Sample sample = CandidateSearch.samplePixels(
-                imageData.getServer(), regions, o.integer("z", 0), o.integer("t", 0), s.samplePixels(), s.seed());
-        double[][] start = CandidateSearch.findCandidates(runner, sample, components, s);
-        double[][] spectra = start;
-        CandidateSearch.Refined refined = null;
-        if (o.bool("refine", true)) {
-            refined = CandidateSearch.refine(runner, sample, start, s, null);
-            spectra = refined.spectra();
-        }
-        List<ReferenceDraft.Component> comps =
-                CandidateSearch.components(spectra, refined == null ? "candidate" : "mcr_als", sample, s, refined);
-        Object names = o.raw("names");
-        for (int i = 0; i < comps.size(); i++) {
-            comps.get(i).setIncluded(true);
-            if (names instanceof List<?> l && i < l.size()) {
-                comps.get(i).setName(String.valueOf(l.get(i)));
-            } else {
-                comps.get(i).setName("Component " + (i + 1));
+        String entryId = entry == null ? null : entry.getID();
+        Map<String, Object> rec = recorded(o, name);
+        rec.put("components", components);
+        return ReferenceRuns.record(project, RunRecord.KIND_CANDIDATE_SPECTRA, RunRecord.TRIGGER_SCRIPT, rec, run -> {
+            ReferenceRuns.image(run, imageData, imageName, entryId);
+            ReferenceRuns.regions(run, regions);
+            CandidateSearch.Sample sample = CandidateSearch.samplePixels(
+                    imageData.getServer(), regions, o.integer("z", 0), o.integer("t", 0), s.samplePixels(), s.seed());
+            run.build().sample = sample.description() + ", " + sample.n() + " pixels";
+            run.build().z = o.integer("z", 0);
+            run.build().t = o.integer("t", 0);
+            double[][] start = CandidateSearch.findCandidates(runner, sample, components, s);
+            double[][] spectra = start;
+            CandidateSearch.Refined refined = null;
+            if (o.bool("refine", true)) {
+                refined = CandidateSearch.refine(runner, sample, start, s, null);
+                spectra = refined.spectra();
+                run.build().result = refined.statusLine();
             }
-        }
-        ImageFacts facts =
-                ImageFacts.read(imageName, entry == null ? null : entry.getID(), imageData.getServer(), false);
-        ReferenceDraft d = new ReferenceDraft();
-        d.add(
-                comps,
-                ReferenceDraft.METHOD_CANDIDATES,
-                facts.wavelengthsNm(),
-                null,
-                null,
-                ImageProvenance.of(facts, imageData.getServer(), o.integer("z", 0), o.integer("t", 0)));
-        return ReferenceWriter.save(
-                        runner, d, target, o.bool("overwrite", false), o.bool("withoutNames", false), Clock.systemUTC())
-                .path();
+            List<ReferenceDraft.Component> comps =
+                    CandidateSearch.components(spectra, refined == null ? "candidate" : "mcr_als", sample, s, refined);
+            Object names = o.raw("names");
+            for (int i = 0; i < comps.size(); i++) {
+                comps.get(i).setIncluded(true);
+                if (names instanceof List<?> l && i < l.size()) {
+                    comps.get(i).setName(String.valueOf(l.get(i)));
+                } else {
+                    comps.get(i).setName("Component " + (i + 1));
+                }
+            }
+            run.made(comps);
+            ImageFacts facts = ImageFacts.read(imageName, entryId, imageData.getServer(), false);
+            ReferenceDraft d = new ReferenceDraft();
+            d.add(
+                    comps,
+                    ReferenceDraft.METHOD_CANDIDATES,
+                    facts.wavelengthsNm(),
+                    null,
+                    null,
+                    ImageProvenance.of(facts, imageData.getServer(), o.integer("z", 0), o.integer("t", 0)));
+            return save(run, runner, d, target, o);
+        });
     }
 
     /**
@@ -247,16 +296,9 @@ public final class ReferenceBuilders {
                 "detector must be 'profile:980_32ch', 'image' or 'centers:<nm>,<nm>,...', not '" + detector + "'");
     }
 
-    /**
-     * The project's curve cache ({@code unmixing/spectra-cache/}). Without a project (the
-     * Reference Spectra window browsing curves) a folder in the user's home; no build runs without
-     * a project.
-     */
+    /** The project's curve cache ({@code unmixing/spectra-cache/}). */
     public static SpectrumCache cache(Project<?> project) {
-        if (project != null) {
-            return new SpectrumCache(UnmixingPaths.forProject(project).spectraCache());
-        }
-        return new SpectrumCache(Path.of(System.getProperty("user.home"), ".qupath-unmixing", "spectra-cache"));
+        return new SpectrumCache(UnmixingPaths.forProject(project).spectraCache());
     }
 
     /** Where a set named {@code name} is saved: the project's {@code unmixing/references/<name>.json}. */
@@ -304,6 +346,10 @@ public final class ReferenceBuilders {
 
         Object raw(String key) {
             return map.get(key);
+        }
+
+        Map<String, ?> map() {
+            return map;
         }
 
         String string(String key, String def) {

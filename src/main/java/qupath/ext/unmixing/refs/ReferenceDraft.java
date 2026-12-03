@@ -81,6 +81,11 @@ public final class ReferenceDraft {
             return new LinkedHashMap<>(provenance);
         }
 
+        /** Adds or replaces one provenance key (e.g. the run that built the component). */
+        public void putProvenance(String key, Object value) {
+            provenance.put(key, value);
+        }
+
         public String sourceLabel() {
             return sourceLabel;
         }
