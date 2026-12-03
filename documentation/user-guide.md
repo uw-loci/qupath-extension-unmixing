@@ -48,7 +48,8 @@ abundance in a 60:40 ratio, and a residual near zero.
   channels in the same order. You can make them in QuPath (see
   [Build reference spectra](#common-tasks)) or load a LUMIC reference file made elsewhere.
 - **The Python environment**, set up once. It downloads Python 3.12, LUMIC 0.1.0 and their
-  dependencies, about 700 MB, and takes several minutes the first time.
+  dependencies, takes several minutes the first time, and needs about 700 MB of disk for the
+  environment itself, plus the downloaded packages, which stay in a cache in your home folder.
 
 ### First run: set up the Python environment
 
@@ -689,7 +690,7 @@ Before you run it:
    with `'profile:980_32ch'` or `'centers:415,424,433,...'` (one center per channel, in nm).
 2. Set up the Python environment first (**Extensions > Spectral Unmixing > Set up Python
    environment...**). A script that needs it builds it without asking, and the Script Editor shows
-   nothing while about 700 MB downloads.
+   nothing while the environment (about 700 MB) is built.
 
 ```groovy
 import qupath.ext.unmixing.scripting.UnmixingScripts
@@ -778,7 +779,7 @@ Under **Edit > Preferences > Spectral Unmixing**:
 
 | Preference | Default | Meaning |
 |---|---|---|
-| Python environment location | blank (`~/.local/share/appose`) | Folder the Python environment is built under. Set it when your home folder has a quota. Takes effect after restarting QuPath, or at once with **Set up Python environment... > Rebuild environment**. The old environment is left alone; you are asked about removing it only after the new one works. |
+| Python environment location | blank (`~/.local/share/appose`) | Folder the Python environment is built under. Set it when your home folder has a quota; the package downloader's cache stays in the home folder regardless. Takes effect after restarting QuPath, or at once with **Set up Python environment... > Rebuild environment**. The old environment is left alone; you are asked about removing it only after the new one works. |
 | Python processes | 0 | How many Python processes unmix at once. 0 = automatic: half the CPU cores, at most 4, and fewer when free memory is short (about 450 MB is allowed per process). A number you set yourself, here, under **Advanced** in Unmix Images (which starts at the automatic count), or as `workers` in a script, is used as given. The first process stays running; extra ones stop after a job. |
 
 The dialogs also remember your last choices (reference set, normalization, scope, region, planes,
@@ -842,10 +843,12 @@ script...** is off, its tooltip gives the reason the same way.
 in the same order, as the image."** The reference set was made for another detector setup. Build
 references on this image (annotations or curves with **This image's channels**).
 
-**The environment does not build** ("Setup failed: ..."). It needs an internet connection and
-about 700 MB of disk the first time. Check the disk space at the location shown, and proxies or
-firewalls on institutional networks. Use **Rebuild environment** to start clean, or set another
-**Python environment location**. Send the Python console text with a bug report.
+**The environment does not build** ("Setup failed: ..."). It needs an internet connection, about
+700 MB of disk at the location shown, and room in your home folder for the package downloader's
+cache of downloaded packages (it stays there whatever the location preference says). Check the
+disk space in both places, and proxies or firewalls on institutional networks. Use **Rebuild
+environment** to start clean, or set another **Python environment location**. Send the Python
+console text with a bug report.
 
 **"Could not download ... from fpbase.org: ... Check the connection, or add a CSV curve
 instead."** FPbase is unreachable from this computer. Bundled and already cached curves still

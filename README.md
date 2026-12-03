@@ -88,13 +88,14 @@ QuPath's extensions folder), and restart QuPath.
 **The Python environment.** The first time you unmix or build references (or when you choose
 **Extensions > Spectral Unmixing > Set up Python environment...**), the extension downloads
 Python 3.12, LUMIC 0.1.0 and their dependencies into a private environment. It takes several
-minutes once and needs about 700 MB of disk (663 MB measured on Linux). Nothing is installed
+minutes once. The environment itself needs about 700 MB of disk (663 MB measured on Linux); the
+packages it is built from also stay in the package downloader's cache. Nothing is installed
 system-wide. It installs a fixed list of tested package versions shipped with the extension (a
 lockfile), so every computer gets the same ones. The default location is
 `~/.local/share/appose/qupath-unmixing` (`~` is your home folder, for example `C:\Users\<you>` on
 Windows); to put it somewhere else (for example when your home folder has a quota), set **Edit >
-Preferences > Spectral Unmixing > Python environment location**. The package downloader also keeps
-its own cache of downloaded packages in your home folder, which this setting does not move.
+Preferences > Spectral Unmixing > Python environment location**. That setting does not move the
+package downloader's cache, which stays in your home folder and counts against a quota too.
 
 **Output space.** Abundance images are 32-bit. Before compression an unmixed image needs width x
 height x (components + 1) x 4 bytes per plane: about 2 GB for one 10,000 x 10,000 plane with four
@@ -116,8 +117,8 @@ the data check refuses an image when there is not about twice the uncompressed s
      only that dye, select them, and press **Measure spectra** on the **From annotations** tab (user
      guide, task 1).
 
-   The first time, a window asks to download the Python environment (about 700 MB, several
-   minutes, once); choose **Set up and continue**. The components then appear in the
+   The first time, a window asks to download the Python environment (about 700 MB once
+   installed, several minutes, once); choose **Set up and continue**. The components then appear in the
    **Components** table and on the chart.
 4. **Type a name in the Reference set: box** at the top of the window and press **Save**.
 5. **Choose Extensions > Spectral Unmixing > Unmix images...** and pick your set under
