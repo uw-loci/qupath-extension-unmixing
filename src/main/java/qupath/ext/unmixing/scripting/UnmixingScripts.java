@@ -494,7 +494,12 @@ public final class UnmixingScripts {
     static ImageFacts readFacts(ProjectImageEntry<BufferedImage> entry) {
         String name = entry.getImageName();
         try (ImageServer<BufferedImage> server = entry.getServerBuilder().build()) {
-            return ImageFacts.read(name, entry.getID(), server, true);
+            ImageFacts f = ImageFacts.read(name, entry.getID(), server, true);
+            if (UnmixedEntry.isOutput(entry)) {
+                f = f.withUnmixedBy("an unmixed image made by this extension in run "
+                        + entry.getMetadata().get(UnmixedEntry.KEY_RUN));
+            }
+            return f;
         } catch (Exception e) {
             return ImageFacts.unreadable(name, entry.getID(), e.getMessage() == null ? e.toString() : e.getMessage());
         }

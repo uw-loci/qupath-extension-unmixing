@@ -72,6 +72,7 @@ class PreflightTest {
         Double sat = 0.0;
         List<String> satChannels = List.of();
         String error = null;
+        String unmixedBy = null;
 
         Facts(String name) {
             this.name = name;
@@ -102,7 +103,8 @@ class PreflightTest {
                     sat,
                     satChannels,
                     error,
-                    null);
+                    null,
+                    unmixedBy);
         }
     }
 
@@ -166,6 +168,42 @@ class PreflightTest {
     }
 
     // ---------- errors ----------
+
+    @Test
+    void e7AlreadyUnmixedImagesAreRefusedAndLeaveTheMajorities() throws IOException {
+        Facts component = image("component_data.tif");
+        component.unmixedBy = "PerkinElmer inForm component data (IsUnmixedComponent=True in the TIFF description)";
+        component.px = 0.5;
+
+        PreflightReport r = check(refs4(), image("a"), component, image("b"));
+
+        assertEquals(List.of("component_data.tif"), r.refusedImages(), r.toText());
+        assertEquals("E7", r.rows("E7").get(0).code());
+        assertTrue(r.rows("E7").get(0).message().contains("IsUnmixedComponent=True"), r.toText());
+        assertEquals(1, r.rows().size(), r.toText());
+    }
+
+    @Test
+    void w7FloatWithoutWavelengthsAndI4FewChannelsWithoutWavelengths() throws IOException {
+        Facts floats = image("floats");
+        floats.type = "FLOAT32";
+        floats.bits = 32;
+        floats.channels(List.of("PDL1 (Opal 520)", "CD8 (Opal 540)", "DAPI", "Autofluorescence"), null);
+        Facts cubes = image("cubes");
+        cubes.channels(List.of("DAPI", "FITC", "CY3", "CY5"), null);
+
+        PreflightReport r = check(refs4(), floats, cubes);
+
+        assertEquals(
+                List.of("floats"),
+                r.rows("W7").stream().map(PreflightReport.Row::image).toList(),
+                r.toText());
+        assertEquals(
+                List.of("cubes"),
+                r.rows("I4").stream().map(PreflightReport.Row::image).toList(),
+                r.toText());
+        assertTrue(r.refusedImages().isEmpty(), r.toText());
+    }
 
     @Test
     void e1RgbImageIsRefused() throws IOException {

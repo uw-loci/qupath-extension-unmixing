@@ -31,12 +31,15 @@ import qupath.ext.unmixing.spectra.ReferenceSet;
  *   <li>Refused: E1 RGB, E2 fewer than 2 channels, E3 channel count differs from the references,
  *       E4 reference set unusable (unreadable, all-zero component, more components than
  *       channels; refuses every image), E5 image unreadable or not enough disk, E6 output path
- *       too long.
+ *       too long, E7 already unmixed (inForm's IsUnmixedComponent flag, or this extension's
+ *       output).
  *   <li>Warning: W1 wavelengths off, W2 channel names differ from the references' source image,
  *       W3 names or order differ from most images, W4 pixel size missing or off by more than 2 %,
  *       W5 bit depth differs from most images or pixel type from the references' source, W6 more
- *       than 0.1 % of sampled pixels saturated.
- *   <li>Note: I1 wavelengths unknown, I2 several planes, I3 more than six components.
+ *       than 0.1 % of sampled pixels saturated, W7 floating-point pixels without wavelengths
+ *       (perhaps unmixed by another program).
+ *   <li>Note: I1 wavelengths unknown, I2 several planes, I3 more than six components, I4 at most
+ *       eight channels without wavelengths (perhaps filter channels, not a lambda stack).
  * </ul>
  */
 public final class Preflight {
@@ -131,7 +134,7 @@ public final class Preflight {
 
         // Majorities over the images that can run: readable, multichannel, the references' channel count.
         List<ImageFacts> usable = images.stream()
-                .filter(f -> f.readable() && !f.rgb() && f.nChannels() >= 2)
+                .filter(f -> f.readable() && !f.rgb() && f.nChannels() >= 2 && f.unmixedBy() == null)
                 .filter(f -> refs == null || f.nChannels() == refs.nChannels())
                 .toList();
         List<String> majorityNames = usable.size() >= 2 ? mode(usable, ImageFacts::channelNames) : null;
@@ -166,6 +169,17 @@ public final class Preflight {
                         n,
                         f.nChannels(),
                         f.nChannels() == 1 ? "" : "s"));
+                continue;
+            }
+            if (f.unmixedBy() != null) {
+                rows.add(row(
+                        n,
+                        Severity.ERROR,
+                        "E7",
+                        "%s: already unmixed: %s. Its channels are abundances, not detector bands; unmix the "
+                                + "original multispectral image instead.",
+                        n,
+                        f.unmixedBy()));
                 continue;
             }
             boolean refused = false;
@@ -292,6 +306,27 @@ public final class Preflight {
                         n,
                         num(f.saturatedFraction() * 100, 2),
                         firstNames(f.saturatedChannels(), 4)));
+            }
+            boolean floating = "FLOAT32".equals(f.pixelType()) || "FLOAT64".equals(f.pixelType());
+            if (floating && f.wavelengthsNm() == null) {
+                rows.add(row(
+                        n,
+                        Severity.WARNING,
+                        "W7",
+                        "%s: %s pixels and no channel wavelengths. This may be an image another program already "
+                                + "unmixed (abundances, not detector bands); unmix the raw detector channels.",
+                        n,
+                        f.pixelType()));
+            } else if (!floating && f.wavelengthsNm() == null && f.nChannels() <= 8) {
+                rows.add(row(
+                        n,
+                        Severity.INFO,
+                        "I4",
+                        "%s: %d channels without wavelengths. If these are filter channels rather than a lambda "
+                                + "stack, unmixing corrects crosstalk between them: measure references on single-"
+                                + "stained areas of such images (emission curves need detector bands).",
+                        n,
+                        f.nChannels()));
             }
             if (f.sizeZ() > 1 || f.sizeT() > 1) {
                 rows.add(row(

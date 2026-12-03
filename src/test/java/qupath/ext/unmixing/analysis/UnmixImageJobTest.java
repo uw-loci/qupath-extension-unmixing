@@ -820,6 +820,16 @@ class UnmixImageJobTest {
     }
 
     @Test
+    void anUnmixedOutputNamedInACheckIsRefused() throws Exception {
+        UnmixOutcome first = run(opts(), new FakeEngine(refs.values()), List.of());
+
+        var report = UnmixingScripts.check(project, List.of(first.outputEntryName()), refsName);
+
+        assertEquals(List.of(first.outputEntryName()), report.refusedImages(), report.toText());
+        assertTrue(report.codes().contains("E7"), report.toText());
+    }
+
+    @Test
     void checkOfEveryImageSkipsUnmixedOutputsAsUnmixProjectDoes() throws Exception {
         ProjectImageEntry<BufferedImage> output = addImage("bands_32ch_unmixed_output.ome.tif", 32);
         output.getMetadata().put(UnmixedEntry.KEY_KIND, UnmixedEntry.VALUE_KIND);

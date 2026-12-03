@@ -46,6 +46,8 @@ import qupath.lib.regions.RegionRequest;
  * @param saturatedChannels names of channels with any pixel at the maximum
  * @param readError why the image could not be read, or null
  * @param saturationSample what the saturation check read (level and downsample, or tiles), or null
+ * @param unmixedBy what says the image is already unmixed (e.g. inForm's IsUnmixedComponent flag),
+ *     or null when nothing does
  */
 public record ImageFacts(
         String name,
@@ -65,7 +67,8 @@ public record ImageFacts(
         Double saturatedFraction,
         List<String> saturatedChannels,
         String readError,
-        String saturationSample) {
+        String saturationSample,
+        String unmixedBy) {
 
     private static final Logger logger = LoggerFactory.getLogger(ImageFacts.class);
 
@@ -100,8 +103,61 @@ public record ImageFacts(
     /** Facts for an image that could not be opened. */
     public static ImageFacts unreadable(String name, String entryId, String error) {
         return new ImageFacts(
-                name, entryId, 0, 0, 0, List.of(), null, null, null, 0, null, 1, 1, false, null, List.of(), error,
+                name, entryId, 0, 0, 0, List.of(), null, null, null, 0, null, 1, 1, false, null, List.of(), error, null,
                 null);
+    }
+
+    /** @return a copy whose {@link #unmixedBy} is {@code why} */
+    public ImageFacts withUnmixedBy(String why) {
+        return new ImageFacts(
+                name,
+                entryId,
+                width,
+                height,
+                nChannels,
+                channelNames,
+                wavelengthsNm,
+                wavelengthSource,
+                pixelType,
+                bitDepth,
+                pixelSizeUm,
+                sizeZ,
+                sizeT,
+                rgb,
+                saturatedFraction,
+                saturatedChannels,
+                readError,
+                saturationSample,
+                why);
+    }
+
+    /**
+     * What says this image is already unmixed: PerkinElmer inForm's {@code IsUnmixedComponent}
+     * flag in the TIFF description, or this extension's own output (32-bit float channels ending
+     * in {@code Residual}).
+     *
+     * @return the reason, or null
+     */
+    static String alreadyUnmixed(ImageServer<BufferedImage> server, List<String> names) {
+        if (server.getPixelType().isFloatingPoint()
+                && !names.isEmpty()
+                && "Residual".equals(names.get(names.size() - 1))) {
+            return "an unmixed image made by this extension (float channels ending in Residual)";
+        }
+        for (var uri : server.getURIs()) {
+            if (!"file".equals(uri.getScheme())) {
+                continue;
+            }
+            try {
+                String d = TiffDescription.firstImageDescription(java.nio.file.Path.of(uri), 1 << 20);
+                if (d != null && d.replaceAll("\\s", "").contains("<IsUnmixedComponent>True</IsUnmixedComponent>")) {
+                    return "PerkinElmer inForm component data (IsUnmixedComponent=True in the TIFF description)";
+                }
+            } catch (java.io.IOException | RuntimeException e) {
+                logger.debug("No TIFF description in {}: {}", uri, e.toString());
+            }
+        }
+        return null;
     }
 
     /**
@@ -171,7 +227,8 @@ public record ImageFacts(
                     satFraction,
                     satChannels,
                     null,
-                    sampleText);
+                    sampleText,
+                    alreadyUnmixed(server, names));
         } catch (Exception | LinkageError e) {
             logger.warn("Could not read image facts of {}: {}", name, e.toString());
             return unreadable(name, entryId, e.getMessage() == null ? e.toString() : e.getMessage());
