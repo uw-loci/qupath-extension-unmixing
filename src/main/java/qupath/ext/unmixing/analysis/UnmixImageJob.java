@@ -932,7 +932,8 @@ public final class UnmixImageJob {
         s.tileSize = UnmixingSettings.TILE_SIZE;
         s.workers = settings.workers() > 0
                 ? settings.workers()
-                : WorkerSizing.resolve(UnmixingPreferences.getWorkers()).count();
+                : WorkerSizing.resolve(UnmixingPreferences.getWorkers(), refs.nChannels(), refs.nComponents())
+                        .count();
         s.compression = "measurements".equals(settings.output()) ? null : "lossless";
         s.solver = UnmixingSettings.solverFor(refs.nComponents());
         s.existing = settings.existing();

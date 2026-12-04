@@ -171,9 +171,10 @@ public final class UnmixImagesDialog {
     private UnmixImagesDialog(QuPathGUI qupath) {
         this.qupath = qupath;
         int maxWorkers = Math.max(1, Runtime.getRuntime().availableProcessors() - 1);
+        // No reference set yet, so no memory check here; the job checks it when the run starts.
         int initialWorkers = Math.min(
                 maxWorkers,
-                WorkerSizing.resolve(UnmixingPreferences.getWorkers()).count());
+                WorkerSizing.resolve(UnmixingPreferences.getWorkers(), 0, 0).count());
         workersSpinner = new Spinner<>(1, maxWorkers, Math.max(1, initialWorkers));
         workersAuto = UnmixingPreferences.getWorkers() <= 0;
         workersSpinner.setEditable(true);
@@ -492,7 +493,7 @@ public final class UnmixImagesDialog {
 
     private void updateWorkersNote() {
         int n = workersSpinner.getValue() == null ? 1 : workersSpinner.getValue();
-        String memory = n > 1 ? " Each process uses about 0.3-0.7 GB." : "";
+        String memory = n > 1 ? " Each process uses about 0.3 GB (5 channels) to 0.65 GB (32 channels)." : "";
         workersNote.setText(
                 workersAuto
                         ? "Automatic: " + n + " on this computer (fewer if memory is short). One is enough for up to "

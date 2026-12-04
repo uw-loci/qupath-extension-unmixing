@@ -94,7 +94,8 @@ public final class UnmixingPreferences {
                         .name("Python processes")
                         .category(CATEGORY)
                         .description("How many Python processes unmix at once. 0 = automatic: half the CPU "
-                                + "cores, at most 4. Each Python process uses about 0.3-0.7 GB of memory; "
+                                + "cores, at most 4. Each Python process uses about 0.3 GB (5 channels) to 0.65 GB "
+                                + "(32 channels) of memory; "
                                 + "fewer are started when free memory is short. More processes help most "
                                 + "above six components.")
                         .build());

@@ -292,7 +292,7 @@ brackets (see [Scripting](#scripting)).
    (on; `copyAnnotations`), and **If an unmixed image already exists:** **Update it if nothing
    changed, else add** or **Add another** (`existing`; see [Running again](#running-again)).
 10. Optional: **expand Advanced** to set **Python processes** (`workers`; several processes unmix
-    tiles side by side, help most above six components, and use about 0.3-0.7 GB of memory each;
+    tiles side by side, help most above six components, and use about 0.3 GB (5 channels) to 0.65 GB (32 channels) of memory each;
     it shows the automatic count for this computer and stays automatic until you change it) and
     **Pixels that cannot be fit:** **Write 0 and count them** (default) or **Leave them empty
     (NaN)** (`nanPolicy`).
@@ -938,7 +938,7 @@ Under **Edit > Preferences > Spectral Unmixing**:
 | Preference | Default | Meaning |
 |---|---|---|
 | Python environment location | blank (`~/.local/share/appose`) | Folder the Python environment is built under. Set it when your home folder has a quota; the package downloader's cache stays in the home folder regardless. Takes effect after restarting QuPath, or at once with **Set up Python environment... > Rebuild environment**. The old environment is left alone; you are asked about removing it only after the new one works. |
-| Python processes | 0 | How many Python processes unmix at once. 0 = automatic: half the CPU cores, at most 4, and fewer when free memory is short (about 450 MB is allowed per process). A number you set yourself, here, under **Advanced** in Unmix Images (which starts at the automatic count), or as `workers` in a script, is used as given. A run never starts more processes than its images have 512-pixel tiles, and measurements use one. The first process stays running; extra ones stop after a job. |
+| Python processes | 0 | How many Python processes unmix at once. 0 = automatic: half the CPU cores, at most 4, and fewer when free memory is short (each process is allowed 0.22 GB plus 12.5 MB per image channel and 4 MB per component, measured on Linux: about 0.3 GB for 5 channels and 4 components, 0.65 GB for 32 channels and 8 components). A number you set yourself, here, under **Advanced** in Unmix Images (which starts at the automatic count), or as `workers` in a script, is used as given. A run never starts more processes than its images have 512-pixel tiles, and measurements use one. The first process stays running; extra ones stop after a job. |
 
 The dialogs also remember your last choices (reference set, normalization, scope, region, planes,
 output, name, residual, copying annotations, existing-image policy, unfit pixels, and the

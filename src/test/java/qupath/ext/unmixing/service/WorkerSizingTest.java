@@ -18,6 +18,8 @@ import org.junit.jupiter.api.Test;
 class WorkerSizingTest {
 
     private static final long GB = 1024L * 1024 * 1024;
+    private static final long LUCA = WorkerSizing.bytesPerWorker(5, 4);
+    private static final long BANDS32 = WorkerSizing.bytesPerWorker(32, 8);
 
     @Test
     void automaticIsHalfTheCoresBetweenOneAndFour() {
@@ -29,33 +31,64 @@ class WorkerSizingTest {
 
     @Test
     void preferenceWinsWhenMemoryAllows() {
-        WorkerSizing.Count c = WorkerSizing.resolve(3, 16, 64 * GB);
+        WorkerSizing.Count c = WorkerSizing.resolve(3, 16, 64 * GB, LUCA);
         assertEquals(3, c.count());
         assertFalse(c.memoryCapped());
     }
 
     @Test
     void preferenceIsLimitedToTheCoreCount() {
-        assertEquals(4, WorkerSizing.resolve(12, 4, 64 * GB).count());
+        assertEquals(4, WorkerSizing.resolve(12, 4, 64 * GB, LUCA).count());
     }
 
     @Test
     void freeMemoryCapsTheCount() {
-        // 1 GB free fits two 450 MB processes
-        WorkerSizing.Count c = WorkerSizing.resolve(0, 16, GB);
-        assertEquals(2, c.count());
+        // 1 GB free fits three 5-channel, 4-component processes (0.29 GB each)
+        WorkerSizing.Count c = WorkerSizing.resolve(0, 16, GB, LUCA);
+        assertEquals(3, c.count());
         assertTrue(c.memoryCapped());
         assertTrue(c.describe().contains("lowered from 4"), c.describe());
     }
 
     @Test
+    void moreChannelsAllowFewerProcessesInTheSameMemory() {
+        // Measured peaks: 0.29 GB per process at 5 channels / 4 components, 0.63 GB at 32 / 8.
+        assertEquals(4, WorkerSizing.resolve(0, 16, 2 * GB, LUCA).count());
+        assertEquals(3, WorkerSizing.resolve(0, 16, 2 * GB, BANDS32).count());
+    }
+
+    @Test
+    void theEstimateCoversEveryMeasuredRun() {
+        // Python peak (VmHWM) + 50 MB launcher and helper, whole runs on Linux.
+        assertCovers(240 + 50, 5, 4);
+        assertCovers(540 + 50, 32, 2);
+        assertCovers(581 + 50, 32, 4);
+        assertCovers(582 + 50, 32, 8);
+    }
+
+    private static void assertCovers(long measuredMb, int channels, int components) {
+        long estimate = WorkerSizing.bytesPerWorker(channels, components);
+        long measured = measuredMb * 1024 * 1024;
+        assertTrue(estimate >= measured, channels + " channels, " + components + " components");
+        assertTrue(estimate <= measured * 1.10, "more than 10 % above the measured run: " + estimate);
+    }
+
+    @Test
     void neverBelowOneEvenWithNoFreeMemory() {
-        assertEquals(1, WorkerSizing.resolve(4, 8, 0).count());
+        assertEquals(1, WorkerSizing.resolve(4, 8, 0, LUCA).count());
     }
 
     @Test
     void unknownMemoryDoesNotCap() {
-        WorkerSizing.Count c = WorkerSizing.resolve(0, 8, -1);
+        WorkerSizing.Count c = WorkerSizing.resolve(0, 8, -1, LUCA);
+        assertEquals(4, c.count());
+        assertFalse(c.memoryCapped());
+    }
+
+    @Test
+    void unknownImageOrReferencesDoNotCap() {
+        assertEquals(-1, WorkerSizing.bytesPerWorker(0, 0));
+        WorkerSizing.Count c = WorkerSizing.resolve(0, 8, 1, WorkerSizing.bytesPerWorker(0, 4));
         assertEquals(4, c.count());
         assertFalse(c.memoryCapped());
     }

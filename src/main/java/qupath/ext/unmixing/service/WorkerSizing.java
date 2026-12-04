@@ -19,8 +19,15 @@ import java.util.Locale;
 /** How many Python processes a job gets: the preference, or automatic, capped by free memory. */
 public final class WorkerSizing {
 
-    /** Memory budget per process: about 280 MB measured plus tile buffers. */
-    public static final long BYTES_PER_WORKER = 450L * 1024 * 1024;
+    private static final long MB = 1024L * 1024;
+
+    /*
+     * Peak memory of one Python process on 512 x 512 tiles, fitted (rounded up) to whole runs
+     * measured on Linux, including about 50 MB for its pixi launcher and multiprocessing helper.
+     */
+    static final long BASE_BYTES = 220 * MB;
+    static final long BYTES_PER_CHANNEL = 25 * MB / 2;
+    static final long BYTES_PER_COMPONENT = 4 * MB;
     /** Upper limit of the automatic choice. */
     public static final int AUTO_MAX = 4;
 
@@ -30,8 +37,10 @@ public final class WorkerSizing {
      * @param count what the job gets
      * @param memoryCapped true when free memory lowered the count
      * @param availableBytes free physical memory used for the cap, or -1 when unknown
+     * @param bytesPerWorker memory allowed per process, or -1 when not known (no cap)
      */
-    public record Count(int requested, int wanted, int count, boolean memoryCapped, long availableBytes) {
+    public record Count(
+            int requested, int wanted, int count, boolean memoryCapped, long availableBytes, long bytesPerWorker) {
         /** @return one line for the log or a status label */
         public String describe() {
             String base = requested <= 0
@@ -43,9 +52,10 @@ public final class WorkerSizing {
             return base
                     + String.format(
                             Locale.ROOT,
-                            ", lowered from %d because only %.1f GB of memory is free",
+                            ", lowered from %d because only %.1f GB of memory is free (about %.2f GB per " + "process)",
                             wanted,
-                            availableBytes / (1024.0 * 1024 * 1024));
+                            availableBytes / (1024.0 * 1024 * 1024),
+                            bytesPerWorker / (1024.0 * 1024 * 1024));
         }
     }
 
@@ -57,28 +67,56 @@ public final class WorkerSizing {
     }
 
     /**
+     * Memory one Python process takes while unmixing tiles of an image.
+     *
+     * @param channels image channels
+     * @param components reference components
+     * @return bytes, or -1 when the image or references are not known yet (channels or
+     *     components 0 or less)
+     */
+    public static long bytesPerWorker(int channels, int components) {
+        if (channels <= 0 || components <= 0) {
+            return -1;
+        }
+        return BASE_BYTES + channels * BYTES_PER_CHANNEL + components * BYTES_PER_COMPONENT;
+    }
+
+    /**
      * @param preference requested count, 0 or less for automatic
      * @param cores available processors
      * @param availableBytes free physical memory, or a negative value when unknown
+     * @param bytesPerWorker memory per process ({@link #bytesPerWorker}), or a negative value when
+     *     unknown; either unknown means no memory cap
      * @return the count to use, at least 1
      */
-    public static Count resolve(int preference, int cores, long availableBytes) {
+    public static Count resolve(int preference, int cores, long availableBytes, long bytesPerWorker) {
         int wanted = preference <= 0 ? autoCount(cores) : Math.min(preference, Math.max(1, cores));
         int count = wanted;
         boolean capped = false;
-        if (availableBytes >= 0) {
-            int byMemory = (int) Math.max(1, Math.min(Integer.MAX_VALUE, availableBytes / BYTES_PER_WORKER));
+        if (availableBytes >= 0 && bytesPerWorker > 0) {
+            int byMemory = (int) Math.max(1, Math.min(Integer.MAX_VALUE, availableBytes / bytesPerWorker));
             if (byMemory < wanted) {
                 count = byMemory;
                 capped = true;
             }
         }
-        return new Count(Math.max(0, preference), wanted, count, capped, availableBytes);
+        return new Count(Math.max(0, preference), wanted, count, capped, availableBytes, bytesPerWorker);
     }
 
-    /** {@link #resolve(int, int, long)} for this machine. */
-    public static Count resolve(int preference) {
-        return resolve(preference, Runtime.getRuntime().availableProcessors(), availableMemoryBytes());
+    /**
+     * {@link #resolve(int, int, long, long)} for this machine.
+     *
+     * @param preference requested count, 0 or less for automatic
+     * @param channels image channels, or 0 when not known yet (then free memory is not checked)
+     * @param components reference components, or 0 when not known yet
+     * @return the count to use, at least 1
+     */
+    public static Count resolve(int preference, int channels, int components) {
+        return resolve(
+                preference,
+                Runtime.getRuntime().availableProcessors(),
+                availableMemoryBytes(),
+                bytesPerWorker(channels, components));
     }
 
     /**
