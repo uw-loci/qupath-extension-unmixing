@@ -819,8 +819,9 @@ score (`remix_score`: the score per component, the components below 0.90, how it
 its noise model, the pixel sample and the seed, or why it was not computed). For each output
 component, `components` gives its distance from the nearest mix of the other references, that
 mix, and a verdict (`separable`, `close to a mix of the others`, `matches a mix of the others`);
-`run.txt` marks a component that matches a mix as FLAGGED. Preview records the same two in its
-own run record. When the reference set used curves downloaded from FPbase, the record names the
+`run.txt` marks a component that matches a mix as FLAGGED, and the unmixed image's metadata names
+it under **Unmixing components matching a mix**. Preview records the same two in its own run
+record. When the reference set used curves downloaded from FPbase, the record names the
 address, the download date and the cache folder, and `run.txt` credits FPbase.
 
 The region's annotation IDs and outlines are part of the fingerprint, in `run.json` and the output
