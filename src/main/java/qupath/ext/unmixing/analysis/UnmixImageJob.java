@@ -41,6 +41,7 @@ import qupath.ext.unmixing.run.RunRecord;
 import qupath.ext.unmixing.run.ScriptTemplates;
 import qupath.ext.unmixing.run.UnmixingPaths;
 import qupath.ext.unmixing.service.ApposeSupport;
+import qupath.ext.unmixing.service.ApposeUnmixingService;
 import qupath.ext.unmixing.service.WorkerSizing;
 import qupath.ext.unmixing.spectra.ReferenceSet;
 import qupath.lib.common.GeneralTools;
@@ -1033,7 +1034,13 @@ public final class UnmixImageJob {
         s.tileSize = UnmixingSettings.TILE_SIZE;
         s.workers = settings.workers() > 0
                 ? settings.workers()
-                : WorkerSizing.resolve(UnmixingPreferences.getWorkers(), refs.nChannels(), refs.nComponents())
+                : WorkerSizing.resolve(
+                                UnmixingPreferences.getWorkers(),
+                                refs.nChannels(),
+                                refs.nComponents(),
+                                UnmixingPreferences.getGpuSolver()
+                                        && refs.nComponents() <= UnmixingSettings.GPU_MAX_COMPONENTS
+                                        && ApposeUnmixingService.isGpuEnvironmentCurrent())
                         .count();
         s.compression = "measurements".equals(settings.output()) ? null : "lossless";
         s.solver = UnmixingSettings.solverFor(refs.nComponents());

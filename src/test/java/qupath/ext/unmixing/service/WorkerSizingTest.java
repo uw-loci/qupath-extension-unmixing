@@ -66,6 +66,16 @@ class WorkerSizingTest {
         assertCovers(582 + 50, 32, 8);
     }
 
+    @Test
+    void gpuProcessesAreAllowedTheirMeasuredExtraMemory() {
+        // Summed RSS of four processes (with launchers), GPU run minus CPU run, whole runs on Linux.
+        long luca = (1817 - 1071) * 1024L * 1024 / 4;
+        long bands32 = (2854 - 1862) * 1024L * 1024 / 4;
+        assertTrue(WorkerSizing.bytesPerWorker(5, 4, true) - WorkerSizing.bytesPerWorker(5, 4) >= luca);
+        assertTrue(WorkerSizing.bytesPerWorker(32, 8, true) - WorkerSizing.bytesPerWorker(32, 8) >= bands32);
+        assertEquals(WorkerSizing.bytesPerWorker(5, 4), WorkerSizing.bytesPerWorker(5, 4, false));
+    }
+
     private static void assertCovers(long measuredMb, int channels, int components) {
         long estimate = WorkerSizing.bytesPerWorker(channels, components);
         long measured = measuredMb * 1024 * 1024;

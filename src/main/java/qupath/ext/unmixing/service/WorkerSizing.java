@@ -28,6 +28,12 @@ public final class WorkerSizing {
     static final long BASE_BYTES = 220 * MB;
     static final long BYTES_PER_CHANNEL = 25 * MB / 2;
     static final long BYTES_PER_COMPONENT = 4 * MB;
+    /*
+     * Added per process when it runs the GPU solver (CUDA's host-side memory): whole runs on Linux
+     * measured 186 MB (5 channels, 4 components) and 247 MB (32 channels, 8 components) more per
+     * process than the same runs on the CPU.
+     */
+    static final long GPU_EXTRA_BYTES = 256 * MB;
     /** Upper limit of the automatic choice. */
     public static final int AUTO_MAX = 4;
 
@@ -75,10 +81,26 @@ public final class WorkerSizing {
      *     components 0 or less)
      */
     public static long bytesPerWorker(int channels, int components) {
+        return bytesPerWorker(channels, components, false);
+    }
+
+    /**
+     * Memory one Python process takes while unmixing tiles of an image.
+     *
+     * @param channels image channels
+     * @param components reference components
+     * @param gpu true when the process runs the GPU solver
+     * @return bytes, or -1 when the image or references are not known yet (channels or
+     *     components 0 or less)
+     */
+    public static long bytesPerWorker(int channels, int components, boolean gpu) {
         if (channels <= 0 || components <= 0) {
             return -1;
         }
-        return BASE_BYTES + channels * BYTES_PER_CHANNEL + components * BYTES_PER_COMPONENT;
+        return BASE_BYTES
+                + channels * BYTES_PER_CHANNEL
+                + components * BYTES_PER_COMPONENT
+                + (gpu ? GPU_EXTRA_BYTES : 0);
     }
 
     /**
@@ -112,11 +134,24 @@ public final class WorkerSizing {
      * @return the count to use, at least 1
      */
     public static Count resolve(int preference, int channels, int components) {
+        return resolve(preference, channels, components, false);
+    }
+
+    /**
+     * {@link #resolve(int, int, long, long)} for this machine.
+     *
+     * @param preference requested count, 0 or less for automatic
+     * @param channels image channels, or 0 when not known yet (then free memory is not checked)
+     * @param components reference components, or 0 when not known yet
+     * @param gpu true when the processes will run the GPU solver
+     * @return the count to use, at least 1
+     */
+    public static Count resolve(int preference, int channels, int components, boolean gpu) {
         return resolve(
                 preference,
                 Runtime.getRuntime().availableProcessors(),
                 availableMemoryBytes(),
-                bytesPerWorker(channels, components));
+                bytesPerWorker(channels, components, gpu));
     }
 
     /**
