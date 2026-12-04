@@ -317,9 +317,9 @@ public class ApposeUnmixingService {
                 if (line == null) {
                     return;
                 }
-                logger.info("{}{}", prefix, line);
+                logger.info("{}{}", prefix, asciiLogLine(line));
                 PythonConsoleWindow.appendMessage(prefix + line);
-                RunLog.forwardPython(prefix + line);
+                RunLog.forwardPython(prefix + asciiLogLine(line));
             });
             service.init("import numpy\n" + loadScript("init_unmixing.py"));
 
@@ -484,7 +484,7 @@ public class ApposeUnmixingService {
                 pixi,
                 envBase,
                 envBase.resolve("pixi.toml"),
-                line -> logger.info("[pixi] {}", line),
+                line -> logger.info("[pixi] {}", asciiLogLine(line)),
                 "install",
                 "--frozen");
         logger.info("pixi install --frozen finished in {} ms", ApposeSupport.elapsedMs(start));
@@ -599,7 +599,7 @@ public class ApposeUnmixingService {
             service.debug(msg -> {
                 String line = consoleLine(msg);
                 if (line != null) {
-                    logger.info("[Unmixing GPU check] {}", line);
+                    logger.info("[Unmixing GPU check] {}", asciiLogLine(line));
                 }
             });
             service.init("import numpy\n" + loadScript("init_unmixing.py"));
@@ -667,6 +667,44 @@ public class ApposeUnmixingService {
             body = "<Python process " + body.substring("<worker ".length());
         }
         return body.length() > MAX_LINE ? body.substring(0, MAX_LINE) + "... [truncated]" : body;
+    }
+
+    /** Symbols pixi and Python print, and their ASCII forms for the log. */
+    private static final Map<Integer, String> ASCII_FORMS = Map.of(
+            0x2714, "[OK]",
+            0x2713, "[OK]",
+            0x2718, "[FAIL]",
+            0x2717, "[FAIL]",
+            0x26A0, "[WARN]",
+            0x2192, "->",
+            0x2190, "<-",
+            0x2026, "...",
+            0x00B5, "u",
+            0x03BC, "u");
+
+    /**
+     * A line for QuPath's log, ASCII only: the log can be written in cp1252 on Windows, where other
+     * characters fail. Known symbols get ASCII forms, anything else becomes {@code ?}. The Python
+     * console keeps the original text.
+     */
+    static String asciiLogLine(String line) {
+        if (line == null) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder(line.length());
+        line.codePoints().forEach(cp -> {
+            if (cp < 0x80) {
+                sb.appendCodePoint(cp);
+            } else {
+                String form = ASCII_FORMS.get(cp);
+                if (form != null) {
+                    sb.append(form);
+                } else if (cp != 0xFE0F) {
+                    sb.append('?');
+                }
+            }
+        });
+        return sb.toString();
     }
 
     private static String loadScript(String fileName) throws IOException {

@@ -728,8 +728,10 @@ top. Attach the saved file to a bug report (it contains folder paths; read it fi
 lines also go into the run's `run.log`.
 
 Harmless lines you can ignore: `WARN The lock file is up-to-date but uses an older format (v6)`
-from the package installer, once per Python process. It refers to the format of the shipped list
-of package versions, not to the versions themselves.
+from the package installer (pixi), once per Python process. It appears only when the pixi in the
+shared Appose folder is newer than the 0.58.0 that Appose downloads (someone upgraded it by hand),
+and refers to the format of the shipped list of package versions, not to the versions themselves.
+The list stays in format v6 because pixi 0.58.0 cannot read v7.
 
 </details>
 

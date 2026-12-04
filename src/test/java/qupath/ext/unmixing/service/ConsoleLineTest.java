@@ -56,4 +56,17 @@ class ConsoleLineTest {
                 "<Python process termination detected>",
                 ApposeUnmixingService.consoleLine("<worker process termination detected>"));
     }
+
+    @Test
+    void logLinesAreAsciiOnly() {
+        // pixi's install line, logged on every start before this was fixed.
+        assertEquals(
+                "[OK] The default environment has been installed.",
+                ApposeUnmixingService.asciiLogLine("\u2714 The default environment has been installed."));
+        assertEquals(
+                "[FAIL] x -> y ... 5 um", ApposeUnmixingService.asciiLogLine("\u2718 x \u2192 y \u2026 5 \u00b5m"));
+        assertEquals("Gr?n", ApposeUnmixingService.asciiLogLine("Gr\u00fcn"));
+        assertEquals("plain", ApposeUnmixingService.asciiLogLine("plain"));
+        assertNull(ApposeUnmixingService.asciiLogLine(null));
+    }
 }
