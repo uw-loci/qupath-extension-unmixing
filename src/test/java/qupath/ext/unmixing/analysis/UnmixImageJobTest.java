@@ -217,6 +217,8 @@ class UnmixImageJobTest {
         assertEquals(1, rec.images.size());
         assertEquals(4, rec.images.get(0).tiles);
         assertEquals(W * H, rec.images.get(0).solvedPixels);
+        assertEquals("Java stand-in", rec.images.get(0).solverPath);
+        assertTrue(Files.readString(paths.runText(id)).contains("    solver: Java stand-in"));
         assertNotNull(rec.images.get(0).outputEntryId);
         assertTrue(Files.isRegularFile(paths.runText(id)));
         String runLog = Files.readString(paths.runLog(id));
@@ -1065,7 +1067,8 @@ class UnmixImageJobTest {
             return (chw, c, h, w) -> {
                 tiles.incrementAndGet();
                 float[][] bands = solve(chw, c, h, w);
-                return new TileUnmixer.Result(bands, new TileUnmixer.TileStats((long) h * w, 0, 0, 0, 0, 1));
+                return new TileUnmixer.Result(
+                        bands, new TileUnmixer.TileStats((long) h * w, 0, 0, 0, 0, 1, "Java stand-in"));
             };
         }
 

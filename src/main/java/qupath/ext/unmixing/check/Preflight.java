@@ -63,7 +63,7 @@ public final class Preflight {
     static final double PIXEL_SIZE_TOLERANCE = 0.02;
     /** Saturated-pixel fraction above which W6 warns. */
     static final double SATURATION_LIMIT = 0.001;
-    /** Above this many components LUMIC uses its per-pixel solver. */
+    /** Above this many components the per-pixel nnls solver runs (init_unmixing.solve_abundances). */
     static final int FAST_SOLVER_MAX_COMPONENTS = 6;
 
     /** Same length as a real run ID, for the path-length rule. */
@@ -127,8 +127,8 @@ public final class Preflight {
                 rows.add(global(
                         Severity.INFO,
                         "I3",
-                        "%d components: more than six components uses LUMIC's slower solver; expect several "
-                                + "times longer runs. More Python processes help.",
+                        "%d components: more than six components are fit pixel by pixel (LUMIC's nnls method), "
+                                + "several times slower than up to six. More Python processes help.",
                         k));
             }
         }

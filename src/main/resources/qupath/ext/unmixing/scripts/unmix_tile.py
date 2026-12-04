@@ -19,21 +19,21 @@ Inputs (Appose injects them as Python variables):
 
 Outputs (task.outputs):
     stats : JSON string {"solved_pixels", "zero_pixels", "nan_pixels",
-            "bvls_fallback", "seconds", "sum_sq_res", "sum_sq_x"}
+            "bvls_fallback", "solver", "seconds", "sum_sq_res", "sum_sq_x"}
+    solver is the solver that ran (solve_abundances in init_unmixing.py), or
+    null when no pixel needed a fit.
     sum_sq_res and sum_sq_x are over the fitted and all-zero pixels, so Java can
     report the region's relative residual ||X - A S|| / ||X||.
 
 All-zero pixels (and pixels Java zeroed outside the chosen annotations) get
 abundance 0 and residual 0 without a solve. Holds unmix_lock (init_unmixing.py)
-around the LUMIC call; the solver comes from solver_for(K), which never writes
+around the solve, solve_abundances() from init_unmixing.py, which never writes
 to stdout. Ends with gc.collect(), which frees the previous tile's arrays.
 """
 
 import gc
 import json
-import re
 import time
-import warnings
 
 import numpy as np
 
@@ -42,7 +42,7 @@ import numpy as np
 task.update(message="unmix_tile started")
 
 t0 = time.time()
-from lumic import normalize_components, positive_least_squares  # noqa: E402
+from lumic import normalize_components  # noqa: E402
 
 img = image.ndarray()
 dst = out.ndarray()
@@ -69,16 +69,12 @@ do_norm = False if normalization in (None, "", "none") else normalization
 components = normalize_components(spectra, do_norm=do_norm)
 abundance = np.zeros((n, k), dtype=np.float64)
 bvls_fallback = 0
+solver = None
 if solve.any():
-    with unmix_lock, warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always", RuntimeWarning)
-        abundance[solve] = positive_least_squares(
-            pixels[solve], components, do_norm=False, solver=solver_for(k)
+    with unmix_lock:
+        abundance[solve], bvls_fallback, solver = solve_abundances(
+            pixels[solve], components
         )
-    for warning in caught:
-        found = re.search(r"BVLS fallback was used for (\d+)", str(warning.message))
-        if found:
-            bvls_fallback += int(found.group(1))
 
 unresolved = solve & np.isnan(abundance).any(axis=1)
 abundance[unresolved] = 0.0  # residual below is then the whole pixel
@@ -110,6 +106,7 @@ task.outputs["stats"] = json.dumps(
         "zero_pixels": int(zero.sum()),
         "nan_pixels": int((nonfinite | unresolved).sum()),
         "bvls_fallback": int(bvls_fallback),
+        "solver": solver,
         "seconds": time.time() - t0,
         "sum_sq_res": sum_sq_res,
         "sum_sq_x": sum_sq_x,

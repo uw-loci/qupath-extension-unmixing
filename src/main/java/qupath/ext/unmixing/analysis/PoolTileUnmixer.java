@@ -76,6 +76,9 @@ public final class PoolTileUnmixer implements TileUnmixer {
                 o.get("nan_pixels").getAsLong(),
                 o.get("bvls_fallback").getAsLong(),
                 o.get("sum_sq_res").getAsDouble(),
-                o.get("sum_sq_x").getAsDouble());
+                o.get("sum_sq_x").getAsDouble(),
+                o.has("solver") && !o.get("solver").isJsonNull()
+                        ? o.get("solver").getAsString()
+                        : null);
     }
 }

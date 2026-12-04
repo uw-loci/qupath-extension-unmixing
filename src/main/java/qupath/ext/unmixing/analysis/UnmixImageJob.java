@@ -660,6 +660,7 @@ public final class UnmixImageJob {
         result.zeroPixels = stats.zeroPixels();
         result.nanPixels = stats.nanPixels();
         result.bvlsFallbackPixels = stats.bvlsFallback();
+        result.solverPath = stats.solver();
         result.pixelSha256 = computed.pixelHash();
         double rel = stats.relativeResidual();
         result.relativeResidual = Double.isFinite(rel) ? rel : null;

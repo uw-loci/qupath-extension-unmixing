@@ -14,10 +14,13 @@ All output goes to sys.stderr: Appose uses stdout for its JSON protocol.
 
 import logging
 import os
+import re
 import sys
 import threading
 import time
 import warnings
+
+import numpy as np
 
 logging.basicConfig(
     level=logging.INFO,
@@ -49,6 +52,85 @@ def solver_for(k):
     the protocol.
     """
     return "auto" if k <= 6 else "nnls"
+
+
+# --- Abundance solver for image tiles ------------------------------------------
+
+BVLS_FALLBACK_PATTERN = re.compile(r"BVLS fallback was used for (\d+)")
+
+SOLVER_LUMIC_AUTO = "LUMIC positive_least_squares (solver auto)"
+SOLVER_LUMIC_NNLS = "LUMIC positive_least_squares (solver nnls)"
+SOLVER_DIRECT_NNLS = (
+    "LUMIC nnls path without scikit-learn: SciPy nnls per pixel in LUMIC's batches of 1000,"
+    " LUMIC's BVLS retry (same result as LUMIC's solver nnls)"
+)
+
+
+def solve_abundances(pixels, components):
+    """Nonnegative abundances of pixels for references already normalized.
+
+    Up to 6 components this is LUMIC positive_least_squares(solver="auto").
+    Above 6 it makes the calls LUMIC's solver="nnls" makes (scipy.optimize.nnls
+    per pixel, batches of 1000, LUMIC's own BVLS retry for a batch that nnls
+    rejects) without scikit-learn's LinearRegression and joblib around each
+    call, which cost three quarters of the time. The result is bit-identical
+    (test_solver.py compares it with LUMIC). If LUMIC no longer has its BVLS
+    helper, LUMIC's own solver="nnls" runs instead.
+
+    pixels: (N, C) float64; components: (K, C) float64.
+    Returns (abundance (N, K), bvls_fallback count, solver description); rows
+    still unresolved after the retry are NaN.
+    """
+    k = components.shape[0]
+    if k > 6:
+        try:
+            from lumic.unmixing import _solve_batch_with_bvls
+        except ImportError:
+            _solve_batch_with_bvls = None
+        if _solve_batch_with_bvls is not None:
+            abundance, fallback = nnls_direct(
+                pixels, components, _solve_batch_with_bvls
+            )
+            return abundance, fallback, SOLVER_DIRECT_NNLS
+    from lumic import positive_least_squares
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", RuntimeWarning)
+        abundance = positive_least_squares(
+            pixels, components, do_norm=False, solver=solver_for(k)
+        )
+    fallback = 0
+    for warning in caught:
+        found = BVLS_FALLBACK_PATTERN.search(str(warning.message))
+        if found:
+            fallback += int(found.group(1))
+    return abundance, fallback, SOLVER_LUMIC_AUTO if k <= 6 else SOLVER_LUMIC_NNLS
+
+
+def nnls_direct(mixed, components, bvls_retry, batch_size=1000):
+    """LUMIC positive_least_squares(solver="nnls", do_norm=False) without scikit-learn.
+
+    Returns (abundance (N, K), observations refit by bvls_retry).
+    """
+    from scipy import optimize
+
+    x = components.T
+    n = mixed.shape[0]
+    abundance = np.ndarray((n, components.shape[0]), dtype=float)
+    fallback = 0
+    for start in range(0, n, batch_size):
+        stop = min(start + batch_size, n)
+        y = mixed[start:stop, :].T
+        try:
+            abundance[start:stop, :] = np.vstack(
+                [optimize.nnls(x, y[:, j])[0] for j in range(y.shape[1])]
+            )
+        except RuntimeError:
+            abundance[start:stop, :], _ = bvls_retry(
+                components, mixed[start:stop, :], start
+            )
+            fallback += stop - start
+    return abundance, fallback
 
 
 # --- stdout guard ---------------------------------------------------------------

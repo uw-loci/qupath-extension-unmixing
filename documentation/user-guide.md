@@ -561,7 +561,7 @@ records can be searched.
 | W7 | Warning | Floating-point pixels and no channel wavelengths. This is what most exported unmixing results look like; unmix the raw detector channels instead. |
 | I1 | Note | Wavelengths unknown for the image or the set; only the channel count was checked. |
 | I2 | Note | The image has z-slices or time points; says whether only the current plane or every plane is unmixed. |
-| I3 | Note | More than six components: LUMIC uses its slower solver; expect several times longer runs. More Python processes help. |
+| I3 | Note | More than six components: they are fit pixel by pixel (LUMIC's nnls method), several times slower than up to six. More Python processes help. |
 | I4 | Note | At most eight integer channels without wavelengths. If these are filter channels rather than a lambda stack, unmixing corrects crosstalk between them; measure references on single-stained areas (emission curves need detector bands). |
 
 W3, W4 and W5 compare an image with the other images of the same run (only those with the
@@ -638,6 +638,10 @@ component that is absent still gets small positive abundances, because noise tha
 below zero is clipped. Its mean over a region is therefore above zero, more so in dim regions, so
 judge presence against a region known to lack that dye, not against zero. Up to six components
 LUMIC uses a fast solver; above six, a per-pixel solver that gives the same results more slowly.
+Above six, the extension makes the same per-pixel calls as LUMIC's own `nnls` method (SciPy's
+`nnls`, in LUMIC's batches, with LUMIC's retry for a batch it cannot solve) but calls SciPy
+directly instead of through scikit-learn, which is about four times faster; the results are
+identical to the last bit (tested against LUMIC). Each image's record names the solver that ran.
 
 **Normalization and the abundance scale.** An abundance has no fixed unit; it is measured against
 the reference spectrum's own scale. Before the fit, each reference is scaled:
@@ -774,7 +778,7 @@ solver) and the run's handling choices (existing image policy, name, copying ann
 warnings were passed); the Python, numpy, scipy and scikit-learn versions of the Python processes
 (filled once they start; a run that unmixed nothing says "Python not started in this run");
 every data-check line; and for each image its size, channels, pixel size, outcome, output file
-and entry, tile count, time, counts of solved, all-zero and unresolved pixels, the relative
+and entry, tile count, time, the solver that ran, counts of solved, all-zero and unresolved pixels, the relative
 residual, a SHA-256 of the computed pixel values, the fingerprint and its parts (including a
 SHA-256 of the source pixels that were unmixed), and what the saturation sample read. When the reference set used curves downloaded from FPbase, the record names the
 address, the download date and the cache folder, and `run.txt` credits FPbase.

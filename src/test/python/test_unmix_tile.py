@@ -23,6 +23,7 @@ SCRIPTS = (
     / "main/resources/qupath/ext/unmixing/scripts"
 )
 SCRIPT = (SCRIPTS / "unmix_tile.py").read_text(encoding="utf-8")
+INIT = (SCRIPTS / "init_unmixing.py").read_text(encoding="utf-8")
 
 
 class FakeNDArray:
@@ -42,8 +43,15 @@ class FakeTask:
         self.updates.append(message)
 
 
-def solver_for(k):
-    return "auto" if k <= 6 else "nnls"
+def init_scope():
+    """The globals init_unmixing.py gives every task, as the service runs it."""
+    scope = {"__name__": "__appose_init__"}
+    exec(compile("import numpy\n" + INIT, "init_unmixing.py", "exec"), scope)
+    assert scope["init_error"] is None, scope["init_error"]
+    return scope
+
+
+INIT_SCOPE = init_scope()
 
 
 def run_tile(image, basis, normalization="none", residual="rms", nan_policy="zero"):
@@ -74,7 +82,7 @@ def run_tile_scope(
         "residual": residual,
         "nan_policy": nan_policy,
         "unmix_lock": threading.Lock(),
-        "solver_for": solver_for,
+        "solve_abundances": INIT_SCOPE["solve_abundances"],
     }
     if cycle:
         task.scope = scope

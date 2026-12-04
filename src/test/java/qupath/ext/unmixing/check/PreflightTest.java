@@ -518,8 +518,8 @@ class PreflightTest {
         PreflightReport r = check(k7, f);
         PreflightReport.Row row = only(r, "I3");
         assertEquals(
-                "7 components: more than six components uses LUMIC's slower solver; expect several times longer "
-                        + "runs. More Python processes help.",
+                "7 components: more than six components are fit pixel by pixel (LUMIC's nnls method), several "
+                        + "times slower than up to six. More Python processes help.",
                 row.message());
         assertEquals(List.of("eight"), r.imagesToRun());
     }

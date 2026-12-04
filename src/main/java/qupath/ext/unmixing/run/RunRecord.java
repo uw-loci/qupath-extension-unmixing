@@ -213,6 +213,9 @@ public final class RunRecord {
         public long zeroPixels;
         public long nanPixels;
         public long bvlsFallbackPixels;
+        /** The solver that ran, as the Python process names it (several joined by "; "), or null. */
+        public String solverPath;
+
         public Double relativeResidual;
         /** SHA-256 of the computed level-0 values (see UnmixedImageServer.pixelHash), or null. */
         public String pixelSha256;
@@ -501,6 +504,9 @@ public final class RunRecord {
                                     ? ""
                                     : ", " + im.region.shapes.size() + " annotation(s), geometry SHA-256 "
                                             + im.region.sha256);
+                }
+                if (im.solverPath != null) {
+                    line(sb, "    solver: %s", im.solverPath);
                 }
                 if (im.fingerprint != null) {
                     line(sb, "    fingerprint %s (source pixels SHA-256 %s)", im.fingerprint, im.inputSha256);
