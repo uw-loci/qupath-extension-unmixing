@@ -44,9 +44,12 @@ public final class AnnotationReferences {
     public static final String GROUP_ANNOTATION = "annotation";
     /** Per class when every annotation has a class, otherwise per annotation. */
     public static final String GROUP_AUTO = "auto";
+    /** One component per image: every annotation pooled, named after the image (single-stain controls). */
+    public static final String GROUP_IMAGE = "image";
 
     /**
-     * @param grouping {@link #GROUP_CLASS}, {@link #GROUP_ANNOTATION} or {@link #GROUP_AUTO}
+     * @param grouping {@link #GROUP_CLASS}, {@link #GROUP_ANNOTATION}, {@link #GROUP_AUTO} or
+     *     {@link #GROUP_IMAGE}
      * @param brighterHalf keep only the brighter half of each annotation's pixels
      * @param skipSaturated leave out pixels at the pixel type's maximum
      */
@@ -105,7 +108,12 @@ public final class AnnotationReferences {
             if (problem != null) {
                 throw new IllegalArgumentException(a.getDisplayedName() + ": " + problem);
             }
-            if (GROUP_CLASS.equals(grouping)) {
+            if (GROUP_IMAGE.equals(grouping)) {
+                if (groups.isEmpty()) {
+                    groups.add(new Group(ReferenceBuilders.stripExtension(imageName), null));
+                }
+                groups.get(0).annotations.add(a);
+            } else if (GROUP_CLASS.equals(grouping)) {
                 String cls = a.getPathClass().toString();
                 byClass.computeIfAbsent(cls, c -> {
                             Group g = new Group(c, c);
@@ -171,10 +179,11 @@ public final class AnnotationReferences {
                 }
                 return g;
             case GROUP_ANNOTATION:
+            case GROUP_IMAGE:
                 return g;
             default:
                 throw new IllegalArgumentException(
-                        "grouping must be 'class', 'annotation' or 'auto', not '" + grouping + "'");
+                        "grouping must be 'class', 'annotation', 'image' or 'auto', not '" + grouping + "'");
         }
     }
 

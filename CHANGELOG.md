@@ -103,7 +103,8 @@ NVIDIA cards, Linux and Windows; off by default.
   GPU device.
 - Scripting: `qupath.ext.unmixing.scripting.UnmixingScripts` (`check`, `checkImage`,
   `unmixImage`, `unmixEntry`, `unmixProject`, `unmixAnnotation`, `preview`, `projectScript`,
-  `saveProjectScript`, `referencesFromAnnotations`, `referencesFromLibrary`,
+  `saveProjectScript`, `referencesFromAnnotations`, `referencesFromImages` (one set from
+  single-stain controls on separate images), `referencesFromLibrary`,
   `referencesFromCandidates`). Option maps refuse unknown keys.
 
 ### Platforms

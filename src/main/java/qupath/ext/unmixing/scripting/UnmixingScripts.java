@@ -334,7 +334,8 @@ public final class UnmixingScripts {
      *
      * @param name set name, saved as {@code <project>/unmixing/references/<name>.json}, or an
      *     absolute path ending in {@code .json}
-     * @param options {@code grouping} ({@code auto} | {@code class} | {@code annotation}), {@code
+     * @param options {@code grouping} ({@code auto} | {@code class} | {@code annotation} | {@code
+     *     image}), {@code
      *     brighterHalf} (false), {@code skipSaturated} (true), {@code overwrite} (false), {@code withoutNames} (false: true leaves
      *     image names, file locations and annotation names out of the file); null for defaults
      * @return the path of the file written
@@ -349,6 +350,58 @@ public final class UnmixingScripts {
             }
         }
         return ReferenceBuilders.fromAnnotations(runner(), QP.getProject(), imageData, areas, name, options)
+                .toString();
+    }
+
+    /**
+     * Builds one reference set from annotations on several images, for example single-stain
+     * control slides with one dye each. Each image is measured as the Reference Spectra window
+     * measures it (one run record per image), and the components are saved together as one set
+     * that lists every source image.
+     *
+     * <pre>{@code
+     * UnmixingScripts.referencesFromImages(getProject(), ['DAPI.im3', 'CD8 540.im3', 'AF.im3'],
+     *         'controls', [grouping: 'image'])
+     * }</pre>
+     *
+     * @param project the project the images are in
+     * @param images project image names, project entries or {@code ImageData}; every area
+     *     annotation on each image is measured
+     * @param name set name, as for {@link #referencesFromAnnotations}
+     * @param options as for {@link #referencesFromAnnotations}, plus {@code grouping: 'image'}
+     *     (one component per image, all its annotations pooled, named after the image)
+     * @return the path of the file written
+     */
+    public static String referencesFromImages(
+            Project<BufferedImage> project, List<?> images, String name, Map<String, ?> options) throws IOException {
+        Map<Object, Collection<PathObject>> byImage = new LinkedHashMap<>();
+        for (Object image : images == null ? List.of() : images) {
+            byImage.put(image, null);
+        }
+        return referencesFromImages(project, byImage, name, options);
+    }
+
+    /**
+     * As {@link #referencesFromImages(Project, List, String, Map)}, with the annotations to
+     * measure given per image.
+     *
+     * <pre>{@code
+     * def dapi = getProject().getImageList().find { it.getImageName() == 'DAPI.im3' }
+     * def boxes = dapi.readHierarchy().getAnnotationObjects().findAll { it.getPathClass() == getPathClass('DAPI') }
+     * UnmixingScripts.referencesFromImages(getProject(), [(dapi): boxes, 'CD8 540.im3': null], 'controls', null)
+     * }</pre>
+     *
+     * @param imagesAndAnnotations keys: project image names, project entries or {@code ImageData};
+     *     values: the annotations to measure on that image, or null for every area annotation on it
+     */
+    public static String referencesFromImages(
+            Project<BufferedImage> project,
+            Map<?, ? extends Collection<PathObject>> imagesAndAnnotations,
+            String name,
+            Map<String, ?> options)
+            throws IOException {
+        return ReferenceBuilders.fromImages(
+                        runner(), project, imagesAndAnnotations, name, options, QP.getCurrentImageData())
                 .toString();
     }
 

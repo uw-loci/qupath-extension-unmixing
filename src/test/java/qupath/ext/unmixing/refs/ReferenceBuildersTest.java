@@ -189,4 +189,113 @@ class ReferenceBuildersTest {
                 () -> new ReferenceBuilders.Opts(Map.of("npc", 4.5), "npc").integer("npc", 4));
         assertEquals(9, new ReferenceBuilders.Opts(Map.of("npc", 9), "npc").integer("npc", 4));
     }
+
+    /** region_spectrum as AnnotationReferencesTest's fake, save_references as CopyRunner. */
+    static final class AnnotationRunner implements ScriptRunner {
+        final AnnotationReferencesTest.FakeRegionRunner region = new AnnotationReferencesTest.FakeRegionRunner();
+        final ReferenceWriterTest.CopyRunner save = new ReferenceWriterTest.CopyRunner();
+
+        @Override
+        public com.google.gson.JsonObject run(
+                String script, Map<String, Object> inputs, java.util.function.BiConsumer<Long, Long> p)
+                throws IOException {
+            return "save_references".equals(script) ? save.run(script, inputs, p) : region.run(script, inputs, p);
+        }
+    }
+
+    private qupath.lib.projects.Project<java.awt.image.BufferedImage> project() throws IOException {
+        Files.createDirectories(dir.resolve("p"));
+        return qupath.lib.projects.Projects.createProject(
+                dir.resolve("p").toFile(), java.awt.image.BufferedImage.class);
+    }
+
+    /** A synthetic image whose metadata name is {@code name}, with the given annotations. */
+    private static ImageData<java.awt.image.BufferedImage> control(
+            String name, qupath.lib.objects.PathObject... annotations) {
+        ImageData<java.awt.image.BufferedImage> d = AnnotationReferencesTest.image();
+        var md = new qupath.lib.images.servers.ImageServerMetadata.Builder(
+                        d.getServer().getMetadata())
+                .name(name)
+                .build();
+        d.updateServerMetadata(md);
+        d.getHierarchy().addObjects(List.of(annotations));
+        return d;
+    }
+
+    @Test
+    void singleStainControlsOnSeparateImagesMakeOneSet() throws IOException {
+        var project = project();
+        AnnotationRunner runner = new AnnotationRunner();
+        var dapi = control(
+                "DAPI.im3",
+                AnnotationReferencesTest.rect(10, 10, 10, 10, null, null),
+                AnnotationReferencesTest.rect(20, 25, 5, 5, null, null));
+        var cd8 = control("CD8 540.im3", AnnotationReferencesTest.rect(60, 10, 20, 20, null, null));
+        Map<Object, java.util.Collection<qupath.lib.objects.PathObject>> byImage = new java.util.LinkedHashMap<>();
+        byImage.put(dapi, null);
+        byImage.put(cd8, null);
+
+        Path saved =
+                ReferenceBuilders.fromImages(runner, project, byImage, "controls", Map.of("grouping", "image"), null);
+
+        assertEquals(project.getPath().getParent().resolve("unmixing/references/controls.json"), saved);
+        var call = runner.save.calls.get(0);
+        assertEquals(List.of("DAPI", "CD8 540"), call.get("names"), "one component per image, named after it");
+        String prov = (String) call.get("provenance_json");
+        assertTrue(prov.contains("\"images\":[{\"name\":\"DAPI.im3\""), prov);
+        assertTrue(prov.contains("\"name\":\"CD8 540.im3\""), prov);
+        // The window's records: one measure run per image, then one save run.
+        var paths = qupath.ext.unmixing.run.UnmixingPaths.forProject(project);
+        List<String> kinds = qupath.ext.unmixing.run.RunLog.readIndex(paths).stream()
+                .map(r -> r[1])
+                .toList();
+        assertEquals(
+                List.of(
+                        qupath.ext.unmixing.run.RunRecord.KIND_REFERENCES_FROM_ANNOTATIONS,
+                        qupath.ext.unmixing.run.RunRecord.KIND_REFERENCES_FROM_ANNOTATIONS,
+                        qupath.ext.unmixing.run.RunRecord.KIND_REFERENCES_SAVED),
+                kinds);
+    }
+
+    @Test
+    void scriptErrorsUseScriptWording() throws IOException {
+        var project = project();
+        // One class on one image: one component.
+        var one = control("only.tif", AnnotationReferencesTest.rect(10, 10, 10, 10, "Dye", null));
+        var e = assertThrows(
+                IllegalArgumentException.class,
+                () -> ReferenceBuilders.fromAnnotations(
+                        new AnnotationRunner(), project, one, one.getHierarchy().getAnnotationObjects(), "one", null));
+        assertTrue(
+                e.getMessage().startsWith("A reference set needs at least two components; this call made 1."),
+                e.getMessage());
+        assertTrue(!e.getMessage().contains("Check at least"), e.getMessage());
+
+        // The same class name on two images.
+        Map<Object, java.util.Collection<qupath.lib.objects.PathObject>> byImage = new java.util.LinkedHashMap<>();
+        byImage.put(control("a.tif", AnnotationReferencesTest.rect(10, 10, 10, 10, "Dye", null)), null);
+        byImage.put(control("b.tif", AnnotationReferencesTest.rect(60, 10, 10, 10, "Dye", null)), null);
+        var dup = assertThrows(
+                IllegalArgumentException.class,
+                () -> ReferenceBuilders.fromImages(new AnnotationRunner(), project, byImage, "dup", null, null));
+        assertTrue(dup.getMessage().contains("Two components are named Dye (from a.tif and b.tif)"), dup.getMessage());
+        assertTrue(dup.getMessage().contains("grouping: 'image'"), dup.getMessage());
+
+        // An image without area annotations is named before anything is measured.
+        AnnotationRunner runner = new AnnotationRunner();
+        Map<Object, java.util.Collection<qupath.lib.objects.PathObject>> empty = new java.util.LinkedHashMap<>();
+        empty.put(control("a.tif", AnnotationReferencesTest.rect(10, 10, 10, 10, null, null)), null);
+        empty.put(control("bare.tif"), null);
+        var none = assertThrows(
+                IllegalArgumentException.class,
+                () -> ReferenceBuilders.fromImages(runner, project, empty, "none", null, null));
+        assertEquals("bare.tif has no area annotations to measure.", none.getMessage());
+        assertTrue(runner.region.calls.isEmpty(), "measured before the check");
+
+        var grouping = assertThrows(
+                IllegalArgumentException.class,
+                () -> ReferenceBuilders.fromImages(runner, project, empty, "g", Map.of("grouping", "slide"), null));
+        assertTrue(grouping.getMessage().startsWith("grouping must be"), grouping.getMessage());
+        assertTrue(runner.region.calls.isEmpty(), "measured before the grouping check");
+    }
 }

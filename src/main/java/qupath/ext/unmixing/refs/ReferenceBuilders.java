@@ -11,6 +11,8 @@ package qupath.ext.unmixing.refs;
 
 import java.awt.image.BufferedImage;
 import java.io.IOException;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.util.ArrayList;
@@ -20,6 +22,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import qupath.ext.unmixing.check.ImageFacts;
 import qupath.ext.unmixing.run.RunRecord;
 import qupath.ext.unmixing.run.UnmixingPaths;
@@ -32,6 +36,8 @@ import qupath.lib.projects.ProjectImageEntry;
 
 /** The three reference builders end to end: build, then save with LUMIC. Used by the facade. */
 public final class ReferenceBuilders {
+
+    private static final Logger logger = LoggerFactory.getLogger(ReferenceBuilders.class);
 
     private ReferenceBuilders() {}
 
@@ -81,9 +87,211 @@ public final class ReferenceBuilders {
                 });
     }
 
+    /**
+     * Builds one set from annotations on several images (single-stain controls, for example),
+     * the way the Reference Spectra window combines them: one measure run per image, then one
+     * save run. See {@code UnmixingScripts.referencesFromImages}.
+     *
+     * @param byImage keys: a project image name, a {@link ProjectImageEntry} or an {@link
+     *     ImageData}; values: the annotations to measure on that image, or null for every area
+     *     annotation on it
+     * @param current the open image, used for an entry key that names it (so unsaved annotations
+     *     count); may be null
+     */
+    public static Path fromImages(
+            ScriptRunner runner,
+            Project<BufferedImage> project,
+            Map<?, ? extends Collection<PathObject>> byImage,
+            String name,
+            Map<String, ?> options,
+            ImageData<BufferedImage> current)
+            throws IOException {
+        UnmixingPaths.requireProject(project);
+        Opts o = new Opts(options, "grouping", "brighterHalf", "skipSaturated", "overwrite", "withoutNames");
+        Path target = target(project, name);
+        boolean overwrite = o.bool("overwrite", false);
+        if (Files.exists(target) && !overwrite) {
+            throw new FileAlreadyExistsException(
+                    target.toString(),
+                    null,
+                    "A reference set named " + name.strip()
+                            + " already exists. Choose another name, or pass overwrite: true.");
+        }
+        if (byImage == null || byImage.isEmpty()) {
+            throw new IllegalArgumentException("Give at least one image with annotations.");
+        }
+        AnnotationReferences.Options ao = new AnnotationReferences.Options(
+                o.string("grouping", AnnotationReferences.GROUP_AUTO),
+                o.bool("brighterHalf", false),
+                o.bool("skipSaturated", true));
+        // An unknown grouping is refused before any image is opened or measured.
+        AnnotationReferences.resolveGrouping(ao.grouping(), List.of());
+        List<ImageData<BufferedImage>> opened = new ArrayList<>();
+        try {
+            List<Source> sources = new ArrayList<>();
+            for (Map.Entry<?, ? extends Collection<PathObject>> e : byImage.entrySet()) {
+                sources.add(source(project, e.getKey(), e.getValue(), current, opened));
+            }
+            ReferenceDraft d = new ReferenceDraft();
+            String firstImage = null;
+            for (Source src : sources) {
+                AnnotationReferences.Result r = ReferenceRuns.measureAnnotations(
+                        project,
+                        RunRecord.TRIGGER_SCRIPT,
+                        runner,
+                        src.data(),
+                        src.imageName(),
+                        src.entryId(),
+                        src.areas(),
+                        ao,
+                        null,
+                        null);
+                if (d.nChannels() >= 0 && r.components().get(0).values().length != d.nChannels()) {
+                    throw new IllegalArgumentException(String.format(
+                            Locale.ROOT,
+                            "%s has %d channels but %s has %d. Every image must have the same channels, in the "
+                                    + "same order.",
+                            src.imageName(),
+                            r.components().get(0).values().length,
+                            firstImage,
+                            d.nChannels()));
+                }
+                d.add(
+                        r.components(),
+                        ReferenceDraft.METHOD_ANNOTATIONS,
+                        r.wavelengthsNm(),
+                        null,
+                        r.detectorProvenance(),
+                        r.imageProvenance());
+                firstImage = firstImage == null ? src.imageName() : firstImage;
+            }
+            requireSavable(d);
+            return ReferenceRuns.save(
+                            project,
+                            RunRecord.TRIGGER_SCRIPT,
+                            runner,
+                            d,
+                            target,
+                            overwrite,
+                            o.bool("withoutNames", false),
+                            Clock.systemUTC())
+                    .path();
+        } finally {
+            for (ImageData<BufferedImage> data : opened) {
+                try {
+                    data.getServer().close();
+                } catch (Exception e) {
+                    logger.debug("Could not close {}: {}", data.getServer().getPath(), e.toString());
+                }
+            }
+        }
+    }
+
+    /** One image of {@link #fromImages}: its data, names and the area annotations to measure. */
+    private record Source(ImageData<BufferedImage> data, String imageName, String entryId, List<PathObject> areas) {}
+
+    @SuppressWarnings("unchecked")
+    private static Source source(
+            Project<BufferedImage> project,
+            Object key,
+            Collection<PathObject> annotations,
+            ImageData<BufferedImage> current,
+            List<ImageData<BufferedImage>> opened)
+            throws IOException {
+        ImageData<BufferedImage> data;
+        ProjectImageEntry<BufferedImage> entry;
+        if (key instanceof ImageData<?> d) {
+            data = (ImageData<BufferedImage>) d;
+            entry = project.getEntry(data);
+        } else {
+            if (key instanceof ProjectImageEntry<?> pe) {
+                entry = (ProjectImageEntry<BufferedImage>) pe;
+            } else if (key instanceof CharSequence cs) {
+                entry = entryNamed(project, cs.toString());
+            } else {
+                throw new IllegalArgumentException(
+                        "Give each image as its project name, a project entry or an " + "ImageData, not "
+                                + (key == null ? "null" : key.getClass().getSimpleName()) + ".");
+            }
+            if (current != null && entry.equals(project.getEntry(current))) {
+                data = current;
+            } else {
+                data = entry.readImageData();
+                opened.add(data);
+            }
+        }
+        String imageName = imageName(entry, data);
+        Collection<PathObject> given =
+                annotations != null ? annotations : data.getHierarchy().getAnnotationObjects();
+        List<PathObject> areas = new ArrayList<>();
+        for (PathObject p : given) {
+            if (p.isAnnotation() && p.getROI() != null && p.getROI().isArea()) {
+                areas.add(p);
+            }
+        }
+        if (areas.isEmpty()) {
+            throw new IllegalArgumentException(imageName + " has no area annotations to measure.");
+        }
+        return new Source(data, imageName, entry == null ? null : entry.getID(), areas);
+    }
+
+    private static ProjectImageEntry<BufferedImage> entryNamed(Project<BufferedImage> project, String name) {
+        List<ProjectImageEntry<BufferedImage>> found = project.getImageList().stream()
+                .filter(e -> name.equals(e.getImageName()))
+                .toList();
+        if (found.isEmpty()) {
+            throw new IllegalArgumentException("No image named " + name + " in the project.");
+        }
+        if (found.size() > 1) {
+            throw new IllegalArgumentException(found.size() + " project images are named " + name
+                    + "; give their project entries instead of the name.");
+        }
+        return found.get(0);
+    }
+
+    /**
+     * Refuses a draft a script cannot save, in script wording (the window's wording refers to its
+     * check boxes and table).
+     */
+    static void requireSavable(ReferenceDraft d) {
+        List<ReferenceDraft.Component> inc = d.included();
+        Map<String, ReferenceDraft.Component> seen = new java.util.HashMap<>();
+        for (ReferenceDraft.Component c : inc) {
+            String n = c.name() == null ? "" : c.name().strip();
+            if (n.equalsIgnoreCase("Residual")) {
+                throw new IllegalArgumentException("A component is named Residual, the name of the residual "
+                        + "channel. Rename that annotation or class.");
+            }
+            ReferenceDraft.Component other = seen.putIfAbsent(n.toLowerCase(Locale.ROOT), c);
+            if (other != null) {
+                String a = imageOf(other);
+                String b = imageOf(c);
+                String from = a != null && b != null && !a.equals(b) ? " (from " + a + " and " + b + ")" : "";
+                throw new IllegalArgumentException("Two components are named " + n + from + "; names must differ. "
+                        + "Rename the annotations or classes, or pass grouping: 'image' to name each component "
+                        + "after its image.");
+            }
+        }
+        if (inc.size() < 2) {
+            throw new IllegalArgumentException(String.format(
+                    Locale.ROOT,
+                    "A reference set needs at least two components; this call made %d. Measure annotations of "
+                            + "two or more classes (or pass grouping: 'annotation'), or combine single-stain "
+                            + "images with referencesFromImages.",
+                    inc.size()));
+        }
+    }
+
+    private static String imageOf(ReferenceDraft.Component c) {
+        Object image = c.provenance().get(ReferenceDraft.KEY_IMAGE);
+        Object n = image instanceof Map<?, ?> m ? m.get("name") : null;
+        return n == null ? null : n.toString();
+    }
+
     /** Saves the draft and records the file in the run. */
     private static Path save(ReferenceRuns.Run run, ScriptRunner runner, ReferenceDraft d, Path target, Opts o)
             throws IOException {
+        requireSavable(d);
         var set = ReferenceWriter.save(
                 runner, d, target, o.bool("overwrite", false), o.bool("withoutNames", false), Clock.systemUTC());
         run.saved(set);
@@ -320,15 +528,20 @@ public final class ReferenceBuilders {
                 : imageData.getServer().getMetadata().getName();
     }
 
-    private static String stripExtension(String name) {
+    /** The image name without its file extension ({@code .ome.tif} counts as one). */
+    static String stripExtension(String name) {
         String n = name == null ? "image" : name;
-        for (String ext : List.of(".ome.tiff", ".ome.tif", ".tiff", ".tif", ".czi", ".lif", ".nd2")) {
+        for (String ext : List.of(".ome.tiff", ".ome.tif", ".ome.zarr")) {
             if (n.toLowerCase(Locale.ROOT).endsWith(ext)) {
                 return n.substring(0, n.length() - ext.length());
             }
         }
-        return n;
+        java.util.regex.Matcher m = EXTENSION.matcher(n);
+        return m.find() && m.start() > 0 ? n.substring(0, m.start()) : n;
     }
+
+    private static final java.util.regex.Pattern EXTENSION =
+            java.util.regex.Pattern.compile("\\.[A-Za-z][A-Za-z0-9]{1,5}$");
 
     /** Option map with a fixed key set: an unknown key is an error. */
     static final class Opts {

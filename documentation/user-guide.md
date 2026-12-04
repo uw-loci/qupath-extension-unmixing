@@ -320,6 +320,12 @@ many dyes such regions rarely exist: read *Multiplexed tissue* below before you 
    the **Components** table and the chart.
 7. **Type a name in the Reference set: box and press Save.**
 
+**Single-stain controls on separate images.** The **Components** table keeps its rows when you
+open another image, so open each control image in turn, press **Measure spectra** on it, and save
+once at the end. The saved set lists every source image, and each component names the image it was
+measured on. In a script, `referencesFromImages` does the same in one call
+([Scripting](#scripting)); `grouping: 'image'` makes one component per image, named after it.
+
 **Pitfalls:** a region that mixes two dyes gives a mixed reference; background inside the outline
 dilutes it; saturated pixels have clipped spectra (they are skipped unless you clear the box). A
 detector offset (a nonzero reading where there is no light) ends up inside the reference, most of
@@ -1249,10 +1255,11 @@ saved as `detector_coverage` in the reference file.
 | `preview(project, imageData, references, options, box, annotation)` | Unmixes one region of at most 1024 x 1024 pixels in memory and returns the bands; writes nothing. |
 | `projectScript(project, imageNames, references, options)` / `saveProjectScript(project, script)` | The Create script text, and saving it to `unmixing/scripts/`. |
 | `referencesFromAnnotations(imageData, annotations, name, options)` | Reference set from annotations. Options: `grouping` (`auto`, `class`, `annotation`; default `auto` = per class when every annotation has one, else per annotation), `brighterHalf` (false), `skipSaturated` (true), `overwrite` (false), `withoutNames` (false; see [Sharing reference sets](#sharing-references)). |
+| `referencesFromImages(project, images, name, options)` | One reference set from annotations on several images, such as single-stain control slides: `images` is a list of project image names (or entries); every area annotation on each image is measured. Give a map instead of a list to choose the annotations per image (`[(entry): annotations, 'other.czi': null]`, null = all). Options as for `referencesFromAnnotations`, plus `grouping: 'image'` (one component per image, all its annotations pooled, named after the image without its extension). |
 | `referencesFromLibrary(curves, detector, name, imageForDetector, options)` | Reference set from curves. `curves`: `bundled:<name>` (EBFP2, EGFP, mCherry, mNeptune), `fpbase:<id>` (already downloaded; the id is the "spectrum N" shown in the Download from FPbase list, for example `fpbase:223` for DAPI; scripts never download) or `csv:<path>`. `detector`: `profile:980_32ch`, `image` (needs `imageForDetector`) or `centers:<nm>,<nm>,...`. Options: `overwrite`, `withoutNames`. |
 | `referencesFromCandidates(imageData, regions, components, options)` | Candidates + MCR-ALS. `regions` empty or null = whole image. Options: `name`, `names` (list), `samplePixels` (50000, at most 200000), `npc` (4, from 2 to 8), `noisePercent` (1.0), `maxIterations` (50), `tolPercent` (0.1), `mcrNorm` (L1), `seed` (0), `refine` (true), `z`, `t` (0), `overwrite` (false), `withoutNames` (false). |
 
-The three `referencesFrom...` methods return the path of the file written. A `name` is saved as
+The `referencesFrom...` methods return the path of the file written. A `name` is saved as
 `<project>/unmixing/references/<name>.json`.
 
 **Unmixing options** (a Groovy map; an unknown key or value is an error, so a typo never passes
@@ -1636,6 +1643,9 @@ full-resolution level. The message gives both.
 | "A reference set named ... already exists. Choose another name, or replace it." | A `referencesFrom...` call ran again with the same name | Add `overwrite: true` to its options, or choose a new name |
 | "No wavelengths found in this image's metadata or channel names. Use 'centers:...' or 'profile:980_32ch'." | Detector `'image'` on an image without wavelengths | Use `centers:` with one value per channel, or the profile |
 | "detector 'image' needs an image." | No image open | Open the image first |
+| "A reference set needs at least two components; this call made 1. ..." | One class (or one annotation) on one image | Measure two or more classes, pass `grouping: 'annotation'`, or combine single-stain images with `referencesFromImages` |
+| "Two components are named ... (from ... and ...); names must differ. ..." | Annotations on different images share a class or name | Rename them, or pass `grouping: 'image'` |
+| "... has no area annotations to measure." | An image given to `referencesFromImages` has no area annotations | Draw them on that image (or give its annotations in the map form) |
 | "Open a project first: ..." | No project open | Open the project first |
 | "The reference set ... has changed since this script was made ..." | The set was saved again with other values after the script was generated | Use the run's copy (`unmixing/runs/<run ID>/references.json`) to repeat the original result, or remove `referencesSha256` from the options to use the current values |
 | `NoSuchFileException` naming `unmixing/references/...` | The reference set name is misspelled, or the set is in another project | Check the name in `<project>/unmixing/references/`; `check(...)` reports the path it tried |
