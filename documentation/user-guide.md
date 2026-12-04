@@ -1083,7 +1083,7 @@ cancer (LuCa) Vectra sample images, (c) PerkinElmer, licensed CC-BY 4.0, from
 https://downloads.openmicroscopy.org/images/Vectra-QPTIFF/perkinelmer/ : a 32-band stack remixed
 from one field with known abundances (recovered to the noise limit, and identical to LUMIC called
 directly), references from annotations and from the image (the limits above), and the full
-24,960 x 34,560 slide scan (unmixed in 24 minutes, with clean cancels).
+24,960 x 34,560 slide scan (unmixed in 9-14 minutes depending on the load of the computer, with clean cancels during the unmixing and during the pyramid).
 
 </details>
 
