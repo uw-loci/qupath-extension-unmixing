@@ -298,22 +298,34 @@ class PreflightTest {
 
     @Test
     void e5NotEnoughDiskCountsEarlierOutputs() throws IOException {
-        // each image needs 2 x 1000 x 1000 x (2+1) x 4 bytes = 24 MB for the run, 12 MB kept
+        // 1000 x 1000 x (2+1) float32, levels 1 and 2: 15 MB of file at most, kept, plus one
+        // 512 x 512 staged tile (3.1 MB) while it is written: 18.1 MB per image
         long free = 30L * 1000 * 1000;
         PreflightReport r = check(refs4(), new Preflight.Options("all", free, null), image("a"), image("b"));
         PreflightReport.Row row = only(r, "E5");
         assertEquals("b", row.image());
         assertTrue(
-                row.message().startsWith("Not enough disk space for b: needs about 0.02 GB, 0.02 GB free"),
+                row.message()
+                        .startsWith(
+                                "Not enough disk space for b: needs about 0.02 GB (up to 0.01 GB for the "
+                                        + "new image, uncompressed, and 0.00 GB of working files while it is written), 0.01 GB free"),
                 row.message());
         assertEquals(List.of("a"), r.imagesToRun());
+    }
+
+    @Test
+    void e5AsksForTheStagedLevelsAndTheFileNotTwiceTheImage() throws IOException {
+        // Needs 18.1 MB (see above); the old rule asked for 2 x 12 MB.
+        long free = 20L * 1000 * 1000;
+        PreflightReport r = check(refs4(), new Preflight.Options("all", free, null), image("a"));
+        assertEquals(List.of(), r.rows("E5"), r.toText());
     }
 
     @Test
     void e5DiskCountsEveryPlane() throws IOException {
         Facts stack = image("stack");
         stack.z = 10;
-        long free = 100L * 1000 * 1000; // 10 planes need 240 MB
+        long free = 100L * 1000 * 1000; // 10 planes need 181 MB
         assertEquals(
                 1,
                 check(refs4(), new Preflight.Options("all", free, null), stack)

@@ -20,6 +20,7 @@ import java.util.Objects;
 import java.util.function.Function;
 import qupath.ext.unmixing.check.PreflightReport.Row;
 import qupath.ext.unmixing.check.PreflightReport.Severity;
+import qupath.ext.unmixing.run.OutputPyramid;
 import qupath.ext.unmixing.run.UnmixingPaths;
 import qupath.ext.unmixing.spectra.ReferenceSet;
 
@@ -216,24 +217,28 @@ public final class Preflight {
                 }
             }
             if (!refused && refs != null && opts.freeBytes() >= 0) {
-                long output = (long) f.width() * f.height() * (refs.nComponents() + 1L) * 4L * f.planes(opts.planes());
-                long need = 2 * output;
+                OutputPyramid.DiskNeed need =
+                        OutputPyramid.diskNeed(f.width(), f.height(), refs.nComponents() + 1, f.planes(opts.planes()));
                 long free = opts.freeBytes() - keptBytes;
-                if (free < need) {
+                if (free < need.total()) {
                     rows.add(row(
                             n,
                             Severity.ERROR,
                             "E5",
-                            "Not enough disk space for %s: needs about %s GB, %s GB free in %s.",
+                            "Not enough disk space for %s: needs about %s GB (up to %s GB for the new image, "
+                                    + "uncompressed, and %s GB of working files while it is written), %s GB free "
+                                    + "in %s.",
                             n,
-                            gb(need),
+                            gb(need.total()),
+                            gb(need.output()),
+                            gb(need.staging()),
                             gb(Math.max(0, free)),
                             opts.paths() == null
                                     ? "the output folder"
                                     : opts.paths().baseDir().toString()));
                     refused = true;
                 } else {
-                    keptBytes += output;
+                    keptBytes += need.output();
                 }
             }
             if (refused) {

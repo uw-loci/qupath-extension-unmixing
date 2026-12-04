@@ -34,6 +34,7 @@ import qupath.ext.unmixing.check.ImageFacts;
 import qupath.ext.unmixing.check.Preflight;
 import qupath.ext.unmixing.check.PreflightReport;
 import qupath.ext.unmixing.preferences.UnmixingPreferences;
+import qupath.ext.unmixing.run.OutputPyramid;
 import qupath.ext.unmixing.run.RunLog;
 import qupath.ext.unmixing.run.RunRecord;
 import qupath.ext.unmixing.run.ScriptTemplates;
@@ -54,15 +55,17 @@ import qupath.lib.roi.interfaces.ROI;
 
 /**
  * Unmixes one or more images under one run ID: one data check over all of them, then for each
- * image pass 1 (level 0 computed tile by tile into a temporary OME-TIFF, channels interleaved
- * so each tile is computed once), pass 2 (the pyramid, built from that file), the project entry
- * and a workflow step; finally the run folder ({@code run.json}, {@code run.txt}, {@code
- * run.log}, {@code references.json}, {@code rerun.groovy}, a row in {@code index.tsv}).
+ * image one pass that writes the OME-TIFF pyramid while computing it (level 0 tile by tile,
+ * channels interleaved so each tile is computed once; lower levels staged in a temporary folder
+ * as the level above is written, see {@link StagedPyramidServer}), the project entry and a
+ * workflow step; finally the run folder ({@code run.json}, {@code run.txt}, {@code run.log},
+ * {@code references.json}, {@code rerun.groovy}, a row in {@code index.tsv}).
  *
  * <p>Refused images and earlier outputs are skipped with their reason; a failing image is
  * recorded and the next one runs. {@link #cancel()} restarts the busy Python processes (LUMIC
- * cannot be interrupted), interrupts the writer, deletes the temporary and partial files, and
- * leaves the images not yet run as {@code canceled}.
+ * cannot be interrupted); the remaining tiles then read as zeros so the writer ends without being
+ * interrupted, the temporary and partial files are deleted, and the images not yet run are left
+ * as {@code canceled}.
  */
 public final class UnmixImageJob {
 
@@ -154,7 +157,7 @@ public final class UnmixImageJob {
      * @param imageCount images in the run
      * @param imageName the image in progress, or null
      * @param tilesDone tiles computed for this image
-     * @param tilesTotal this image's level-0 tiles, 0 before pass 1
+     * @param tilesTotal this image's level-0 tiles, 0 before its tiles are listed
      * @param imageElapsedMs time on this image
      * @param elapsedMs time since the run started
      * @param workers Python processes in use
@@ -189,9 +192,11 @@ public final class UnmixImageJob {
     private final long startNanos = System.nanoTime();
 
     private volatile boolean canceled;
-    private volatile Thread runThread;
     private volatile Step step = Step.CHECKING;
-    private volatile boolean interruptible;
+    /** True while Python processes compute this run's tiles; a cancel restarts them. */
+    private volatile boolean restartOnCancel;
+
+    private volatile StagedPyramidServer pyramid;
     private volatile UnmixedImageServer server;
     private volatile int workers;
     private volatile Path outputFile;
@@ -298,9 +303,10 @@ public final class UnmixImageJob {
     /** @return progress for display */
     public Progress progress() {
         UnmixedImageServer s = server;
+        StagedPyramidServer p = pyramid;
         long now = System.nanoTime();
         return new Progress(
-                step,
+                step == Step.UNMIXING && p != null && p.levelReached() > 0 ? Step.PYRAMID : step,
                 imageIndex,
                 targets.size(),
                 imageName,
@@ -315,12 +321,12 @@ public final class UnmixImageJob {
                 skippedCount);
     }
 
-    /** @return the pass-1 server of the last image started (for tests and progress), or null */
+    /** @return the unmixing server of the last image started (for tests and progress), or null */
     public UnmixedImageServer server() {
         return server;
     }
 
-    /** @return every pass-1 server of this run, in order */
+    /** @return every unmixing server of this run, in order */
     public List<UnmixedImageServer> servers() {
         synchronized (servers) {
             return List.copyOf(servers);
@@ -333,9 +339,9 @@ public final class UnmixImageJob {
     }
 
     /**
-     * Stops the run. Python processes busy with this run's tiles are restarted, the writer is
-     * interrupted, and the run ends with status {@code canceled}. An image already being added
-     * to the project is finished first.
+     * Stops the run. Python processes busy with this run's tiles are restarted, the tiles not yet
+     * written read as zeros so the writer finishes in seconds, and the run ends with status {@code
+     * canceled}. An image already being added to the project is finished first.
      */
     public void cancel() {
         if (canceled) {
@@ -343,14 +349,9 @@ public final class UnmixImageJob {
         }
         canceled = true;
         logger.info("Run {}: cancel requested during '{}'", runId, step.text());
-        if (interruptible) {
-            // Restart first: an interrupted task hands its process back to the pool at once,
-            // while LUMIC is still computing in it.
+        if (restartOnCancel) {
+            // LUMIC cannot be interrupted; a restarted process fails its tile at once.
             engine.cancelRunning();
-            Thread t = runThread;
-            if (t != null) {
-                t.interrupt();
-            }
         }
     }
 
@@ -361,7 +362,6 @@ public final class UnmixImageJob {
      * @throws IOException if the run could not start (folders, references, Python)
      */
     public BatchOutcome run() throws IOException {
-        runThread = Thread.currentThread();
         ACTIVE.add(runId);
         RunRecord record = RunRecord.start(runId, RunRecord.KIND_UNMIX, settings.trigger());
         List<UnmixOutcome> outcomes = new ArrayList<>();
@@ -479,7 +479,6 @@ public final class UnmixImageJob {
             throw e instanceof IOException io ? io : new IOException(why, e);
         } finally {
             ACTIVE.remove(runId);
-            runThread = null;
             engine.finish();
         }
         for (RunRecord.ImageResult r : record.images) {
@@ -579,44 +578,64 @@ public final class UnmixImageJob {
         synchronized (servers) {
             servers.add(computed);
         }
-        Path level0 = temp.resolve("level0_" + imageIndex + ".ome.tif");
         Files.createDirectories(temp);
         String outName = settings.outputName(t.name(), refsName, LocalDate.now().toString());
         Path finalFile = paths.uniqueOutputImage(t.name(), refsName, runId, outputFiles);
 
-        // Pass 1: level 0 only, interleaved, so the writer asks for each tile once.
+        // One pass: the writer reads level 0 from the unmixing server, each tile computed once;
+        // lower levels are staged while the level above is written. No level-0 temporary file.
         step = Step.UNMIXING;
+        outputFile = finalFile;
+        Files.createDirectories(finalFile.getParent());
+        double[] downsamples =
+                OutputPyramid.downsamples(computed.getWidth(), computed.getHeight(), UnmixingSettings.TILE_SIZE);
         log.event(
-                "%s: pass 1, %d tiles of %d x %d -> %s",
-                t.name(), computed.tileCount(), UnmixingSettings.TILE_SIZE, UnmixingSettings.TILE_SIZE, level0);
+                "%s: %d tiles of %d x %d, %d pyramid levels -> %s",
+                t.name(),
+                computed.tileCount(),
+                UnmixingSettings.TILE_SIZE,
+                UnmixingSettings.TILE_SIZE,
+                downsamples.length,
+                finalFile);
         long t0 = System.nanoTime();
-        interruptible = true;
-        try {
-            if (canceled) {
-                throw new CanceledException();
-            }
-            new OMEPyramidWriter.Builder(computed)
-                    .downsamples(1.0)
+        restartOnCancel = true;
+        try (StagedPyramidServer staged = new StagedPyramidServer(
+                computed,
+                UnmixingSettings.TILE_SIZE,
+                downsamples,
+                temp.resolve("staging_" + imageIndex),
+                () -> canceled)) {
+            pyramid = staged;
+            checkCanceled();
+            new OMEPyramidWriter.Builder(staged)
+                    .downsamples(downsamples)
                     .tileSize(UnmixingSettings.TILE_SIZE)
                     .channelsInterleaved()
                     .parallelize(workers)
                     .allZSlices()
                     .allTimePoints()
-                    .uncompressed()
+                    .losslessCompression()
                     .build()
-                    .writeSeries(level0.toString());
-        } catch (IOException | RuntimeException e) {
-            if (canceled) {
-                throw new CanceledException();
+                    .writeSeries(finalFile.toString());
+            checkCanceled();
+            log.event("%s: %s", t.name(), staged.describe());
+            if (staged.failures() > 0) {
+                throw new IOException(staged.failures() + " tile reads failed while writing " + finalFile.getFileName()
+                        + ": " + staged.firstFailure());
             }
+        } catch (CanceledException e) {
             throw e;
+        } catch (Exception e) {
+            checkCanceled();
+            throw e instanceof IOException io ? io : new IOException(e);
         } finally {
-            interruptible = false;
+            restartOnCancel = false;
+            pyramid = null;
         }
         checkCanceled();
         TileUnmixer.TileStats stats = computed.stats();
         log.event(
-                "%s: pass 1 done in %.1f s: %d tiles computed of %d, %d outside the region, %d failed",
+                "%s: written in %.1f s: %d tiles computed of %d, %d outside the region, %d failed",
                 t.name(),
                 ApposeSupport.elapsedMs(t0) / 1000.0,
                 computed.tilesComputed(),
@@ -627,33 +646,7 @@ public final class UnmixImageJob {
             throw new IOException(computed.tilesFailed() + " of " + computed.tileCount() + " tiles failed: "
                     + computed.firstFailure());
         }
-
-        // Pass 2: the pyramid, read back from the level-0 file (pure I/O).
-        step = Step.PYRAMID;
-        outputFile = finalFile;
-        Files.createDirectories(finalFile.getParent());
-        long t1 = System.nanoTime();
-        // Not interrupted on cancel: reads turn to zeros (StopOnCancelServer) and the writer ends.
-        try (ImageServer<BufferedImage> level0Server = UnmixedEntry.openWritten(level0)) {
-            new OMEPyramidWriter.Builder(new StopOnCancelServer(level0Server, () -> canceled))
-                    .dyadicDownsampling()
-                    .tileSize(UnmixingSettings.TILE_SIZE)
-                    .channelsInterleaved()
-                    .parallelize()
-                    .allZSlices()
-                    .allTimePoints()
-                    .losslessCompression()
-                    .build()
-                    .writeSeries(finalFile.toString());
-        } catch (Exception e) {
-            if (canceled) {
-                throw new CanceledException();
-            }
-            throw e instanceof IOException io ? io : new IOException(e);
-        }
-        checkCanceled();
         deleteQuietly(temp);
-        log.event("%s: pass 2 done in %.1f s -> %s", t.name(), ApposeSupport.elapsedMs(t1) / 1000.0, finalFile);
 
         RunFingerprint fp = fingerprint(source, computed, result.region);
         result.inputSha256 = computed.inputHash();

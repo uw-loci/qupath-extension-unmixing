@@ -16,6 +16,10 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import java.awt.image.BandedSampleModel;
 import java.awt.image.BufferedImage;
 import java.awt.image.DataBuffer;
@@ -40,6 +44,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.LoggerFactory;
 import qupath.ext.unmixing.run.RunLog;
 import qupath.ext.unmixing.run.RunRecord;
 import qupath.ext.unmixing.run.UnmixingPaths;
@@ -66,7 +71,7 @@ import qupath.lib.regions.RegionRequest;
 import qupath.lib.roi.ROIs;
 
 /**
- * The two-pass write, the output entry and the run folder, with the real QuPath writer and reader
+ * The single-pass pyramid write, the output entry and the run folder, with the real QuPath writer and reader
  * and a Java stand-in for the Python solver (exact least squares for two components).
  */
 class UnmixImageJobTest {
@@ -157,7 +162,7 @@ class UnmixImageJobTest {
 
         assertTrue(outcome.isComplete(), outcome.toString());
         UnmixedImageServer computed = job.server();
-        // 600 x 530 at 512: 2 x 2 tiles. Interleaved pass 1 + pyramid from the file in pass 2.
+        // 600 x 530 at 512: 2 x 2 tiles, each computed once while the pyramid is written.
         assertEquals(4, computed.tileCount());
         assertEquals(computed.tileCount(), computed.tilesComputed(), "a tile was computed more than once");
         assertEquals(4, engine.tiles.get());
@@ -214,7 +219,9 @@ class UnmixImageJobTest {
         assertEquals(W * H, rec.images.get(0).solvedPixels);
         assertNotNull(rec.images.get(0).outputEntryId);
         assertTrue(Files.isRegularFile(paths.runText(id)));
-        assertTrue(Files.readString(paths.runLog(id)).contains("pass 1 done"));
+        String runLog = Files.readString(paths.runLog(id));
+        assertTrue(runLog.contains("written in"), runLog);
+        assertTrue(runLog.contains("0 tiles from QuPath's own pyramid"), runLog);
         assertEquals(
                 refs.sha256(), ReferenceSet.read(paths.runReferencesCopy(id)).sha256());
         String rerun = Files.readString(paths.rerunScript(id), StandardCharsets.UTF_8);
@@ -514,6 +521,29 @@ class UnmixImageJobTest {
 
     @Test
     void cancelHalfwayLeavesNoFilesAndRecordsCanceled() throws Exception {
+        // 2000 x 530 at 512: 4 x 2 tiles, so tiles remain after those in flight.
+        Path wideFile = tmp.resolve("images/wide_32ch.ome.tif");
+        try (var server = new BandsServer(refs.values(), refs.nChannels(), 0.2, 2000, H)) {
+            new OMEPyramidWriter.Builder(server)
+                    .downsamples(1.0)
+                    .tileSize(256)
+                    .channelsInterleaved()
+                    .uncompressed()
+                    .build()
+                    .writeSeries(wideFile.toString());
+        }
+        ImageServer<BufferedImage> wideServer = ImageServers.buildServer(wideFile.toUri());
+        ProjectImageEntry<BufferedImage> wide = project.addImage(wideServer.getBuilder());
+        wide.setImageName("wide_32ch.ome.tif");
+        ImageData<BufferedImage> wideData = new ImageData<>(wideServer);
+        wide.saveImageData(wideData);
+        project.syncChanges();
+        int entriesBefore = project.getImageList().size();
+        ListAppender<ILoggingEvent> errors = new ListAppender<>();
+        errors.start();
+        Logger root = (Logger) LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME);
+        root.addAppender(errors);
+
         CountDownLatch secondTile = new CountDownLatch(1);
         CountDownLatch released = new CountDownLatch(1);
         FakeEngine engine = new FakeEngine(refs.values()) {
@@ -542,7 +572,7 @@ class UnmixImageJobTest {
             }
         };
         UnmixImageJob job =
-                UnmixingScripts.createJob(project, entry, imageData, refsName, opts("workers", 1), List.of(), engine);
+                UnmixingScripts.createJob(project, wide, wideData, refsName, opts("workers", 1), List.of(), engine);
         Thread canceler = new Thread(() -> {
             try {
                 secondTile.await(30, TimeUnit.SECONDS);
@@ -553,10 +583,22 @@ class UnmixImageJobTest {
         });
         canceler.start();
 
-        UnmixOutcome outcome = job.run().images().get(0);
-        canceler.join(10_000);
+        UnmixOutcome outcome;
+        try {
+            outcome = job.run().images().get(0);
+            canceler.join(10_000);
+        } finally {
+            root.detachAppender(errors);
+            wideServer.close();
+        }
 
         assertEquals(RunRecord.STATUS_CANCELED, outcome.status());
+        // Interrupting the writer made it log an error per tile in flight ("Stream Closed").
+        List<String> logged = errors.list.stream()
+                .filter(e -> e.getLevel().isGreaterOrEqual(Level.ERROR))
+                .map(ILoggingEvent::getFormattedMessage)
+                .toList();
+        assertEquals(List.of(), logged, "errors logged during the cancel");
         assertEquals(1, engine.cancels.get(), "busy processes were not restarted");
         assertTrue(job.server().tilesComputed() < job.server().tileCount(), "every tile ran despite cancel");
         UnmixingPaths paths = UnmixingPaths.forProject(project);
@@ -564,7 +606,7 @@ class UnmixImageJobTest {
         try (var files = Files.list(paths.images())) {
             assertEquals(0, files.count(), "partial output left behind");
         }
-        assertEquals(1, project.getImageList().size(), "an entry was added");
+        assertEquals(entriesBefore, project.getImageList().size(), "an entry was added");
         RunRecord rec = RunRecord.read(paths.runJson(outcome.runId()));
         assertEquals(RunRecord.STATUS_CANCELED, rec.status);
         assertEquals(RunRecord.STATUS_CANCELED, rec.images.get(0).status);
@@ -1115,6 +1157,11 @@ class UnmixImageJobTest {
 
         /** With another pixel size (rule W4). */
         BandsServer(double[][] refs, int nChannels, double pixelSize) {
+            this(refs, nChannels, pixelSize, W, H);
+        }
+
+        /** Of another size. */
+        BandsServer(double[][] refs, int nChannels, double pixelSize, int width, int height) {
             this.refs = new double[refs.length][];
             for (int k = 0; k < refs.length; k++) {
                 this.refs[k] = java.util.Arrays.copyOf(refs[k], nChannels);
@@ -1123,7 +1170,8 @@ class UnmixImageJobTest {
             for (int c = 0; c < this.refs[0].length; c++) {
                 channels.add(ImageChannel.getInstance("Ch" + c, ImageChannel.getDefaultChannelColor(c)));
             }
-            metadata = new ImageServerMetadata.Builder(BandsServer.class, "bands" + nChannels, W, H)
+            metadata = new ImageServerMetadata.Builder(
+                            BandsServer.class, "bands" + nChannels + "-" + width + "x" + height, width, height)
                     .pixelType(PixelType.UINT16)
                     .channels(channels)
                     .rgb(false)
@@ -1160,7 +1208,7 @@ class UnmixImageJobTest {
 
         @Override
         protected String createID() {
-            return "bands-test-" + refs[0].length;
+            return "bands-test-" + refs[0].length + "-" + metadata.getWidth() + "x" + metadata.getHeight();
         }
 
         @Override

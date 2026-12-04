@@ -36,10 +36,10 @@ run that one through the driver (`qupath_run_groovy`), not the Script Editor.
 | Package | Role |
 |---|---|
 | `scripting` | `UnmixingScripts`: the public facade. Every window action goes through it, so dialog runs, generated scripts and workflow steps share one code path. |
-| `analysis` | The unmixing job: tile server, two-pass OME-TIFF write, the new project entry, Preview, measurements output, settings. |
+| `analysis` | The unmixing job: tile server, single-pass OME-TIFF write (lower pyramid levels staged while the level above is written, `StagedPyramidServer`), the new project entry, Preview, measurements output, settings. |
 | `check` | Image facts and the data check (rules E1-E6, W1-W6, I1-I3). |
 | `refs`, `spectra` | Reference builders, the reference-file reader, detector descriptions, FPbase client and curve cache. |
-| `run` | Project paths, run records, run log, run history, script templates. |
+| `run` | Project paths, run records, run log, run history, script templates, the output pyramid's levels and disk need (`OutputPyramid`). |
 | `service` | The Python processes. `ApposeEnvLocation`, `ApposeSupport`, `ApposeTaskRunner`, `ApposeArrays` and `ApposeGpu` (and their tests) are copies shared with the other Appose-based extensions in the QPSC monorepo; change them together with `tools/check_appose_copies.py --sync --from qupath-extension-unmixing`. `ApposeUnmixingService`, `WorkerPool`, `WorkerSlot` and `WorkerSizing` belong to this extension. |
 | `ui` | Windows and dialogs. |
 

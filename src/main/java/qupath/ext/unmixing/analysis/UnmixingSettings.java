@@ -19,6 +19,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import qupath.ext.unmixing.run.OutputPyramid;
 import qupath.ext.unmixing.run.RunRecord;
 
 /**
@@ -69,7 +70,7 @@ public record UnmixingSettings(
         List<String> regionIds) {
 
     /** Tile edge in pixels; QuPath's preferred size. */
-    public static final int TILE_SIZE = 512;
+    public static final int TILE_SIZE = OutputPyramid.TILE_SIZE;
 
     /** Default name of the new image (02_design: {@code <source> [unmixed: <refs>]}). */
     public static final String DEFAULT_NAME = "{image} [unmixed: {refs}]";

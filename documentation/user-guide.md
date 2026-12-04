@@ -549,7 +549,7 @@ records can be searched.
 | E2 | Refused | Fewer than two channels. |
 | E3 | Refused | The image's channel count differs from the reference set's. "References must have the same channels, in the same order, as the image. Try: build references on this image (Reference Spectra), or use a set made with the same detector setup." |
 | E4 | Refused (every image) | The reference set cannot be read, has a component that is all zeros, or has more components than the images have channels. |
-| E5 | Refused | The image cannot be read, or there is not enough free disk space (about twice the uncompressed output, counting the earlier images of the same run). |
+| E5 | Refused | The image cannot be read, or there is not enough free disk space: room for the new image uncompressed (every pyramid level), plus working files of about a third of its full-resolution level while it is written, counting the earlier images of the same run. |
 | E6 | Refused | The output file path would be longer than 240 characters. Move the project to a shorter folder (the image and set names in the file name are already cut to 60 and 30 characters). |
 | E7 | Refused | The image is already unmixed: a PerkinElmer inForm component file (its TIFF description says `IsUnmixedComponent`), or an output of this extension. Its channels are abundances, not detector bands; unmix the original multispectral image. |
 | W1 | Warning | A channel's wavelength differs from the reference set's: by more than half the reference's band width, or 5 nm when the set has no band widths. The first differing channel is named, with a count. |
@@ -748,7 +748,7 @@ runs/<run ID>/references.json              a copy of the reference set used
 runs/<run ID>/rerun.groovy                 replays this run
 scripts/unmix_project_<stamp>.groovy       scripts saved from Create script
 spectra-cache/                             downloaded and added curves
-.temp/                                     working files, deleted after each run
+.temp/                                     working files (lower pyramid levels while an image is written), deleted after each image
 ```
 
 A run ID looks like `20261202-134950-3c6797` (date, time, a short code). An image name longer
@@ -1103,7 +1103,9 @@ Move the project to a shorter folder; the image and set names in the file name a
 to 60 and 30 characters.
 
 **"Not enough disk space for ..."** Free space in the project folder or unmix a region. The check
-asks for about twice the uncompressed output.
+asks for the new image uncompressed (every pyramid level; lossless compression usually makes the
+file smaller) plus the working files written while it is made, about a third of its
+full-resolution level. The message gives both.
 
 #### Errors in scripts
 
