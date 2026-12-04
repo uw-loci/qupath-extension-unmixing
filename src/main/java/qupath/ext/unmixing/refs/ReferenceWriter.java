@@ -127,8 +127,8 @@ public final class ReferenceWriter {
 
     /**
      * A deep copy of a provenance map without the values that can identify a sample or a person:
-     * {@code uri}, {@code annotation_names} and {@code cache_dir} at any depth, and the image's
-     * {@code name}. Entry IDs, pixel counts, settings and component names stay.
+     * {@code uri}, {@code annotation_names} and {@code cache_dir} at any depth, and each image's
+     * {@code name} (under {@code image} or {@code images}). Entry IDs, pixel counts, settings and component names stay.
      */
     @SuppressWarnings("unchecked")
     static <T> T withoutNames(T value) {
@@ -142,6 +142,13 @@ public final class ReferenceWriter {
                 Object v = withoutNames(e.getValue());
                 if ("image".equals(key) && v instanceof Map<?, ?> image) {
                     ((Map<String, Object>) image).remove("name");
+                }
+                if ("images".equals(key) && v instanceof List<?> list) {
+                    for (Object o : list) {
+                        if (o instanceof Map<?, ?> image) {
+                            ((Map<String, Object>) image).remove("name");
+                        }
+                    }
                 }
                 out.put(key, v);
             }

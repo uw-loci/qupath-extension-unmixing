@@ -1161,7 +1161,9 @@ for the text, or replace those paths by hand in the files.
 
 <a id="sharing-references"></a>
 **Sharing reference sets.** A set built from annotations stores the source image's name, entry ID
-and file location, and every annotation's name. In a pathology lab the image name often holds an
+and file location, and every annotation's name. A set built from several images (single-stain
+controls, for example) lists every source image, and each component names the image it was
+measured on. In a pathology lab the image name often holds an
 accession number. To share a set outside your lab, tick **Without image names** beside **Save**
 in Reference Spectra (or pass `withoutNames: true` to a `referencesFrom...` script method): the
 file then leaves out the image name, file locations (including the curve cache folder) and

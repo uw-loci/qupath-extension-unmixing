@@ -96,6 +96,62 @@ class ReferenceDraftTest {
         assertEquals("0.1.0", p.get("lumic_version"));
     }
 
+    static Map<String, Object> image(String name, String id) {
+        Map<String, Object> m = new java.util.LinkedHashMap<>();
+        m.put("name", name);
+        m.put("entry_id", id);
+        m.put("uri", "file:/data/" + name);
+        m.put("channel_names", List.of("c1", "c2"));
+        return m;
+    }
+
+    @Test
+    void aSetMergedFromSeveralImagesRecordsEveryImage() {
+        ReferenceDraft d = new ReferenceDraft();
+        d.add(
+                List.of(comp("DAPI", "annotation", 1, 2)),
+                ReferenceDraft.METHOD_ANNOTATIONS,
+                null,
+                null,
+                null,
+                image("DAPI.im3", "1"));
+        d.add(
+                List.of(comp("CD8", "annotation", 2, 1)),
+                ReferenceDraft.METHOD_ANNOTATIONS,
+                null,
+                null,
+                null,
+                image("CD8 540.im3", "2"));
+        d.add(List.of(comp("EGFP", "lumic_bundled", 1, 1)), ReferenceDraft.METHOD_LIBRARY, null, null, null, null);
+
+        Map<String, Object> p = d.provenance("t", "v");
+        assertEquals("DAPI.im3", ((Map<?, ?>) p.get("image")).get("name"), "the first image stays under image");
+        List<?> images = (List<?>) p.get("images");
+        assertEquals(
+                List.of("DAPI.im3", "CD8 540.im3"),
+                images.stream().map(m -> ((Map<?, ?>) m).get("name")).toList());
+        // Each row says which image it came from; a curve came from none.
+        assertEquals(
+                Map.of("name", "CD8 540.im3", "entry_id", "2"),
+                d.components().get(1).provenance().get("image"));
+        assertNull(d.components().get(2).provenance().get("image"));
+
+        // Only the images of the included rows count.
+        d.components().get(0).setIncluded(false);
+        Map<String, Object> p2 = d.provenance("t", "v");
+        assertEquals("CD8 540.im3", ((Map<?, ?>) p2.get("image")).get("name"));
+        assertNull(p2.get("images"), "one source image needs no list");
+
+        // Names come out of both when the set is saved without names.
+        d.components().get(0).setIncluded(true);
+        Map<String, Object> anon = ReferenceWriter.withoutNames(d.provenance("t", "v"));
+        assertEquals(
+                List.of("1", "2"),
+                ((List<?>) anon.get("images"))
+                        .stream().map(m -> ((Map<?, ?>) m).get("entry_id")).toList());
+        assertFalse(anon.toString().contains("im3"), anon.toString());
+    }
+
     @Test
     void aLoadedSetKeepsValuesNamesAxesAndRowProvenance() throws Exception {
         Path f = Path.of(ReferenceDraftTest.class

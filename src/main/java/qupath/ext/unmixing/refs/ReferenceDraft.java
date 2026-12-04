@@ -111,6 +111,11 @@ public final class ReferenceDraft {
     private double[][] bandsNm;
     private Map<String, Object> detector;
     private Map<String, Object> image;
+    /** Every source image seen, by {@link #imageKey}, in the order they were added. */
+    private final Map<String, Map<String, Object>> images = new LinkedHashMap<>();
+
+    /** Row provenance key: the image a component was measured on ({@code name}, {@code entry_id}). */
+    public static final String KEY_IMAGE = "image";
 
     /** @return a draft holding every row of a saved set, all included */
     public static ReferenceDraft from(ReferenceSet set) {
@@ -127,6 +132,10 @@ public final class ReferenceDraft {
         d.bandsNm = set.detectionBandsNm();
         d.detector = asMap(prov == null ? null : prov.get("detector"));
         d.image = asMap(prov == null ? null : prov.get("image"));
+        d.remember(d.image);
+        if (prov != null && prov.get("images") instanceof List<?> list) {
+            list.forEach(m -> d.remember(asMap(m)));
+        }
         for (int i = 0; i < values.length; i++) {
             Map<String, Object> row = gson.fromJson(set.rowProvenance(i), mapType);
             d.components.add(new Component(set.displayName(i), values[i], row, sourceLabel(row), true));
@@ -135,8 +144,9 @@ public final class ReferenceDraft {
     }
 
     /**
-     * Adds components from one builder. The first builder to give wavelengths, bands, a detector
-     * or an image sets them for the set.
+     * Adds components from one builder. The first builder to give wavelengths, bands or a detector
+     * sets them for the set. Each component added with an image is stamped with that image
+     * ({@link #KEY_IMAGE}), so a set merged from several images records all of them.
      *
      * @throws IllegalArgumentException if the components have another channel count than the set
      */
@@ -160,6 +170,17 @@ public final class ReferenceDraft {
             }
             c = n;
         }
+        if (imageProvenance != null) {
+            remember(imageProvenance);
+            Map<String, Object> ref = new LinkedHashMap<>();
+            ref.put("name", imageProvenance.get("name"));
+            ref.put("entry_id", imageProvenance.get("entry_id"));
+            for (Component comp : added) {
+                if (!comp.provenance.containsKey(KEY_IMAGE)) {
+                    comp.provenance.put(KEY_IMAGE, ref);
+                }
+            }
+        }
         components.addAll(added);
         methods.add(method);
         if (wavelengthsNm == null && wavelengths != null) {
@@ -170,9 +191,6 @@ public final class ReferenceDraft {
         }
         if (detector == null && detectorProvenance != null) {
             detector = new LinkedHashMap<>(detectorProvenance);
-        }
-        if (image == null && imageProvenance != null) {
-            image = new LinkedHashMap<>(imageProvenance);
         }
     }
 
@@ -214,6 +232,7 @@ public final class ReferenceDraft {
         bandsNm = null;
         detector = null;
         image = null;
+        images.clear();
     }
 
     /**
@@ -286,10 +305,52 @@ public final class ReferenceDraft {
         if (detector != null) {
             p.put("detector", detector);
         }
-        if (image != null) {
+        List<Map<String, Object>> sources = sourceImages();
+        if (!sources.isEmpty()) {
+            p.put("image", sources.get(0));
+        } else if (image != null) {
             p.put("image", image);
         }
+        if (sources.size() > 1) {
+            p.put("images", sources);
+        }
         return p;
+    }
+
+    /** @return the full image maps of the images the included rows were measured on, in order */
+    private List<Map<String, Object>> sourceImages() {
+        Map<String, Map<String, Object>> out = new LinkedHashMap<>();
+        for (Component c : included()) {
+            Map<String, Object> ref = asMap(c.provenance.get(KEY_IMAGE));
+            String key = imageKey(ref);
+            if (key != null && !out.containsKey(key)) {
+                out.put(key, images.getOrDefault(key, ref));
+            }
+        }
+        return new ArrayList<>(out.values());
+    }
+
+    private void remember(Map<String, Object> imageMap) {
+        String key = imageKey(imageMap);
+        if (key != null) {
+            images.putIfAbsent(key, new LinkedHashMap<>(imageMap));
+        }
+        if (image == null && imageMap != null) {
+            image = new LinkedHashMap<>(imageMap);
+        }
+    }
+
+    /** The project entry ID when known, else the image name; null for no image. */
+    private static String imageKey(Map<String, Object> imageMap) {
+        if (imageMap == null) {
+            return null;
+        }
+        Object id = imageMap.get("entry_id");
+        if (id != null) {
+            return "id:" + id;
+        }
+        Object name = imageMap.get("name");
+        return name == null ? null : "name:" + name;
     }
 
     /** Short text for the Source column, from a row's provenance. */
