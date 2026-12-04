@@ -253,10 +253,14 @@ public final class Preflight {
                             Severity.ERROR,
                             "E6",
                             "%s: the output file path would be %d characters long (limit %d). Move the project to "
-                                    + "a shorter folder or shorten the image name.",
+                                    + "a shorter folder. Shortening the image name helps only while it is under %d "
+                                    + "characters: image and set names in the file name are cut to %d and %d.",
                             n,
                             length,
-                            UnmixingPaths.MAX_PATH));
+                            UnmixingPaths.MAX_PATH,
+                            UnmixingPaths.MAX_SOURCE_PART,
+                            UnmixingPaths.MAX_SOURCE_PART,
+                            UnmixingPaths.MAX_REFS_PART));
                     refused = true;
                 }
             }

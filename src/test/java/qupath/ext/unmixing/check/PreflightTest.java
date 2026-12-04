@@ -435,6 +435,7 @@ class PreflightTest {
         PreflightReport r = check(refs4(), new Preflight.Options("all", -1, deep), image("a"));
         PreflightReport.Row row = only(r, "E6");
         assertTrue(row.message().startsWith("a: the output file path would be "), row.message());
+        assertTrue(row.message().contains("helps only while it is under 60 characters"), row.message());
         PreflightReport ok =
                 check(refs4(), new Preflight.Options("all", -1, UnmixingPaths.forProjectFolder(tmp)), image("a"));
         assertEquals(0, ok.rows("E6").size());
