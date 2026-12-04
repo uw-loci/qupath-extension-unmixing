@@ -32,7 +32,8 @@ Extensions > Spectral Unmixing > Reference spectra...
   name, file locations or annotation names.
 - One set can collect components from several images (for example single-stain control slides):
   the Components table keeps its rows when you open another image, and **All with class** switches
-  to a class of the new image.
+  to a class of the new image. Scripts do the same with `referencesFromImages` (grouping `image`:
+  one component per image). The saved set lists every source image.
 
 ### Unmix images
 
@@ -103,8 +104,7 @@ NVIDIA cards, Linux and Windows; off by default.
   GPU device.
 - Scripting: `qupath.ext.unmixing.scripting.UnmixingScripts` (`check`, `checkImage`,
   `unmixImage`, `unmixEntry`, `unmixProject`, `unmixAnnotation`, `preview`, `projectScript`,
-  `saveProjectScript`, `referencesFromAnnotations`, `referencesFromImages` (one set from
-  single-stain controls on separate images), `referencesFromLibrary`,
+  `saveProjectScript`, `referencesFromAnnotations`, `referencesFromImages`, `referencesFromLibrary`,
   `referencesFromCandidates`). Option maps refuse unknown keys.
 
 ### Platforms

@@ -324,12 +324,6 @@ many dyes such regions rarely exist: read *Multiplexed tissue* below before you 
    the **Components** table and the chart.
 7. **Type a name in the Reference set: box and press Save.**
 
-**Single-stain controls on separate images.** The **Components** table keeps its rows when you
-open another image, so open each control image in turn, press **Measure spectra** on it, and save
-once at the end. The saved set lists every source image, and each component names the image it was
-measured on. In a script, `referencesFromImages` does the same in one call
-([Scripting](#scripting)); `grouping: 'image'` makes one component per image, named after it.
-
 **Pitfalls:** a region that mixes two dyes gives a mixed reference; background inside the outline
 dilutes it; saturated pixels have clipped spectra (they are skipped unless you clear the box). A
 detector offset (a nonzero reading where there is no light) ends up inside the reference, most of
@@ -352,7 +346,10 @@ structure (membranes, bright cells) rather than plain noise.
 **Control slides.** Open each control slide in the same project, draw its regions, and press
 **Measure spectra** on each image in turn: the **Components** table keeps the components when you
 switch images, so one set collects a component from each slide (the [worked example](#worked-example)
-builds a set from three images this way). The slides must be scanned with the same channels,
+builds a set from three images this way). Save once at the end: the saved set lists every source
+image, and each component names the image it was measured on. In a script,
+`referencesFromImages` does the same in one call ([Scripting](#scripting)); `grouping: 'image'`
+makes one component per image, named after it. The slides must be scanned with the same channels,
 gain and exposure as the sample, or the references must be rescaled to the sample's exposures
 before you use them; see [Data requirements](#data-requirements).
 
