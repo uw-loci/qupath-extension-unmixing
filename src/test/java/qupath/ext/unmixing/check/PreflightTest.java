@@ -232,6 +232,30 @@ class PreflightTest {
     }
 
     @Test
+    void e2SaysWhenTheSlicesMayBeTheChannels() throws IOException {
+        Facts stack = image("guo").channels(List.of("Channel 1"), null);
+        stack.z = 4;
+        PreflightReport r = check(refs4(), stack);
+        String msg = only(r, "E2").message();
+        assertTrue(msg.startsWith("guo: 1 channel and 4 z-slices, the number of channels in the reference set."), msg);
+        assertTrue(msg.contains("Channels stored as z-slices"), msg);
+        assertTrue(r.isRefused("guo"));
+
+        Facts series = image("ts").channels(List.of("Channel 1"), null);
+        series.t = 4;
+        String tMsg = only(check(refs4(), series), "E2").message();
+        assertTrue(
+                tMsg.startsWith("ts: 1 channel and 4 time points, the number of channels in the reference set."), tMsg);
+
+        Facts other = image("deep").channels(List.of("Channel 1"), null);
+        other.z = 7;
+        assertEquals(
+                "deep: 1 channel. Unmixing needs at least two channels.",
+                only(check(refs4(), other), "E2").message(),
+                "a z count that does not match the set says nothing about slices");
+    }
+
+    @Test
     void e3ChannelCountMismatchRefusesOnlyThatImage() throws IOException {
         Facts three = image("img7").channels(nmNames(500, 520, 540), new double[] {500, 520, 540});
         PreflightReport r = check(refs4(), image("a"), three, image("b"));

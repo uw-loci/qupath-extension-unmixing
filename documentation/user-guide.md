@@ -748,7 +748,7 @@ records can be searched.
 | Code | Tag | Rule |
 |---|---|---|
 | E1 | Refused | RGB image. Unmixing needs one channel per detector band. |
-| E2 | Refused | Fewer than two channels. |
+| E2 | Refused | Fewer than two channels. When the image has as many z-slices or time points as the set has channels, the message says they may be the channels ([Channels stored as z-slices](#channels-stored-as-z-slices)). |
 | E3 | Refused | The image's channel count differs from the reference set's. "References must have the same channels, in the same order, as the image. Try: build references on this image (Reference Spectra), or use a set made with the same detector setup." |
 | E4 | Refused (every image) | The reference set cannot be read, or has a component that is all zeros. |
 | E5 | Refused | The image cannot be read, or there is not enough free disk space: room for the new image uncompressed (every pyramid level), plus working files of about a third of its full-resolution level while it is written, counting the earlier images of the same run. |
@@ -866,6 +866,39 @@ image that will be updated or added to.
   every plane unless `planes: 'current'` is set.
 - **File formats:** anything QuPath opens. A CZI file is read by QuPath (through Bio-Formats), not
   by LUMIC's own CZI reader.
+
+<a id="channels-stored-as-z-slices"></a>
+**Channels stored as z-slices.** Some files store the channels as z-slices or time points, so
+QuPath opens them as one channel with several planes; ImageJ TIFF stacks often do (the header
+says `slices=8` instead of `channels=8`). The data check refuses such an image as E2 and, when the
+number of planes equals the reference set's channel count, says so. With the image open, run this
+in **Automate > Script editor**. It adds a
+second project image that shows each z-slice as a channel, without writing any pixels:
+
+```groovy
+import qupath.lib.images.ImageData
+import qupath.lib.images.servers.TransformedServerBuilder
+
+def server = getCurrentServer()
+int n = server.nZSlices()
+def planes = (0..<n).collect { z -> new TransformedServerBuilder(server).slice(z, z + 1, 0, 1).build() }
+def channels = new TransformedServerBuilder(planes[0]).concatChannels(planes.drop(1)).build()
+def entry = getProject().addImage(channels.getBuilder())
+entry.setImageName(getProjectEntry().getImageName() + ' (slices as channels)')
+def data = entry.readImageData()
+data.setImageType(ImageData.ImageType.FLUORESCENCE)
+setChannelNames(data, *(1..n).collect { 'Slice ' + it })
+entry.saveImageData(data)
+getProject().syncChanges()
+getQuPath().refreshProject()
+```
+
+For time points, slice along t instead: `.slice(0, 1, t, t + 1)` with `server.nTimepoints()`.
+Unmix the new image. On the 8-channel Pdot TIFF of Poudel, Guo and Vaughan's data set
+(Zenodo, 2024, [doi:10.5281/zenodo.11100240](https://doi.org/10.5281/zenodo.11100240)), the new
+image's pixels equal an OME-TIFF written with the slices as channels, value for value. Outside QuPath, Fiji does the same
+with **Image > Hyperstacks > Re-order Hyperstacks...** (swap slices and channels), saved as
+OME-TIFF.
 
 </details>
 

@@ -206,6 +206,20 @@ public final class Preflight {
                 continue;
             }
             if (f.nChannels() < 2) {
+                String planes = planesThatMayBeChannels(f, refs);
+                if (planes != null) {
+                    rows.add(row(
+                            n,
+                            Severity.ERROR,
+                            "E2",
+                            "%s: 1 channel and %s, the number of channels in the reference set. If those are the "
+                                    + "channels (ImageJ TIFF stacks often store them this way), add the image to the "
+                                    + "project with its planes as channels: see \"Channels stored as z-slices\" in the "
+                                    + "user guide. Unmixing needs at least two channels.",
+                            n,
+                            planes));
+                    continue;
+                }
                 rows.add(row(
                         n,
                         Severity.ERROR,
@@ -537,6 +551,23 @@ public final class Preflight {
 
     private static String gb(long bytes) {
         return String.format(Locale.ROOT, "%.2f", bytes / GB);
+    }
+
+    /**
+     * @return "8 z-slices" or "8 time points" when a one-channel image has as many planes as the
+     *     reference set has channels, else null
+     */
+    private static String planesThatMayBeChannels(ImageFacts f, ReferenceSet refs) {
+        if (refs == null || f.nChannels() != 1 || refs.nChannels() < 2) {
+            return null;
+        }
+        if (f.sizeZ() == refs.nChannels()) {
+            return f.sizeZ() + " z-slices";
+        }
+        if (f.sizeT() == refs.nChannels()) {
+            return f.sizeT() + " time points";
+        }
+        return null;
     }
 
     private static String stripPeriod(String s) {
