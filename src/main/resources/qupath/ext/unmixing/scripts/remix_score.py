@@ -3,7 +3,8 @@ Appose task: the shuffled re-mix score, a per-component ranking of how well the
 references and the solver separate each component on this image.
 
 Steps, on a sample of the image's pixels:
-  1. unmix the pixels (the same LUMIC solver and normalization as the run);
+  1. unmix the pixels (the run's solver, solve_abundances() from
+     init_unmixing.py, and its normalization);
   2. shuffle each component's abundances across the pixels, independently, so
      every component keeps its own distribution but no longer sits where the
      others sit;
@@ -27,11 +28,16 @@ Inputs (Appose injects them as Python variables):
 Outputs (task.outputs):
     result_json : JSON string
         {"scores": [K float or null], "nonzero_fraction": [K float],
-         "n_pixels": int, "noise_sd": [C float], "seed": int, "seconds": float}
+         "n_pixels": int, "noise_sd": [C float], "seed": int, "solver": str,
+         "seconds": float}
       or {"error": "..."}. A score is null when the component is 0 in every
       sampled pixel (or constant), so r is undefined.
+
+Holds unmix_lock around every solve. Ends with gc.collect(), which frees this
+task's arrays (Appose's task scope sits in a reference cycle).
 """
 
+import gc
 import json
 import logging
 import time
@@ -90,8 +96,6 @@ def remix_score(x, spectra, normalization, seed, solve):
 
 try:
     t0 = time.time()
-    from lumic import positive_least_squares
-
     sample = np.asarray(pixels.ndarray(), dtype=np.float64)
     refs = np.asarray(basis.ndarray(), dtype=np.float64)
     if sample.ndim != 2 or refs.ndim != 2 or refs.shape[1] != sample.shape[1]:
@@ -99,14 +103,16 @@ try:
             "The reference spectra have %d channels but the pixel sample has %d."
             % (refs.shape[-1], sample.shape[-1])
         )
+    solvers = []
 
-    def lumic_solve(p, components):
+    def run_solve(p, components):
         with unmix_lock:
-            return positive_least_squares(
-                p, components, do_norm=False, solver=solver_for(components.shape[0])
-            )
+            abundance, _, solver = solve_abundances(p, components)
+        solvers.append(solver)
+        return abundance
 
-    result = remix_score(sample, refs, normalization, seed, lumic_solve)
+    result = remix_score(sample, refs, normalization, seed, run_solve)
+    result["solver"] = solvers[0] if solvers else None
     result["seconds"] = time.time() - t0
     logger.info(
         "Re-mix score on %d pixels x %d components in %.2f s",
@@ -118,3 +124,6 @@ try:
 except Exception as e:
     logger.error("remix_score failed: %s\n%s", e, traceback.format_exc())
     task.outputs["result_json"] = json.dumps({"error": str(e)})
+finally:
+    # Appose's task scope sits in a reference cycle; collect so this task's arrays are freed.
+    gc.collect()

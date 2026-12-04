@@ -25,10 +25,20 @@ from scipy.optimize import nnls
 from scipy.stats import spearmanr
 
 comp_p, scan_p, reg_p = sys.argv[1:4]
-SCRIPT = (
+SCRIPTS = (
     pathlib.Path(__file__).resolve().parents[1]
-    / "src/main/resources/qupath/ext/unmixing/scripts/remix_score.py"
-).read_text(encoding="utf-8")
+    / "src/main/resources/qupath/ext/unmixing/scripts"
+)
+SCRIPT = (SCRIPTS / "remix_score.py").read_text(encoding="utf-8")
+INIT_SCOPE = {"__name__": "__appose_init__"}
+exec(
+    compile(
+        "import numpy\n" + (SCRIPTS / "init_unmixing.py").read_text(encoding="utf-8"),
+        "init_unmixing.py",
+        "exec",
+    ),
+    INIT_SCOPE,
+)
 NAMES = ["PD-L1", "CD8", "FoxP3", "CD68", "PD-1", "CK", "DAPI", "AF"]
 B = 4
 
@@ -91,7 +101,7 @@ def score(normalization):
         "normalization": normalization,
         "seed": 0,
         "unmix_lock": threading.Lock(),
-        "solver_for": lambda k: "auto" if k <= 6 else "nnls",
+        "solve_abundances": INIT_SCOPE["solve_abundances"],
     }
     exec(compile(SCRIPT, "remix_score.py", "exec"), scope)
     return json.loads(task.outputs["result_json"])

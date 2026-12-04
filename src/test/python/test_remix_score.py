@@ -12,10 +12,23 @@ import pytest
 
 pytest.importorskip("lumic")
 
-SCRIPT = (
+SCRIPTS = (
     pathlib.Path(__file__).resolve().parents[2]
-    / "main/resources/qupath/ext/unmixing/scripts/remix_score.py"
-).read_text(encoding="utf-8")
+    / "main/resources/qupath/ext/unmixing/scripts"
+)
+SCRIPT = (SCRIPTS / "remix_score.py").read_text(encoding="utf-8")
+INIT = (SCRIPTS / "init_unmixing.py").read_text(encoding="utf-8")
+
+
+def init_scope():
+    """The globals init_unmixing.py gives every task, as the service runs it."""
+    scope = {"__name__": "__appose_init__"}
+    exec(compile("import numpy\n" + INIT, "init_unmixing.py", "exec"), scope)
+    assert scope["init_error"] is None, scope["init_error"]
+    return scope
+
+
+INIT_SCOPE = init_scope()
 
 
 class FakeNDArray:
@@ -35,10 +48,6 @@ class FakeTask:
         self.updates.append(message)
 
 
-def solver_for(k):
-    return "auto" if k <= 6 else "nnls"
-
-
 def run(pixels, basis, normalization="L1", seed=0):
     task = FakeTask()
     scope = {
@@ -48,7 +57,7 @@ def run(pixels, basis, normalization="L1", seed=0):
         "normalization": normalization,
         "seed": seed,
         "unmix_lock": threading.Lock(),
-        "solver_for": solver_for,
+        "solve_abundances": INIT_SCOPE["solve_abundances"],
     }
     exec(compile(SCRIPT, "remix_score.py", "exec"), scope)
     assert task.updates[0] == "remix_score started"
@@ -94,6 +103,7 @@ def test_more_components_than_channels_scores_below_one_and_is_repeatable():
     scores = [s for s in a["scores"] if s is not None]
     assert len(a["scores"]) == 8
     assert min(scores) < 0.95, a
+    assert "nnls" in a["solver"], a["solver"]
 
 
 def test_a_component_never_in_the_pixels_has_no_score():
