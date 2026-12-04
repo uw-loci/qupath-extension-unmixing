@@ -23,6 +23,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import qupath.ext.unmixing.check.Identifiability;
 import qupath.ext.unmixing.check.PreflightReport;
 import qupath.ext.unmixing.spectra.ReferenceSet;
 
@@ -85,6 +86,9 @@ public final class RunRecord {
     public Software software = new Software();
     public ProjectInfo project;
     public References references;
+    /** One entry per output component (the channel's record entry): the cone test of its reference. */
+    public List<ComponentCheck> components;
+
     public Settings settings;
     public List<Map<String, Object>> preflight = new ArrayList<>();
     public List<ImageResult> images = new ArrayList<>();
@@ -127,6 +131,74 @@ public final class RunRecord {
         public int nChannels;
         public double[] wavelengthsNm;
         public String copy;
+    }
+
+    /**
+     * One output component: how far its reference is from every nonnegative mix of the others
+     * (cone test, references scaled to length 1; 0 = reproduced exactly, 1 = nothing in common).
+     */
+    public static final class ComponentCheck {
+        /** Output channel index (0 = first component). */
+        public int channel;
+
+        public String name;
+        public double coneDistance;
+        /** The nearest mix of the other references, e.g. "0.61 DAPI + 0.59 PD-L1". */
+        public String nearestMix;
+        /** "separable", "close to a mix of the others" or "matches a mix of the others". */
+        public String verdict;
+        /** What the verdict means for this channel, or null when separable. */
+        public String note;
+    }
+
+    /** The shuffled re-mix score of one image or Preview (see RemixScore.method). */
+    public static final class RemixScore {
+        /** Always "a ranking of the components, not an accuracy". */
+        public String about;
+        /** How it was made, with the noise model. */
+        public String method;
+
+        public String normalization;
+        public int pixels;
+        public long seed;
+        /** How the pixels were chosen. */
+        public String sample;
+        /** Gaussian noise per channel (the first fit's RMS residual). */
+        public double[] noiseSd;
+        /** Pearson r per component, in reference order; null = 0 in every sampled pixel. */
+        public Map<String, Double> scores;
+        /** Fraction of sampled pixels where the first fit gave the component a nonzero abundance. */
+        public Map<String, Double> nonzeroFraction;
+        /** Components scoring below {@link #lowThreshold}, lowest first. */
+        public List<String> below;
+
+        public Double lowThreshold;
+        /** Why no score was made, or null. */
+        public String error;
+
+        /** @return one line for run.txt */
+        public String toText() {
+            if (error != null) {
+                return "re-mix score not computed: " + error;
+            }
+            List<String> parts = new ArrayList<>();
+            for (Map.Entry<String, Double> e : scores.entrySet()) {
+                parts.add(
+                        e.getValue() == null
+                                ? e.getKey() + " n/a (0 in every sampled pixel)"
+                                : String.format(Locale.ROOT, "%s %.2f", e.getKey(), e.getValue()));
+            }
+            return String.format(
+                    Locale.ROOT,
+                    "re-mix score (%s; %d pixels, %s): %s%s",
+                    about,
+                    pixels,
+                    normalization,
+                    String.join(", ", parts),
+                    below == null || below.isEmpty()
+                            ? ""
+                            : String.format(Locale.ROOT, "; below %.2f: %s", lowThreshold, String.join(", ", below)));
+        }
     }
 
     /** Unmixing settings. */
@@ -237,6 +309,8 @@ public final class RunRecord {
         public String earlierFingerprint;
         /** For a rerun: whether this image's fingerprint matches the replayed run's. */
         public String rerunCheck;
+        /** The shuffled re-mix score on a sample of this image, or null. */
+        public RemixScore remixScore;
     }
 
     /** A download from fpbase.org the run used. */
@@ -280,6 +354,8 @@ public final class RunRecord {
         public List<BuiltComponent> components;
         /** One-line result, e.g. MCR-ALS's stop reason. */
         public String result;
+        /** Preview: the shuffled re-mix score on the preview's pixels, or null. */
+        public RemixScore remixScore;
     }
 
     /** One component a build made. */
@@ -337,6 +413,27 @@ public final class RunRecord {
             n.sha256 = row.has("curve_sha256") ? row.get("curve_sha256").getAsString() : null;
             n.cacheDir = row.has("cache_dir") ? row.get("cache_dir").getAsString() : null;
             network.add(n);
+        }
+    }
+
+    /** Fills {@link #components} from the cone test of the run's references. */
+    public void setComponentChecks(List<Identifiability.ComponentDistance> cone) {
+        components = new ArrayList<>();
+        for (Identifiability.ComponentDistance d : cone) {
+            ComponentCheck c = new ComponentCheck();
+            c.channel = d.index();
+            c.name = d.name();
+            c.coneDistance = Math.round(d.distance() * 1e6) / 1e6;
+            c.nearestMix = d.mixText();
+            c.verdict = d.verdict();
+            if (d.matchesMix()) {
+                c.note = "The pixel values alone cannot tell this component's light from " + d.mixText()
+                        + "; its channel holds the solver's choice, right only where these stains do not overlap.";
+            } else if (d.closeToMix()) {
+                c.note = "Close to " + d.mixText() + ": trades light with those components, so this channel is "
+                        + "noisier and can hold some of their signal.";
+            }
+            components.add(c);
         }
     }
 
@@ -434,6 +531,22 @@ public final class RunRecord {
                 line(sb, "Components: %s", String.join(", ", references.names));
             }
         }
+        if (components != null && !components.isEmpty()) {
+            List<String> parts = new ArrayList<>();
+            for (ComponentCheck c : components) {
+                parts.add(String.format(Locale.ROOT, "%s %.3f", c.name, c.coneDistance)
+                        + ("separable".equals(c.verdict) ? "" : " (" + c.verdict + ": " + c.nearestMix + ")"));
+            }
+            line(
+                    sb,
+                    "Distance from the nearest mix of the other references (0 = reproduced exactly): %s",
+                    String.join(", ", parts));
+            for (ComponentCheck c : components) {
+                if (c.note != null && c.verdict.startsWith("matches")) {
+                    line(sb, "FLAGGED channel %s: %s", c.name, c.note);
+                }
+            }
+        }
         if (settings != null) {
             String planes = settings.z == null || settings.t == null
                     ? settings.planes
@@ -520,6 +633,9 @@ public final class RunRecord {
                 if (im.rerunCheck != null) {
                     line(sb, "    rerun check: %s", im.rerunCheck);
                 }
+                if (im.remixScore != null) {
+                    line(sb, "    %s", im.remixScore.toText());
+                }
             }
         }
         if (options != null && !options.isEmpty()) {
@@ -555,6 +671,9 @@ public final class RunRecord {
             }
             if (build.result != null) {
                 line(sb, "Result: %s", build.result);
+            }
+            if (build.remixScore != null) {
+                line(sb, "%s", build.remixScore.toText());
             }
         }
         if (outputs != null && outputs.referencesFile != null && !KIND_UNMIX.equals(kind)) {

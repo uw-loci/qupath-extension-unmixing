@@ -11,6 +11,7 @@ package qupath.ext.unmixing.refs;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -51,7 +52,8 @@ class ReferenceDraftTest {
         List<String> p = d.problems("ok");
         assertTrue(p.stream().anyMatch(s -> s.contains("Two components are named gfp")), p.toString());
         assertTrue(p.stream().anyMatch(s -> s.contains("Residual")), p.toString());
-        assertTrue(p.stream().anyMatch(s -> s.contains("only 2 channels")), p.toString());
+        // Three components on two channels can be saved; the data check reports it as W8.
+        assertFalse(p.stream().anyMatch(s -> s.contains("channels")), p.toString());
         d.components().get(1).setIncluded(false);
         d.components().get(2).setIncluded(false);
         assertEquals(List.of("Check at least two components."), d.problems("ok"));

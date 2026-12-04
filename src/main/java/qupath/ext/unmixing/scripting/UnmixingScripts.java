@@ -27,12 +27,14 @@ import qupath.ext.unmixing.LumicCredits;
 import qupath.ext.unmixing.analysis.BatchOutcome;
 import qupath.ext.unmixing.analysis.PoolEngine;
 import qupath.ext.unmixing.analysis.ProjectScript;
+import qupath.ext.unmixing.analysis.RemixScore;
 import qupath.ext.unmixing.analysis.UnmixImageJob;
 import qupath.ext.unmixing.analysis.UnmixOutcome;
 import qupath.ext.unmixing.analysis.UnmixPreview;
 import qupath.ext.unmixing.analysis.UnmixResult;
 import qupath.ext.unmixing.analysis.UnmixedEntry;
 import qupath.ext.unmixing.analysis.UnmixingSettings;
+import qupath.ext.unmixing.check.Identifiability;
 import qupath.ext.unmixing.check.ImageFacts;
 import qupath.ext.unmixing.check.Preflight;
 import qupath.ext.unmixing.check.PreflightReport;
@@ -482,6 +484,7 @@ public final class UnmixingScripts {
         recorded.put("references", references);
         return ReferenceRuns.record(project, RunRecord.KIND_PREVIEW, settings.trigger(), recorded, run -> {
             run.record().setReferences(refs, UnmixingPaths.forProject(project));
+            run.record().setComponentChecks(Identifiability.coneTest(refs));
             run.build().imageName = name;
             run.build().imageEntryId = entry == null ? null : entry.getID();
             var uris = server.getURIs();
@@ -519,7 +522,30 @@ public final class UnmixingScripts {
                     "relative residual %s, %d unresolved pixels",
                     Double.isFinite(rel) ? String.format(java.util.Locale.ROOT, "%.4g", rel) : "n/a",
                     r.stats().nanPixels());
-            return r;
+            if (canceled != null && canceled.getAsBoolean()) {
+                throw new java.util.concurrent.CancellationException("Preview stopped.");
+            }
+            try {
+                RemixScore.Sample sample = RemixScore.samplePixels(server, area, roi == null ? null : roi.getShape());
+                RemixScore score = solver.remixScore(
+                        sample.pixels(), refs.values(), r.names().subList(0, refs.nComponents()), settings);
+                if (score == null) {
+                    run.build().remixScore = RemixScore.notComputed("this solver does not compute it");
+                    return r.withRemix(null, "this solver does not compute it");
+                }
+                score = score.withSample(sample.description());
+                run.build().remixScore = score.toRecord();
+                logger.info("Preview of {}: {}", name, score.text());
+                return r.withRemix(score, null);
+            } catch (IOException | RuntimeException e) {
+                if (canceled != null && canceled.getAsBoolean()) {
+                    throw new java.util.concurrent.CancellationException("Preview stopped.");
+                }
+                String why = e.getMessage() == null ? e.toString() : e.getMessage();
+                logger.warn("Preview of {}: re-mix score not computed: {}", name, why);
+                run.build().remixScore = RemixScore.notComputed(why);
+                return r.withRemix(null, why);
+            }
         });
     }
 

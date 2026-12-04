@@ -242,11 +242,6 @@ public final class ReferenceDraft {
         if (inc.size() < 2) {
             out.add("Check at least two components.");
         }
-        int c = nChannels();
-        if (c > 0 && inc.size() > c) {
-            out.add(String.format(
-                    Locale.ROOT, "%d components are checked but there are only %d channels.", inc.size(), c));
-        }
         return out;
     }
 

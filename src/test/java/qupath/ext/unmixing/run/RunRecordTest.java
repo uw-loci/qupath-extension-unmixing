@@ -69,6 +69,7 @@ class RunRecordTest {
                         "software",
                         "project",
                         "references",
+                        "components",
                         "settings",
                         "preflight",
                         "images",
@@ -90,7 +91,8 @@ class RunRecordTest {
                 "output_entry_id",
                 "superseded_file",
                 "bvls_fallback_pixels",
-                "relative_residual")) {
+                "relative_residual",
+                "remix_score")) {
             assertTrue(im.has(key), key);
         }
         assertTrue(o.getAsJsonObject("outputs").has("rerun_script"));

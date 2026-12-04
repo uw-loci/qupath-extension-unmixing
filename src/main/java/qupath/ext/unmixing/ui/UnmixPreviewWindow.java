@@ -333,10 +333,18 @@ public final class UnmixPreviewWindow {
         status.setText("");
         var s = r.stats();
         summary.setText(String.format(
-                Locale.ROOT,
-                "Unresolved pixels: %d.   Residual / signal over the region: %s %%.",
-                s.nanPixels(),
-                Double.isNaN(s.relativeResidual()) ? "-" : GeneralTools.formatNumber(s.relativeResidual() * 100, 2)));
+                        Locale.ROOT,
+                        "Unresolved pixels: %d.   Residual / signal over the region: %s %%.",
+                        s.nanPixels(),
+                        Double.isNaN(s.relativeResidual())
+                                ? "-"
+                                : GeneralTools.formatNumber(s.relativeResidual() * 100, 2))
+                + (r.remixText().isEmpty() ? "" : "\n" + r.remixText()));
+        summary.setTooltip(
+                r.remix() == null
+                        ? null
+                        : new Tooltip(
+                                r.remix().method() + " Sample: " + r.remix().sample() + "."));
         showPanels();
     }
 

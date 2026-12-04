@@ -30,6 +30,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import qupath.ext.unmixing.LumicCredits;
+import qupath.ext.unmixing.check.Identifiability;
 import qupath.ext.unmixing.check.ImageFacts;
 import qupath.ext.unmixing.check.Preflight;
 import qupath.ext.unmixing.check.PreflightReport;
@@ -97,6 +98,18 @@ public final class UnmixImageJob {
 
         /** @return the LUMIC version doing the work */
         String lumicVersion();
+
+        /**
+         * The shuffled re-mix score on a pixel sample, with the same solver and normalization as
+         * the tiles.
+         *
+         * @param names component names, in reference order
+         * @return the score, or null when this engine cannot compute one
+         */
+        default RemixScore remixScore(
+                double[][] pixels, double[][] basis, List<String> names, UnmixingSettings settings) throws IOException {
+            return null;
+        }
 
         /**
          * @return versions of Python and its packages in the processes ("python", "numpy", "scipy",
@@ -648,6 +661,7 @@ public final class UnmixImageJob {
             throw new IOException(computed.tilesFailed() + " of " + computed.tileCount() + " tiles failed: "
                     + computed.firstFailure());
         }
+        scoreRemix(t.name(), source, bounds, regionShape(region), result, log);
         deleteQuietly(temp);
 
         RunFingerprint fp = fingerprint(source, computed, result.region);
@@ -695,10 +709,59 @@ public final class UnmixImageJob {
         addWorkflowStep(data, region);
         result.status = RunRecord.STATUS_COMPLETE;
         result.message = String.format(
+                        Locale.ROOT,
+                        "%d tiles, relative residual %s",
+                        computed.tilesComputed(),
+                        result.relativeResidual == null ? "n/a" : String.format(Locale.ROOT, "%.4g", rel))
+                + lowRemix(result);
+    }
+
+    /**
+     * Computes the shuffled re-mix score on a pixel sample of the region into {@code result}. A
+     * failure is recorded and logged; it does not fail the image.
+     */
+    private void scoreRemix(
+            String name,
+            ImageServer<BufferedImage> source,
+            ImageRegion bounds,
+            java.awt.Shape shape,
+            RunRecord.ImageResult result,
+            RunLog log) {
+        checkCanceled();
+        try {
+            RemixScore.Sample sample = RemixScore.samplePixels(source, bounds, shape);
+            RemixScore score =
+                    engine.remixScore(sample.pixels(), refs.values(), RegionMeasurements.displayNames(refs), settings);
+            if (score == null) {
+                result.remixScore = RemixScore.notComputed("this solver does not compute it");
+                return;
+            }
+            score = score.withSample(sample.description());
+            result.remixScore = score.toRecord();
+            log.event("%s: %s", name, score.text());
+            log.event("%s: how the re-mix score was made: %s Sample: %s.", name, score.method(), sample.description());
+            logger.info("{}: {}", name, score.text());
+        } catch (IOException | RuntimeException e) {
+            if (canceled) {
+                throw new CanceledException();
+            }
+            String why = e.getMessage() == null ? e.toString() : e.getMessage();
+            result.remixScore = RemixScore.notComputed(why);
+            log.event("%s: re-mix score not computed: %s", name, why);
+            logger.warn("{}: re-mix score not computed: {}", name, why);
+        }
+    }
+
+    /** @return "; re-mix score below 0.90: A, B" or "" */
+    private static String lowRemix(RunRecord.ImageResult result) {
+        if (result.remixScore == null || result.remixScore.below == null || result.remixScore.below.isEmpty()) {
+            return "";
+        }
+        return String.format(
                 Locale.ROOT,
-                "%d tiles, relative residual %s",
-                computed.tilesComputed(),
-                result.relativeResidual == null ? "n/a" : String.format(Locale.ROOT, "%.4g", rel));
+                "; re-mix score below %.2f: %s",
+                RemixScore.LOW,
+                String.join(", ", result.remixScore.below));
     }
 
     private void measure(
@@ -721,9 +784,10 @@ public final class UnmixImageJob {
             result.nanPixels += r.unresolvedPixels();
             done++;
         }
+        scoreRemix(imageName, source, bounds(source, true, region), regionShape(region), result, log);
         addWorkflowStep(data, region);
         result.status = RunRecord.STATUS_COMPLETE;
-        result.message = "Mean abundances written to " + done + " annotation(s)";
+        result.message = "Mean abundances written to " + done + " annotation(s)" + lowRemix(result);
     }
 
     /** The region's annotations for this image, or null for the whole image. */
@@ -917,6 +981,7 @@ public final class UnmixImageJob {
         record.project.path = paths.baseDir().toString();
         record.setReferences(refs, paths);
         record.references.name = refsName;
+        record.setComponentChecks(Identifiability.coneTest(refs));
         RunRecord.Settings s = new RunRecord.Settings();
         s.normalization = settings.normalization();
         s.residual = settings.residual();

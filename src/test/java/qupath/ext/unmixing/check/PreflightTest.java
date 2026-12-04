@@ -202,6 +202,7 @@ class PreflightTest {
                 List.of("cubes"),
                 r.rows("I4").stream().map(PreflightReport.Row::image).toList(),
                 r.toText());
+        assertTrue(only(r, "I4").message().startsWith("cubes: 4 channels without wavelengths. If these are filter"));
         assertTrue(r.refusedImages().isEmpty(), r.toText());
     }
 
@@ -271,7 +272,33 @@ class PreflightTest {
     }
 
     @Test
-    void e4MoreComponentsThanChannelsRefusesEveryImage() throws IOException {
+    void w8MoreComponentsThanChannelsWarnsAndRuns() throws IOException {
+        ReferenceSet k5 = refs(
+                "k5.json",
+                new double[][] {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}, {1, 1, 1, 1}},
+                WL4,
+                null,
+                null);
+        PreflightReport r = check(k5, image("a"));
+        assertTrue(r.rows("E4").isEmpty(), r.toText());
+        assertEquals(
+                "The reference set has 5 components and 4 channels. With more components than channels, many "
+                        + "sets of abundances can fit a pixel equally well, so the answer is not unique in general; "
+                        + "nonnegative abundances still separate a component that no mix of the others reproduces. "
+                        + "Distance of each component from the nearest mix of the others (0 = reproduced exactly, 1 = "
+                        + "nothing in common): C1 0.866, C2 0.866, C3 0.866, C4 0.866, C5 0.000. The normalization "
+                        + "changes which component gets the light, not only the scale: compare the re-mix scores in "
+                        + "Preview for each normalization. For a unique answer, record more channels than components "
+                        + "(a lambda stack).",
+                only(r, "W8").message());
+        assertEquals(Severity.WARNING, only(r, "W8").severity());
+        assertFalse(r.isRefused("a"), r.toText());
+        assertEquals(List.of("a"), r.imagesToRun());
+        assertTrue(r.hasWarnings());
+    }
+
+    @Test
+    void w9ComponentThatMatchesAMixIsAWarningNotARefusal() throws IOException {
         ReferenceSet k5 = refs(
                 "k5.json",
                 new double[][] {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}, {1, 1, 1, 1}},
@@ -280,9 +307,72 @@ class PreflightTest {
                 null);
         PreflightReport r = check(k5, image("a"));
         assertEquals(
-                "The reference set has 5 components but the images have only 4 channels. Use at most 4 components.",
-                only(r, "E4").message());
-        assertTrue(r.isRefused("a"));
+                "C5: in these 4 channels the pixel values alone cannot tell its light from 0.50 C1 + 0.50 C2 + "
+                        + "0.50 C3 + 0.50 C4 (each reference scaled to length 1; distance 0.000). The solver still "
+                        + "gives an answer, preferring the fewest components: right where these stains do not "
+                        + "overlap, wrong where they do. Its channel is flagged in the run record. To measure it, "
+                        + "record more channels (a lambda stack) or image that stain on its own slide; the re-mix "
+                        + "score in Preview shows how often it is confused.",
+                only(r, "W9").message());
+        assertFalse(r.hasErrors(), r.toText());
+    }
+
+    @Test
+    void w8AndW9OnTheLucaSignatures() throws IOException {
+        double[][] s = IdentifiabilityTest.LUCA_S;
+        Facts scan = image("scan");
+        scan.channels(List.of("DAPI", "FITC", "CY3", "Texas Red", "CY5"), null);
+        PreflightReport r = check(refs("luca8.json", s, null, null, null), scan);
+        assertTrue(
+                only(r, "W8")
+                        .message()
+                        .contains("C1 0.773, C2 0.489, C3 0.205, C4 0.574, C5 0.088, C6 0.404, C7 0.771, C8 0.000"),
+                r.toText());
+        List<String> w9 =
+                r.rows("W9").stream().map(PreflightReport.Row::message).toList();
+        assertEquals(3, w9.size(), r.toText());
+        assertTrue(
+                w9.get(0).startsWith("C3 is close to 0.73 C2 + 0.54 C4 in these 5 channels (distance 0.205;"),
+                w9.get(0));
+        assertTrue(
+                w9.get(1).startsWith("C5 is close to 0.76 C6 + 0.43 C4 in these 5 channels (distance 0.088;"),
+                w9.get(1));
+        assertTrue(
+                w9.get(2)
+                        .startsWith(
+                                "C8: in these 5 channels the pixel values alone cannot tell its light from 0.61 "
+                                        + "C7 + 0.59 C1 + 0.30 C3 + 0.21 C4 (each reference scaled to length 1; distance 0.000)."),
+                w9.get(2));
+        assertEquals(List.of("scan"), r.imagesToRun(), r.toText());
+    }
+
+    @Test
+    void w9NearIdenticalPairWithFewerComponentsThanChannels() throws IOException {
+        ReferenceSet pair = refs("pair.json", new double[][] {{1, 2, 3, 4}, {1, 2, 3, 4.4}}, WL4, null, null);
+        PreflightReport r = check(pair, image("a"));
+        assertTrue(r.rows("W8").isEmpty(), r.toText());
+        assertEquals(2, r.rows("W9").size(), r.toText());
+        assertTrue(
+                r.rows("W9").get(0).message().startsWith("C1 is close to 1.00 C2 in these 4 channels (distance 0.0"),
+                r.toText());
+        assertFalse(r.isRefused("a"));
+    }
+
+    @Test
+    void i4FiresForFilterChannelsThatCarryWavelengths() throws IOException {
+        Facts filters = image("filters");
+        // gaps 59, 50, 100 nm: median 59
+        filters.channels(List.of("DAPI", "FITC", "CY3", "CY5"), new double[] {461, 520, 570, 670});
+        ReferenceSet set = refs("f.json", new double[][] {{1, 2, 3, 4}, {4, 3, 2, 1}}, null, null, null);
+        PreflightReport r = check(set, filters, image("lambda"));
+        assertEquals(
+                "filters: 4 channels about 59 nm apart. If these are filter channels rather than a lambda stack, "
+                        + "unmixing corrects crosstalk between them. Every dye on the slide, autofluorescence "
+                        + "included, needs a reference, and with more than 4 components the result depends on how "
+                        + "different their signatures are (W8). Measure references on single-stain control slides "
+                        + "scanned with the same filters; emission curves need detector bands.",
+                only(r, "I4").message());
+        assertEquals("filters", only(r, "I4").image());
     }
 
     @Test

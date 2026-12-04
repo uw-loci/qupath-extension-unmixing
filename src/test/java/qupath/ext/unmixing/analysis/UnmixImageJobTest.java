@@ -235,6 +235,52 @@ class UnmixImageJobTest {
     }
 
     @Test
+    void theRemixScoreGoesToTheRecordTheLogAndTheImageMessage() throws Exception {
+        FakeEngine engine = new FakeEngine(refs.values());
+        engine.remix = new RemixScore(
+                List.of("EGFP", "mCherry"),
+                List.of(0.99, 0.62),
+                List.of(0.7, 0.6),
+                1234,
+                new double[32],
+                0,
+                "L1",
+                null);
+
+        UnmixOutcome outcome = run(opts(), engine, List.of());
+
+        assertTrue(outcome.isComplete(), outcome.toString());
+        assertTrue(outcome.message().endsWith("; re-mix score below 0.90: mCherry"), outcome.message());
+        assertTrue(engine.remixPixels.length > 0 && engine.remixPixels.length <= RemixScore.MAX_PIXELS);
+        assertEquals(32, engine.remixPixels[0].length);
+        UnmixingPaths paths = UnmixingPaths.forProject(project);
+        RunRecord rec = RunRecord.read(paths.runJson(outcome.runId()));
+        RunRecord.RemixScore score = rec.images.get(0).remixScore;
+        assertEquals("a ranking of the components, not an accuracy", score.about);
+        assertEquals(Map.of("EGFP", 0.99, "mCherry", 0.62), score.scores);
+        assertEquals(List.of("mCherry"), score.below);
+        assertTrue(score.method.contains("Gaussian noise with the first fit's RMS residual"), score.method);
+        assertTrue(score.sample.contains("pixels with signal"), score.sample);
+        assertEquals(2, rec.components.size());
+        assertEquals("separable", rec.components.get(0).verdict);
+        String text = Files.readString(paths.runText(outcome.runId()));
+        assertTrue(
+                text.contains("re-mix score (a ranking of the components, not an accuracy; 1234 pixels, L1): EGFP "
+                        + "0.99, mCherry 0.62; below 0.90: mCherry"),
+                text);
+        assertTrue(text.contains("Distance from the nearest mix of the other references"), text);
+        assertTrue(Files.readString(paths.runLog(outcome.runId())).contains("Re-mix score (a ranking"));
+    }
+
+    @Test
+    void anEngineWithoutARemixScoreRecordsWhy() throws Exception {
+        UnmixOutcome outcome = run(opts(), new FakeEngine(refs.values()), List.of());
+        RunRecord rec = RunRecord.read(UnmixingPaths.forProject(project).runJson(outcome.runId()));
+        assertEquals("this solver does not compute it", rec.images.get(0).remixScore.error);
+        assertFalse(outcome.message().contains("re-mix"), outcome.message());
+    }
+
+    @Test
     void aSecondRunUpdatesTheSameEntryAndKeepsTheOldFile() throws Exception {
         UnmixOutcome first = run(opts(), new FakeEngine(refs.values()), List.of());
         UnmixOutcome second = run(opts(), new FakeEngine(refs.values()), List.of());
@@ -1051,6 +1097,18 @@ class UnmixImageJobTest {
 
         FakeEngine(double[][] basis) {
             this.basis = basis;
+        }
+
+        /** What {@link #remixScore} returns; null = this engine computes none. */
+        RemixScore remix;
+
+        volatile double[][] remixPixels;
+
+        @Override
+        public RemixScore remixScore(
+                double[][] pixels, double[][] basis, List<String> names, UnmixingSettings settings) {
+            remixPixels = pixels;
+            return remix;
         }
 
         volatile int wanted;

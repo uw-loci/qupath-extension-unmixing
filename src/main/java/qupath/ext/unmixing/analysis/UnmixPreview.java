@@ -44,6 +44,8 @@ public final class UnmixPreview {
      * @param bands {@code [K + 1][width * height]}, row by row
      * @param stats the region's counts (unresolved pixels, relative residual)
      * @param regionText how the box was chosen, for the header
+     * @param remix the shuffled re-mix score on the box's pixels, or null
+     * @param remixNote why there is no re-mix score, or null
      */
     public record Result(
             String imageName,
@@ -53,7 +55,36 @@ public final class UnmixPreview {
             TileUnmixer.TileStats stats,
             String referencesName,
             String normalization,
-            String regionText) {
+            String regionText,
+            RemixScore remix,
+            String remixNote) {
+
+        /** A result without a re-mix score yet. */
+        public Result(
+                String imageName,
+                ImageRegion box,
+                List<String> names,
+                float[][] bands,
+                TileUnmixer.TileStats stats,
+                String referencesName,
+                String normalization,
+                String regionText) {
+            this(imageName, box, names, bands, stats, referencesName, normalization, regionText, null, null);
+        }
+
+        /** @return this result with a re-mix score, or with the reason there is none */
+        public Result withRemix(RemixScore score, String note) {
+            return new Result(
+                    imageName, box, names, bands, stats, referencesName, normalization, regionText, score, note);
+        }
+
+        /** @return the re-mix line for the window, or the reason there is none */
+        public String remixText() {
+            if (remix != null) {
+                return remix.text();
+            }
+            return remixNote == null ? "" : "Re-mix score not computed: " + remixNote;
+        }
 
         public int width() {
             return box.getWidth();

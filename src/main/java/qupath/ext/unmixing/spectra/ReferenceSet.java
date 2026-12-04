@@ -36,7 +36,8 @@ import java.util.Set;
  *
  * <p>Validation follows LUMIC's own {@code SpectrumCollection.load_json} (LUMIC 0.1.0,
  * {@code lumic/spectra.py}), so a file this class reads is a file LUMIC reads. An all-zero row or
- * more components than channels is loadable here, as in LUMIC; {@code Preflight} refuses those.
+ * more components than channels is loadable here, as in LUMIC; {@code Preflight} refuses the former
+ * and warns about the latter.
  */
 public final class ReferenceSet {
 

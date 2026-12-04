@@ -30,17 +30,20 @@ import qupath.ext.unmixing.spectra.ReferenceSet;
  *
  * <ul>
  *   <li>Refused: E1 RGB, E2 fewer than 2 channels, E3 channel count differs from the references,
- *       E4 reference set unusable (unreadable, all-zero component, more components than
- *       channels; refuses every image), E5 image unreadable or not enough disk, E6 output path
- *       too long, E7 already unmixed (inForm's IsUnmixedComponent flag, or this extension's
- *       output).
+ *       E4 reference set unusable (unreadable, all-zero component; refuses every image), E5 image
+ *       unreadable or not enough disk, E6 output path too long, E7 already unmixed (inForm's
+ *       IsUnmixedComponent flag, or this extension's output).
  *   <li>Warning: W1 wavelengths off, W2 channel names differ from the references' source image,
  *       W3 names or order differ from most images, W4 pixel size missing or off by more than 2 %,
  *       W5 bit depth differs from most images or pixel type from the references' source, W6 more
  *       than 0.1 % of sampled pixels saturated, W7 floating-point pixels without wavelengths
- *       (perhaps unmixed by another program).
+ *       (perhaps unmixed by another program), W8 more components than channels (lists every
+ *       component's cone distance, see {@link Identifiability}), W9 a component matches or is
+ *       close to a nonnegative mix of the others (cone distance below 0.25; below 0.02 the pixel
+ *       values alone cannot tell them apart).
  *   <li>Note: I1 wavelengths unknown, I2 several planes, I3 more than six components, I4 at most
- *       eight channels without wavelengths (perhaps filter channels, not a lambda stack).
+ *       eight channels that are not a lambda stack by their wavelengths (none, or more than 20 nm
+ *       apart): perhaps filter channels.
  * </ul>
  */
 public final class Preflight {
@@ -65,6 +68,10 @@ public final class Preflight {
     static final double SATURATION_LIMIT = 0.001;
     /** Above this many components the per-pixel nnls solver runs (init_unmixing.solve_abundances). */
     static final int FAST_SOLVER_MAX_COMPONENTS = 6;
+    /** I4 considers at most this many channels as possible filter channels. */
+    static final int FILTER_MAX_CHANNELS = 8;
+    /** Channels whose wavelengths are further apart than this (median gap) count as filters. */
+    static final double FILTER_GAP_NM = 20.0;
 
     /** Same length as a real run ID, for the path-length rule. */
     private static final String SAMPLE_RUN_ID = "20260101-000000-000000";
@@ -107,15 +114,51 @@ public final class Preflight {
             }
             int k = refs.nComponents();
             int c = refs.nChannels();
+            List<Identifiability.ComponentDistance> cone = Identifiability.coneTest(refs);
             if (k > c) {
                 rows.add(global(
-                        Severity.ERROR,
-                        "E4",
-                        "The reference set has %d components but the images have only %d channels. "
-                                + "Use at most %d components.",
+                        Severity.WARNING,
+                        "W8",
+                        "The reference set has %d components and %d channels. With more components than "
+                                + "channels, many sets of abundances can fit a pixel equally well, so the answer is "
+                                + "not unique in general; nonnegative abundances still separate a component that no "
+                                + "mix of the others reproduces. Distance of each component from the nearest mix of "
+                                + "the others (0 = reproduced exactly, 1 = nothing in common): %s. The normalization "
+                                + "changes which component gets the light, not only the scale: compare the re-mix "
+                                + "scores in Preview for each normalization. For a unique answer, record more "
+                                + "channels than components (a lambda stack).",
                         k,
                         c,
-                        c));
+                        distances(cone)));
+            }
+            for (Identifiability.ComponentDistance d : cone) {
+                if (d.matchesMix()) {
+                    rows.add(global(
+                            Severity.WARNING,
+                            "W9",
+                            "%s: in these %d channels the pixel values alone cannot tell its light from %s "
+                                    + "(each reference scaled to length 1; distance %s). The solver still gives an "
+                                    + "answer, preferring the fewest components: right where these stains do not "
+                                    + "overlap, wrong where they do. Its channel is flagged in the run record. To "
+                                    + "measure it, record more channels (a lambda stack) or image that stain on its "
+                                    + "own slide; the re-mix score in Preview shows how often it is confused.",
+                            d.name(),
+                            c,
+                            d.mixText(),
+                            d.distanceText()));
+                } else if (d.closeToMix()) {
+                    rows.add(global(
+                            Severity.WARNING,
+                            "W9",
+                            "%s is close to %s in these %d channels (distance %s; 0 = reproduced exactly, 1 = "
+                                    + "nothing in common). It trades light with those components, so its abundance "
+                                    + "is noisier and can take some of their signal; the re-mix score in Preview shows "
+                                    + "how much.",
+                            d.name(),
+                            d.mixText(),
+                            c,
+                            d.distanceText()));
+                }
             }
             if (refs.wavelengthsNm() == null) {
                 rows.add(global(
@@ -324,15 +367,25 @@ public final class Preflight {
                                 + "unmixed (abundances, not detector bands); unmix the raw detector channels.",
                         n,
                         f.pixelType()));
-            } else if (!floating && f.wavelengthsNm() == null && f.nChannels() <= 8) {
+            } else if (!floating && f.nChannels() <= FILTER_MAX_CHANNELS && looksLikeFilters(f.wavelengthsNm())) {
+                String what = f.wavelengthsNm() == null
+                        ? String.format(Locale.ROOT, "%d channels without wavelengths", f.nChannels())
+                        : String.format(
+                                Locale.ROOT,
+                                "%d channels about %s nm apart",
+                                f.nChannels(),
+                                num(medianGap(f.wavelengthsNm()), 0));
                 rows.add(row(
                         n,
                         Severity.INFO,
                         "I4",
-                        "%s: %d channels without wavelengths. If these are filter channels rather than a lambda "
-                                + "stack, unmixing corrects crosstalk between them: measure references on single-"
-                                + "stained areas of such images (emission curves need detector bands).",
+                        "%s: %s. If these are filter channels rather than a lambda stack, unmixing corrects "
+                                + "crosstalk between them. Every dye on the slide, autofluorescence included, needs a "
+                                + "reference, and with more than %d components the result depends on how different "
+                                + "their signatures are (W8). Measure references on single-stain control slides "
+                                + "scanned with the same filters; emission curves need detector bands.",
                         n,
+                        what,
                         f.nChannels()));
             }
             if (f.sizeZ() > 1 || f.sizeT() > 1) {
@@ -350,6 +403,36 @@ public final class Preflight {
             }
         }
         return new PreflightReport(rows, images.stream().map(ImageFacts::name).toList());
+    }
+
+    /** @return true when the wavelengths are unknown or their median gap is above {@link #FILTER_GAP_NM} */
+    static boolean looksLikeFilters(double[] nm) {
+        return nm == null || medianGap(nm) > FILTER_GAP_NM;
+    }
+
+    /** @return the median gap between neighboring wavelengths, sorted; 0 for fewer than two */
+    static double medianGap(double[] nm) {
+        if (nm == null || nm.length < 2) {
+            return 0;
+        }
+        double[] sorted = nm.clone();
+        java.util.Arrays.sort(sorted);
+        double[] gaps = new double[sorted.length - 1];
+        for (int i = 0; i < gaps.length; i++) {
+            gaps[i] = sorted[i + 1] - sorted[i];
+        }
+        java.util.Arrays.sort(gaps);
+        int m = gaps.length;
+        return m % 2 == 1 ? gaps[m / 2] : (gaps[m / 2 - 1] + gaps[m / 2]) / 2;
+    }
+
+    /** @return "PD-L1 0.773, CD8 0.489, ..." */
+    static String distances(List<Identifiability.ComponentDistance> cone) {
+        List<String> parts = new ArrayList<>();
+        for (Identifiability.ComponentDistance d : cone) {
+            parts.add(d.name() + " " + d.distanceText());
+        }
+        return String.join(", ", parts);
     }
 
     /** W1, or I1 for this image when its wavelengths are unknown (the set's own I1 is global). */

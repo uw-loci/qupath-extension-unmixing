@@ -11,11 +11,16 @@ package qupath.ext.unmixing.analysis;
 
 import java.awt.image.BufferedImage;
 import java.io.IOException;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import org.apposed.appose.NDArray;
+import org.apposed.appose.Service.Task;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import qupath.ext.unmixing.LumicCredits;
+import qupath.ext.unmixing.service.ApposeArrays;
 import qupath.ext.unmixing.service.ApposeUnmixingService;
 import qupath.ext.unmixing.spectra.ReferenceSet;
 import qupath.lib.images.ImageData;
@@ -76,6 +81,30 @@ public final class PoolEngine implements UnmixImageJob.Engine {
     @Override
     public Map<String, String> pythonVersions() {
         return service.getPythonVersions();
+    }
+
+    @Override
+    public RemixScore remixScore(double[][] pixels, double[][] basis, List<String> names, UnmixingSettings settings)
+            throws IOException {
+        if (pixels.length < 2) {
+            throw new IOException("fewer than two sampled pixels have signal");
+        }
+        NDArray sample = null;
+        NDArray refs = null;
+        try {
+            sample = ApposeArrays.float64Matrix(pixels, pixels.length, pixels[0].length);
+            refs = ApposeArrays.float64Matrix(basis, basis.length, basis[0].length);
+            Map<String, Object> inputs = new LinkedHashMap<>();
+            inputs.put("pixels", sample);
+            inputs.put("basis", refs);
+            inputs.put("normalization", settings.normalization());
+            inputs.put("seed", RemixScore.SEED);
+            Task task = service.runTask("remix_score", inputs);
+            return RemixScore.parse(
+                    String.valueOf(task.outputs.get("result_json")), names, settings.normalization(), null);
+        } finally {
+            ApposeArrays.closeQuietly(sample, refs);
+        }
     }
 
     @Override
