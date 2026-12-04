@@ -12,6 +12,7 @@ package qupath.ext.unmixing.analysis;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -166,7 +167,7 @@ class StagedPyramidServerTest {
     }
 
     @Test
-    void onceCanceledEveryTileIsZerosWithoutReadingTheSource() throws Exception {
+    void onceCanceledEveryTileIsLeftToTheWriterAsZerosWithoutReadingTheSource() throws Exception {
         FloatServer base = new FloatServer(1300, 900, 2);
         AtomicBoolean canceled = new AtomicBoolean();
         // The second tile is in flight when the cancel comes; its Python process is restarted.
@@ -182,12 +183,8 @@ class StagedPyramidServerTest {
                     if (tr.equals(tiles.get(0))) {
                         continue; // written before the cancel
                     }
-                    BufferedImage img = staged.readRegion(tr.getRegionRequest());
-                    assertEquals(tr.getTileWidth(), img.getWidth());
-                    float[] px = img.getRaster().getSamples(0, 0, img.getWidth(), img.getHeight(), 1, (float[]) null);
-                    for (float v : px) {
-                        assertEquals(0f, v);
-                    }
+                    // null: OMEPyramidWriter writes zeros without converting a tile (half the time)
+                    assertNull(staged.readRegion(tr.getRegionRequest()), "level " + level + " " + tr);
                 }
             }
             assertEquals(2, base.reads.get(), "the source was read after the cancel");

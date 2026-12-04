@@ -69,8 +69,9 @@ import qupath.lib.regions.RegionRequest;
  * <p>This relies on the writer asking for each level's tiles in this server's order, one level
  * after another, which QuPath 0.7's {@code OMEPyramidWriter} does when given these downsamples. A
  * tile that was not staged is computed through QuPath's own pyramid instead (same values, slower)
- * and counted in {@link #fallbacks()}. Once {@code canceled} is true every read returns zeros, so
- * the writer runs out quickly without being interrupted.
+ * and counted in {@link #fallbacks()}. Once {@code canceled} is true every read returns null, which
+ * the writer writes as zeros without converting a tile, so it runs out without being interrupted
+ * (about 6 ms per 512 x 512 tile, mostly compression).
  */
 public final class StagedPyramidServer extends AbstractTileableImageServer {
 
@@ -128,7 +129,8 @@ public final class StagedPyramidServer extends AbstractTileableImageServer {
      * @param tileSize output tile size
      * @param downsamples the downsamples the writer is given, ascending, the first 1
      * @param stagingDir folder for the staged levels; created, and emptied by {@link #close()}
-     * @param canceled true once the run is canceled; reads then return zeros
+     * @param canceled true once the run is canceled; reads then return null, which the writer
+     *     writes as zeros
      * @throws IOException if the staging files cannot be created
      */
     public StagedPyramidServer(
@@ -207,7 +209,7 @@ public final class StagedPyramidServer extends AbstractTileableImageServer {
     @Override
     protected BufferedImage readTile(TileRequest tileRequest) throws IOException {
         if (canceled.getAsBoolean()) {
-            return zeros(tileRequest.getTileWidth(), tileRequest.getTileHeight());
+            return null; // the writer writes zeros without converting a tile
         }
         try {
             BufferedImage img = read(tileRequest);
@@ -216,7 +218,7 @@ public final class StagedPyramidServer extends AbstractTileableImageServer {
         } catch (IOException | RuntimeException e) {
             if (canceled.getAsBoolean()) {
                 // A tile whose Python process was restarted by the cancel.
-                return zeros(tileRequest.getTileWidth(), tileRequest.getTileHeight());
+                return null;
             }
             if (failures.incrementAndGet() == 1) {
                 firstFailure = e.getMessage() == null ? e.toString() : e.getMessage();
@@ -362,10 +364,6 @@ public final class StagedPyramidServer extends AbstractTileableImageServer {
             fb.get(data[b]);
         }
         return image(data, w, h);
-    }
-
-    private BufferedImage zeros(int w, int h) {
-        return image(new float[bands][w * h], w, h);
     }
 
     private BufferedImage image(float[][] data, int w, int h) {

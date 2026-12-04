@@ -63,8 +63,8 @@ import qupath.lib.roi.interfaces.ROI;
  *
  * <p>Refused images and earlier outputs are skipped with their reason; a failing image is
  * recorded and the next one runs. {@link #cancel()} restarts the busy Python processes (LUMIC
- * cannot be interrupted); the remaining tiles then read as zeros so the writer ends without being
- * interrupted, the temporary and partial files are deleted, and the images not yet run are left
+ * cannot be interrupted); the remaining tiles are then written as zeros without being computed, so
+ * the writer ends without being interrupted, the temporary and partial files are deleted, and the images not yet run are left
  * as {@code canceled}.
  */
 public final class UnmixImageJob {
@@ -340,7 +340,8 @@ public final class UnmixImageJob {
 
     /**
      * Stops the run. Python processes busy with this run's tiles are restarted, the tiles not yet
-     * written read as zeros so the writer finishes in seconds, and the run ends with status {@code
+     * written are written as zeros without being computed (under a minute for a whole slide), and
+     * the run ends with status {@code
      * canceled}. An image already being added to the project is finished first.
      */
     public void cancel() {
