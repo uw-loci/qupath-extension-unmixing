@@ -316,10 +316,9 @@ public final class UnmixImageJob {
     /** @return progress for display */
     public Progress progress() {
         UnmixedImageServer s = server;
-        StagedPyramidServer p = pyramid;
         long now = System.nanoTime();
         return new Progress(
-                step == Step.UNMIXING && p != null && p.levelReached() > 0 ? Step.PYRAMID : step,
+                currentStep(),
                 imageIndex,
                 targets.size(),
                 imageName,
@@ -332,6 +331,19 @@ public final class UnmixImageJob {
                 doneCount,
                 failedCount,
                 skippedCount);
+    }
+
+    private Step currentStep() {
+        return reportedStep(step, pyramid);
+    }
+
+    /**
+     * @param step the job's step
+     * @param pyramid the pyramid being written, or null
+     * @return {@link Step#PYRAMID} once the writer is past level 0 (every tile unmixed), else {@code step}
+     */
+    static Step reportedStep(Step step, StagedPyramidServer pyramid) {
+        return step == Step.UNMIXING && pyramid != null && pyramid.levelReached() > 0 ? Step.PYRAMID : step;
     }
 
     /** @return the unmixing server of the last image started (for tests and progress), or null */
@@ -362,7 +374,7 @@ public final class UnmixImageJob {
             return;
         }
         canceled = true;
-        logger.info("Run {}: cancel requested during '{}'", runId, step.text());
+        logger.info("Run {}: cancel requested during '{}'", runId, currentStep().text());
         if (restartOnCancel) {
             // LUMIC cannot be interrupted; a restarted process fails its tile at once.
             engine.cancelRunning();

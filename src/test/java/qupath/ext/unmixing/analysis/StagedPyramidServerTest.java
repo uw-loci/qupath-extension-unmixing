@@ -134,6 +134,24 @@ class StagedPyramidServerTest {
     }
 
     @Test
+    void theJobReportsThePyramidStepOnceTheWriterIsPastLevelZero() throws Exception {
+        FloatServer base = new FloatServer(1300, 900, 2);
+        double[] ds = OutputPyramid.downsamples(1300, 900, 512);
+        try (StagedPyramidServer staged = new StagedPyramidServer(base, 512, ds, tmp.resolve("s"), null)) {
+            var trm = staged.getTileRequestManager();
+            staged.readRegion(trm.getTileRequestsForLevel(0).iterator().next().getRegionRequest());
+            assertEquals(UnmixImageJob.Step.UNMIXING, UnmixImageJob.reportedStep(UnmixImageJob.Step.UNMIXING, staged));
+            for (TileRequest tr : trm.getTileRequestsForLevel(0)) {
+                staged.readRegion(tr.getRegionRequest());
+            }
+            staged.readRegion(trm.getTileRequestsForLevel(1).iterator().next().getRegionRequest());
+            assertEquals(UnmixImageJob.Step.PYRAMID, UnmixImageJob.reportedStep(UnmixImageJob.Step.UNMIXING, staged));
+            assertEquals(UnmixImageJob.Step.ADDING, UnmixImageJob.reportedStep(UnmixImageJob.Step.ADDING, staged));
+            assertEquals(UnmixImageJob.Step.UNMIXING, UnmixImageJob.reportedStep(UnmixImageJob.Step.UNMIXING, null));
+        }
+    }
+
+    @Test
     void aTileThatWasNotStagedComesFromQuPathsPyramid() throws Exception {
         FloatServer base = new FloatServer(1300, 900, 2);
         double[] ds = OutputPyramid.downsamples(1300, 900, 512);
