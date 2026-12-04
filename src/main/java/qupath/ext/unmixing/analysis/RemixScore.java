@@ -242,7 +242,7 @@ public record RemixScore(
         double[][] keep = new double[MAX_PIXELS][];
         int kept = 0;
         long seen = 0;
-        Random rng = new Random(SEED);
+        Random rng = seededRandom();
         double[] row = new double[SAMPLE_TILE];
         for (int i = 0; i < n; i++) {
             // As in the saturation sample: each column in turn, rows by a golden-ratio sequence.
@@ -319,5 +319,14 @@ public record RemixScore(
             m.put(names.get(i), scores.get(i));
         }
         return m;
+    }
+
+    /**
+     * Returns the generator for the reservoir sample.
+     *
+     * @return a new generator seeded with {@link #SEED}, so the sample is the same on every run
+     */
+    private static Random seededRandom() {
+        return new Random(SEED);
     }
 }
