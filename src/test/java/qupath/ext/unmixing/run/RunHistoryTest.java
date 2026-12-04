@@ -197,6 +197,21 @@ class RunHistoryTest {
     }
 
     @Test
+    void theImageFilterKeepsReferenceBuildsAndPreviewsOfThatImage() throws IOException {
+        String measure = "20261201-160000-aaaaa8";
+        RunRecord r = RunRecord.start(measure, RunRecord.KIND_REFERENCES_FROM_ANNOTATIONS, RunRecord.TRIGGER_DIALOG);
+        r.build = new RunRecord.Build();
+        r.build.imageName = "c.tif";
+        r.build.imageEntryId = "id-c";
+        r.finish(RunRecord.STATUS_COMPLETE);
+        r.write(paths);
+        RunLog.open(paths, measure, RunRecord.KIND_REFERENCES_FROM_ANNOTATIONS).close(RunRecord.STATUS_COMPLETE, 1, "");
+        List<RunHistory.Row> rows = RunHistory.read(paths);
+        assertEquals(List.of(measure, FAILED, PARTIAL), ids(RunHistory.filter(rows, null, "id-c", "c.tif")));
+        assertEquals("1 read", byId().get(measure).images());
+    }
+
+    @Test
     void olderRecordsWithoutASetNameShowTheFileName() {
         RunRecord.References refs = new RunRecord.References();
         refs.file = "unmixing/references/liver-4dyes.json";

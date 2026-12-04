@@ -558,7 +558,8 @@ are not part of the fingerprint.
 **Preview...** in Unmix Images unmixes one small region in memory and shows the result without
 saving an image. It leaves a short record (a run of kind `preview`: the image, the box, the
 reference set and its SHA-256, the settings and the relative residual), so the look that led you
-to a choice of settings is traceable. It works in **Current image** mode, on the one selected area annotation, or on
+to a choice of settings is traceable, so it needs an open project, like **Run**. It works in
+**Current image** mode, on the one selected area annotation, or on
 the visible part of the viewer when nothing is selected, at most 1024 x 1024 pixels (a larger
 region is cropped about its center). When it is off, hold the pointer over it: the tooltip says
 why, for example "Preview is off: preview works on the current image; choose Current image."
@@ -695,8 +696,10 @@ Create script writes a whole-image script and says so.
 lists every run of the project, newest first, with **Started (local)**, **Run** (what the run
 did: **Unmix**, **Preview**, or a reference step such as **Measure annotations**, **Curves to
 references**, **Find candidates**, **MCR-ALS**, **Save reference set**, **FPbase download**),
-**Images**, **Reference set**, **Components**, **Normalization**, **LUMIC** and **Outcome**. **Filter** keeps runs with that text in any
-column; **Show runs for this image only** keeps runs that read or wrote the open image. Selecting
+**Images** (per-status counts for an unmixing run, "1 read" for a reference step or Preview that
+read one image), **Reference set**, **Components**, **Normalization**, **LUMIC** and **Outcome**.
+**Filter** keeps runs with that text in any column; **Show runs for this image only** keeps runs
+that read or wrote the open image, reference steps and Previews included. Selecting
 a run shows its `run.txt`. The buttons:
 
 - **Open run folder** opens the run's folder in your file browser.

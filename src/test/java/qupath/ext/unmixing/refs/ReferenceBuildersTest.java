@@ -249,6 +249,12 @@ class ReferenceBuildersTest {
         List<String> kinds = qupath.ext.unmixing.run.RunLog.readIndex(paths).stream()
                 .map(r -> r[1])
                 .toList();
+        // index.tsv counts the image each measure run read.
+        assertEquals(
+                List.of("1", "1", "0"),
+                qupath.ext.unmixing.run.RunLog.readIndex(paths).stream()
+                        .map(r -> r[5])
+                        .toList());
         assertEquals(
                 List.of(
                         qupath.ext.unmixing.run.RunRecord.KIND_REFERENCES_FROM_ANNOTATIONS,

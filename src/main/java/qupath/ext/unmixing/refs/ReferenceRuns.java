@@ -191,7 +191,8 @@ public final class ReferenceRuns {
             } catch (IOException e) {
                 logger.error("Could not write the run record for {}: {}", runId, e.getMessage());
             }
-            log.close(status, 0, record.outputs.referencesFile == null ? "" : record.outputs.referencesFile);
+            int imagesRead = record.build.imageName != null || record.build.imageEntryId != null ? 1 : 0;
+            log.close(status, imagesRead, record.outputs.referencesFile == null ? "" : record.outputs.referencesFile);
             logger.info("Reference run {} ({}) {}", runId, kind, status);
         }
     }

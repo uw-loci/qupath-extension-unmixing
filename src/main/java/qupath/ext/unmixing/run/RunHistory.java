@@ -181,6 +181,13 @@ public final class RunHistory {
             addIfSet(entryIds, im.outputEntryId);
             addIfSet(outputNames, im.outputEntryName);
         }
+        // Reference builds and Preview read one image, recorded under build rather than images.
+        boolean readOne = rec.images.isEmpty()
+                && rec.build != null
+                && (rec.build.imageEntryId != null || rec.build.imageName != null);
+        if (readOne) {
+            addIfSet(entryIds, rec.build.imageEntryId);
+        }
         String details;
         try {
             Path txt = paths.runText(id);
@@ -195,7 +202,7 @@ public final class RunHistory {
                 id,
                 rec.kind == null ? kind : rec.kind,
                 started.isEmpty() ? startedFromId(id) : started,
-                imagesSummary(rec.images),
+                readOne ? "1 read" : imagesSummary(rec.images),
                 refs == null ? indexRefs : setName(refs),
                 refs == null ? "" : Integer.toString(refs.nComponents),
                 rec.settings == null || rec.settings.normalization == null ? "" : rec.settings.normalization,

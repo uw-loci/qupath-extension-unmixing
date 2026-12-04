@@ -141,6 +141,8 @@ public final class UnmixImagesDialog {
     private String checkError;
     private ReferenceSet refs;
     private String refsError;
+    /** The project the reference list was last filled for. */
+    private Project<BufferedImage> listedProject;
 
     private static final Map<String, String> NORMS = new LinkedHashMap<>();
     private static final Map<String, String> NORM_HELP = new LinkedHashMap<>();
@@ -547,13 +549,12 @@ public final class UnmixImagesDialog {
     }
 
     private void refreshReferenceList() {
-        String keep = refsCombo.getValue();
-        if (keep == null || keep.isBlank()) {
-            keep = UnmixingPreferences.getLastReferenceSet();
-        }
-        keep = setName(keep);
-        List<String> items = new ArrayList<>();
         Project<BufferedImage> p = project();
+        boolean projectChanged = p != listedProject;
+        listedProject = p;
+        String keep = setName(
+                setToShow(refsCombo.getValue(), UnmixingPreferences.getLastReferenceSet(), p != null, projectChanged));
+        List<String> items = new ArrayList<>();
         if (p != null) {
             Path dir = UnmixingPaths.forProject(p).references();
             if (Files.isDirectory(dir)) {
@@ -571,6 +572,33 @@ public final class UnmixImagesDialog {
         refsCombo.getItems().setAll(items);
         refsCombo.setValue(keep == null || keep.isBlank() ? null : keep);
         readReferences();
+    }
+
+    /**
+     * The reference set the list shows. A set name means a file in the project's references
+     * folder, so without a project only a file path (chosen with Browse...) is shown. When the
+     * project changes, the remembered set replaces the one chosen for the previous project.
+     *
+     * @param current the value in the list now
+     * @param remembered the set used last ({@code unmixing.lastReferenceSet})
+     */
+    static String setToShow(String current, String remembered, boolean hasProject, boolean projectChanged) {
+        String keep = current == null || current.isBlank() || projectChanged ? remembered : current;
+        if (keep == null || keep.isBlank()) {
+            return null;
+        }
+        if (!hasProject && !isAbsolutePath(keep)) {
+            return null;
+        }
+        return keep;
+    }
+
+    private static boolean isAbsolutePath(String value) {
+        try {
+            return Path.of(value).isAbsolute();
+        } catch (java.nio.file.InvalidPathException e) {
+            return false;
+        }
     }
 
     private void browseReferences() {
@@ -1015,19 +1043,48 @@ public final class UnmixImagesDialog {
 
     /** Settings problems that also stop Create script; null when the settings are complete. */
     private String whyNoPreview() {
-        if (isProjectMode()) {
+        return previewBlocker(
+                project() != null,
+                isProjectMode(),
+                imageData != null,
+                refs != null,
+                refsError,
+                refs == null ? 0 : refs.nChannels(),
+                imageData == null ? 0 : imageData.getServer().nChannels(),
+                imageData == null
+                        ? 0
+                        : UnmixingScripts.selectedAreaAnnotations(imageData).size());
+    }
+
+    /**
+     * Why Preview is off, or null when it can run. Preview writes a run record into the project,
+     * so it needs one, like Run and Create script.
+     */
+    static String previewBlocker(
+            boolean hasProject,
+            boolean projectMode,
+            boolean hasImage,
+            boolean refsRead,
+            String refsError,
+            int refsChannels,
+            int imageChannels,
+            int selectedAreas) {
+        if (!hasProject) {
+            return "open a project first.";
+        }
+        if (projectMode) {
             return "preview works on the current image; choose Current image.";
         }
-        if (imageData == null) {
+        if (!hasImage) {
             return "open an image first.";
         }
-        if (refs == null) {
+        if (!refsRead) {
             return refsError != null ? "the reference set cannot be read." : "choose a reference set.";
         }
-        if (refs.nChannels() != imageData.getServer().nChannels()) {
+        if (refsChannels != imageChannels) {
             return "the reference set does not have this image's channels.";
         }
-        if (UnmixingScripts.selectedAreaAnnotations(imageData).size() > 1) {
+        if (selectedAreas > 1) {
             return "select one area annotation, or none to preview the visible part of the viewer.";
         }
         return null;
