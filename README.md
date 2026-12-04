@@ -12,6 +12,10 @@ reads pixels and annotations from QuPath, hands them to LUMIC in a private Pytho
 writes LUMIC's results back into the QuPath project. It exists because of the LUMIC team's work
 and their announcement of LUMIC 0.1.0 on the image.sc forum. Credit them for the method.
 
+One option is not LUMIC's code: the **GPU solver** (off by default, NVIDIA cards only) runs LUMIC's
+exact method for up to 10 components on the graphics card, with LUMIC checking a sample of every
+tile. The method is still LUMIC's. See the user guide, "Faster on an NVIDIA graphics card".
+
 Fluorophore emission curves, both those bundled with LUMIC and those you download, come from
 [FPbase](https://www.fpbase.org) (Lambert 2019).
 
@@ -99,6 +103,10 @@ lockfile), so every computer gets the same ones. The default location is
 Windows); to put it somewhere else (for example when your home folder has a quota), set **Edit >
 Preferences > Spectral Unmixing > Python environment location**. That setting does not move the
 package downloader's cache, which stays in your home folder and counts against a quota too.
+
+**Optional GPU environment.** The GPU solver needs a second environment (Python, LUMIC and CuPy;
+about 210 MB to download, 300 MB on Windows, and 1.1 GB on disk), downloaded only when you press
+**Install GPU solver** in **Set up Python environment...**. Linux and Windows with an NVIDIA card.
 
 **Output space.** Abundance images are 32-bit. Before compression an unmixed image needs width x
 height x (components + 1) x 4 bytes per plane: about 2 GB for one 10,000 x 10,000 plane with four

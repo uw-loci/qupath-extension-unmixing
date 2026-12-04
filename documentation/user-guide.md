@@ -988,9 +988,86 @@ Under **Edit > Preferences > Spectral Unmixing**:
 | Python environment location | blank (`~/.local/share/appose`) | Folder the Python environment is built under. Set it when your home folder has a quota; the package downloader's cache stays in the home folder regardless. Takes effect after restarting QuPath, or at once with **Set up Python environment... > Rebuild environment**. The old environment is left alone; you are asked about removing it only after the new one works. |
 | Python processes | 0 | How many Python processes unmix at once. 0 = automatic: half the CPU cores, at most 4, and fewer when free memory is short (each process is allowed 0.22 GB plus 12.5 MB per image channel and 4 MB per component, measured on Linux: about 0.3 GB for 5 channels and 4 components, 0.65 GB for 32 channels and 8 components). A number you set yourself, here, under **Advanced** in Unmix Images (which starts at the automatic count), or as `workers` in a script, is used as given. A run never starts more processes than its images have 512-pixel tiles, and measurements use one. The first process stays running; extra ones stop after a job. |
 
+| Use the GPU solver (NVIDIA) | off | Solve the abundances on an NVIDIA graphics card; needs the optional GPU environment. See [Faster on an NVIDIA graphics card](#gpu-solver). Takes effect at the next run. |
+| GPU device (all Appose extensions) | auto | Which NVIDIA card the GPU solver uses. One setting shared with the other extensions that use Appose; auto picks the card with the most free memory. |
+
 The dialogs also remember your last choices (reference set, normalization, scope, region, planes,
 output, name, residual, copying annotations, existing-image policy, unfit pixels, and the
 Reference Spectra tab settings). The acknowledgment of warnings is never remembered.
+
+</details>
+
+<a id="gpu-solver"></a>
+<details>
+<summary><strong>Faster on an NVIDIA graphics card (optional)</strong></summary>
+
+Unmixing has two parts per tile: reading and writing pixels, and *solving*, finding for each pixel
+the nonnegative amount of each reference that best reproduces its channel values. With an NVIDIA
+graphics card, the solving can run on the card instead of on the processor.
+
+**It is this extension's own solver, not LUMIC's code.** It does what LUMIC does for up to six
+components: try every set of components that could be present in a pixel, solve each set exactly,
+discard sets that need a negative amount, and keep the set that leaves the smallest remainder
+(LUMIC's `solver auto`, in its file `lumic/_nnls.py`). The GPU version runs that method for every
+pixel at once, in double precision, with LUMIC's own scaling, order of trying the sets and rule for
+ties. The idea and the method are LUMIC's; cite LUMIC as usual (see [Citing](#citing)) and say in
+your methods that the GPU solver was used, which the run record states for you.
+
+**LUMIC checks every tile.** While the card solves a tile, LUMIC solves 256 of its pixels on the
+processor. If the two answers differ by more than 1e-8 (0.000001 %) of the largest amount among
+those pixels, the card's answer for that tile is thrown away and LUMIC solves the whole tile; the
+run log and the run record say how many tiles that happened to and why. On our test images the
+largest difference was 4.6e-16 (a whole-slide scan, 681,984 pixels checked) and 2.7e-15 (a
+32-channel image, 25,344 pixels checked), the size of rounding error in double precision. The
+written image is not bit-for-bit the image a processor-only run writes: on the 32-channel image, 34
+of 212 million values differed, each in its last digit (at most 0.0005 on values up to 47,849).
+Because of that, the output's fingerprint records the GPU solver (for example `solver=auto+gpu`), so an image
+made with it is not treated as the same result as one made without it.
+
+**What you need.** An NVIDIA graphics card with a driver for CUDA 12 or later, on Windows or Linux
+(macOS has no NVIDIA cards). Up to 10 components: the work doubles with every extra component, and
+above 10 the card is no faster than the processor, so LUMIC solves those runs and the log says so.
+Preview uses the card too; the **Measurements** output and reference building always use LUMIC on
+the processor.
+
+**Turning it on.**
+
+1. **Extensions > Spectral Unmixing > Set up Python environment...**, then **Install GPU solver**
+   under "Optional GPU solver (NVIDIA only)". This downloads a second environment, beside the first:
+   about 210 MB (300 MB on Windows), 1.1 GB on disk, at `qupath-unmixing-gpu` in the same folder as
+   the main environment. It contains the same Python and LUMIC as the main one, plus CuPy, which
+   runs the solver on the card. When it finishes, the window names the card it checked, for example
+   "Installed and checked: NVIDIA GeForce RTX 5060 Ti (compute 12.0), ...".
+2. Tick **Use the GPU solver** (the same setting as **Edit > Preferences > Spectral Unmixing > Use
+   the GPU solver (NVIDIA)**). It is off until you tick it. The next run restarts the Python
+   processes on the GPU environment.
+
+With several cards, **GPU device (all Appose extensions)** in the same preferences chooses one.
+**Remove GPU solver** deletes the GPU environment and turns the setting off.
+
+**When it helps.** Measured on one shared Linux computer (Intel i9-11900KF, 8 cores; NVIDIA RTX
+5060 Ti; 4 Python processes; other work running at the same time, so treat the times as rough),
+whole runs including the pyramid:
+
+| Image | Components | Processor only | With the GPU solver |
+|---|---|---|---|
+| 32-channel image, 5604 x 4200 pixels | 8 | 125 s | 68 s |
+| Whole-slide scan, 24,960 x 34,560 pixels, 5 channels | 4 | WS_CPU s | 588 s |
+
+Solving alone, per Python process, took 1.0-1.2 µs per pixel with LUMIC and 0.13-0.25 µs on the
+card at 4 components and 5 channels, and 10.4 µs and 0.8 µs at 8 components and 32 channels. The
+rest of a run (reading the image, preparing tiles, writing the pyramid) does not change, so a whole
+run gains far less. The
+gain is largest with 7 to 10 components and many channels; with a few components and few channels
+the solving is already a small part of the run.
+
+**What the records say.** `run.txt` shows the line "GPU solver: on: " and the card,
+CuPy and CUDA versions, and for each image "solver: own GPU solver (exact NNLS by active-set
+enumeration, after LUMIC's solver auto), validated against LUMIC on N pixels, max relative
+difference X". `run.json` has the same in `settings.gpu_solver` and in each image's `gpu` entry
+(tiles solved on the card, tiles LUMIC solved instead, pixels checked, the largest difference, the
+limit, and the reasons). The new image's "Unmixed with" metadata ends "abundances by the
+extension's own GPU solver, checked against LUMIC".
 
 </details>
 
@@ -1114,6 +1191,15 @@ cache of downloaded packages (it stays there whatever the location preference sa
 disk space in both places, and proxies or firewalls on institutional networks. Use **Rebuild
 environment** to start clean, or set another **Python environment location**. Send the Python
 console text with a bug report.
+
+**"GPU solver: requested but off: ..."** in the run log or run record. The GPU solver is ticked
+but the run used LUMIC on the processor; the text after the colon says why. "the GPU environment is
+not installed" or "was installed by another version of this extension": press **Install GPU
+solver** (or **Reinstall GPU solver**) in **Set up Python environment...**; the extension never
+downloads it on its own. "no NVIDIA card found": the driver's `nvidia-smi` lists no card. A CUDA or
+CuPy error: update the NVIDIA driver, or pick another card in **GPU device (all Appose
+extensions)**. "start-up check failed: GPU differs from LUMIC ...": the card's answer to a small
+test problem did not match LUMIC's, so the card is not used; report it with the run log.
 
 **For IT: what the environment build connects to.** Only the one-time build (and Rebuild) uses
 the network: the package installer pixi is downloaded from its GitHub releases

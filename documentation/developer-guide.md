@@ -74,8 +74,10 @@ Files made in LUMIC itself load in the extension directly.
 
 Each LUMIC version has its own Zenodo record, so a version change moves several places together:
 
-1. `src/main/resources/qupath/ext/unmixing/pixi.toml` (`lumic = "==<version>"`), then regenerate
-   `pixi.lock` with the monorepo's `tools/regen-pixi-lock.sh` and commit both.
+1. `src/main/resources/qupath/ext/unmixing/pixi.toml` and `pixi-gpu.toml` (`lumic =
+   "==<version>"` in both; `PixiManifestsTest` fails when they differ), then regenerate `pixi.lock`
+   and `pixi-gpu.lock` with the monorepo's `tools/regen-pixi-lock.sh` and commit each manifest with
+   its lock.
 2. `LumicCredits.LUMIC_VERSION`, `LumicCredits.CITATION` and `LumicCredits.DOI_URL`.
 3. The pip pin in `.github/workflows/ci.yml`.
 4. `README.md`, `NOTICE`, `CITATION.cff` (`preferred-citation` version, date and DOI), and the
@@ -84,6 +86,40 @@ Each LUMIC version has its own Zenodo record, so a version change moves several 
 
 macOS on Intel stays excluded while `pylibCZIrw` publishes no Intel-Mac wheel (see the comment in
 `pixi.toml`).
+
+</details>
+
+<details>
+<summary><strong>The optional GPU solver</strong></summary>
+
+`init_unmixing.py` holds two solvers behind `solve_abundances(pixels, components)` (signature and
+three return values stable; callers outside `unmix_tile.py` use it): LUMIC on the CPU
+(`solve_abundances_cpu`) and, in a process where `enable_gpu_solver()` succeeded, the GPU kernel
+(`gpu_solve`), checked against `solve_abundances_cpu` on `GPU_CHECK_PIXELS` pixels of every call
+(`solve_abundances_checked`, which also returns the check for the tile stats). The kernel is a CUDA
+C string compiled by CuPy's `RawKernel` per (channels, components), one thread per pixel, float64,
+with LUMIC's subset order, observation and component scaling, residual comparison in channel space
+and preference for simpler exact fits (`lumic/_nnls.py`); `gpu_prepare` builds the subset
+pseudo-inverses with `np.linalg.pinv` exactly as LUMIC does and declines dependent references.
+Pixels that are float32 numbers are sent as float32 through page-locked buffers.
+
+Limits that must agree between Java and Python (`PixiManifestsTest` checks them):
+`GPU_MAX_COMPONENTS` (10) and `GPU_TOLERANCE` (1e-8) in `init_unmixing.py` and
+`UnmixingSettings`. Measurements behind them, and the CuPy-versus-PyTorch choice (a 208 MB versus
+3.9 GB download), are in the team's report `06i_gpu.md`.
+
+The GPU environment is `pixi-gpu.toml` + `pixi-gpu.lock`: the CPU manifest plus `cupy-core`,
+`cuda-nvrtc`, `cuda-cudart-dev` and `cuda-version 12.9`, linux-64 and win-64 only. It is built only
+by `ApposeUnmixingService.installGpuEnvironment` (the Install GPU solver button); a run never
+downloads it, and a GPU environment from another extension version is reported, not rebuilt. With
+the preference on and the environment current, `ApposeUnmixingService` starts the pool's processes
+from it (pinned to a card by `ApposeGpu.forWorker`) and runs `enable_gpu_solver()` in each; the
+outcome is `getGpuStatus()`, which goes into the run record. Changing the preference restarts the
+pool at the next run (`solverModeChanged`).
+
+Tests: `src/test/python/test_gpu_solver.py` (dispatch with a stand-in kernel everywhere; the kernel
+against LUMIC when CuPy and a card are present, `UNMIXING_REQUIRE_GPU=1` to fail rather than skip),
+`PoolTileUnmixerTest` (tile stats and the run-record wording), `PixiManifestsTest`.
 
 </details>
 

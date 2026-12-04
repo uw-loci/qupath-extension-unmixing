@@ -2,8 +2,12 @@ QuPath Extension: Spectral Unmixing (LUMIC)
 Copyright 2026 Regents of the University of Wisconsin-Madison
 Licensed under the Apache License, Version 2.0 (see LICENSE).
 
-This extension does no unmixing of its own. It installs and calls the following
-software, which is not copied into this repository.
+This extension does no unmixing of its own, except for one optional solver (off
+by default): the GPU solver in src/main/resources/qupath/ext/unmixing/scripts/
+init_unmixing.py, the extension's own port to NVIDIA graphics cards of LUMIC's
+exact solver for a few components (lumic/_nnls.py, LUMIC 0.1.0, MIT license).
+It installs and calls the following software, which is not copied into this
+repository.
 
 LUMIC (Linear Unmixing for Microscopy) 0.1.0
   Centre for Cellular Imaging (CCI), University of Gothenburg
@@ -20,6 +24,12 @@ LUMIC (Linear Unmixing for Microscopy) 0.1.0
   imagecodecs, ome-types, lxml, pylibCZIrw, tqdm), each under its own license.
   The exact versions are pinned in
   src/main/resources/qupath/ext/unmixing/pixi.lock.
+
+CuPy (https://cupy.dev), Preferred Networks, Inc. and Preferred Infrastructure,
+  Inc., MIT license, with NVIDIA's CUDA runtime and NVRTC compiler (NVIDIA CUDA
+  Toolkit license). Installed at runtime from conda-forge only into the optional
+  GPU environment, when the user asks for it; the exact versions are pinned in
+  src/main/resources/qupath/ext/unmixing/pixi-gpu.lock.
 
 Appose (https://github.com/apposed/appose), BSD 2-Clause license, is bundled in
 the extension jar and runs the Python environment.
