@@ -173,6 +173,8 @@ public final class RunRecord {
         public List<String> below;
 
         public Double lowThreshold;
+        /** Mean score over all components, a component without a score counted as 0. */
+        public Double mean;
         /** Why no score was made, or null. */
         public String error;
 
@@ -190,14 +192,15 @@ public final class RunRecord {
             }
             return String.format(
                     Locale.ROOT,
-                    "re-mix score (%s; %d pixels, %s): %s%s",
+                    "re-mix score (%s; %d pixels, %s): %s%s%s",
                     about,
                     pixels,
                     normalization,
                     String.join(", ", parts),
                     below == null || below.isEmpty()
                             ? ""
-                            : String.format(Locale.ROOT, "; below %.2f: %s", lowThreshold, String.join(", ", below)));
+                            : String.format(Locale.ROOT, "; below %.2f: %s", lowThreshold, String.join(", ", below)),
+                    mean == null ? "" : String.format(Locale.ROOT, "; mean %.2f (n/a counted as 0)", mean));
         }
     }
 

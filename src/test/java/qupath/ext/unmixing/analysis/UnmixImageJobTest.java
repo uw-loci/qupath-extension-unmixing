@@ -271,7 +271,7 @@ class UnmixImageJobTest {
         String text = Files.readString(paths.runText(outcome.runId()));
         assertTrue(
                 text.contains("re-mix score (a ranking of the components, not an accuracy; 1234 pixels, L1): EGFP "
-                        + "0.99, mCherry 0.62; below 0.90: mCherry"),
+                        + "0.99, mCherry 0.62; below 0.90: mCherry; mean 0.80 (n/a counted as 0)"),
                 text);
         assertTrue(text.contains("Distance from the nearest mix of the other references"), text);
         assertTrue(Files.readString(paths.runLog(outcome.runId())).contains("Re-mix score (a ranking"));

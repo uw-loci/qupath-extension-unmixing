@@ -150,7 +150,26 @@ public record RemixScore(
                                 Locale.ROOT,
                                 " Below %.2f: %s; these trade light with other components, so check them first.",
                                 LOW,
-                                String.join(", ", low)));
+                                String.join(", ", low)))
+                + String.format(
+                        Locale.ROOT,
+                        " Mean over the %d components %.2f (n/a counted as 0); compare this mean between "
+                                + "normalizations in Preview.",
+                        names.size(),
+                        mean());
+    }
+
+    /**
+     * @return the mean score over all components, a component without a score (0 in every sampled
+     *     pixel) counted as 0; on LuCa this mean ranked the normalizations as their agreement with
+     *     the scanner maker's unmixing did
+     */
+    public double mean() {
+        double sum = 0;
+        for (Double s : scores) {
+            sum += s == null ? 0 : s;
+        }
+        return scores.isEmpty() ? Double.NaN : sum / scores.size();
     }
 
     /** @return how the score was made, including the noise model */
@@ -184,6 +203,7 @@ public record RemixScore(
             r.nonzeroFraction.put(names.get(i), nonzeroFraction.get(i));
         }
         r.below = low();
+        r.mean = mean();
         r.lowThreshold = LOW;
         return r;
     }

@@ -124,8 +124,8 @@ public final class Preflight {
                                 + "not unique in general; nonnegative abundances still separate a component that no "
                                 + "mix of the others reproduces. Distance of each component from the nearest mix of "
                                 + "the others (0 = reproduced exactly, 1 = nothing in common): %s. The normalization "
-                                + "changes which component gets the light, not only the scale: compare the re-mix "
-                                + "scores in Preview for each normalization. For a unique answer, record more "
+                                + "changes which component gets the light, not only the scale: run Preview with each "
+                                + "normalization and prefer the one with the highest mean re-mix score. For a unique answer, record more "
                                 + "channels than components (a lambda stack).",
                         k,
                         c,

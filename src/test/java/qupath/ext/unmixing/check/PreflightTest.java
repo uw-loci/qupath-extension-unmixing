@@ -287,9 +287,9 @@ class PreflightTest {
                         + "nonnegative abundances still separate a component that no mix of the others reproduces. "
                         + "Distance of each component from the nearest mix of the others (0 = reproduced exactly, 1 = "
                         + "nothing in common): C1 0.866, C2 0.866, C3 0.866, C4 0.866, C5 0.000. The normalization "
-                        + "changes which component gets the light, not only the scale: compare the re-mix scores in "
-                        + "Preview for each normalization. For a unique answer, record more channels than components "
-                        + "(a lambda stack).",
+                        + "changes which component gets the light, not only the scale: run Preview with each "
+                        + "normalization and prefer the one with the highest mean re-mix score. For a unique answer, "
+                        + "record more channels than components (a lambda stack).",
                 only(r, "W8").message());
         assertEquals(Severity.WARNING, only(r, "W8").severity());
         assertFalse(r.isRefused("a"), r.toText());

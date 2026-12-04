@@ -596,11 +596,18 @@ after.
   0.96, 0.96 and 0.98 for normalization none, L1 and L2). With normalization none it gave CD8 0.865
   and FoxP3 0.866, everything else 0.954-1.000 (agreement r 0.694 and 0.738, the rest 0.912-0.969);
   with L1 FoxP3 0.617, PD-1 0.851, CD8 0.880 (r 0.364, 0.688, 0.616). A component that is 0 in
-  every sampled pixel has no score (`n/a`).
+  every sampled pixel has no score (`n/a`). The line also gives the mean over all components, with
+  `n/a` counted as 0.
 
 With more components than channels, the normalization changes the result itself, not only its
 scale: on LuCa, FoxP3 agreed with the scanner maker's unmixing at r 0.36 with L1, 0.77 with L2 and
-0.74 with none. Run Preview with each normalization and compare the re-mix scores.
+0.74 with none, and autofluorescence came out as 0 everywhere with L1 and none. Run Preview with
+each normalization and prefer the one with the highest mean re-mix score. On LuCa the mean was
+0.913 for L2, 0.830 for none and 0.782 for L1, the same order as the mean agreement with the
+scanner maker's unmixing over the 8 components (0.857, 0.771, 0.669, a lost component counted as
+0); on raw full-resolution pixels the order was the same (0.902, 0.821, 0.768). The lowest single
+score is a weaker guide: over the 7 stains without autofluorescence it preferred none, while the
+lowest agreement was better with L2 (0.725 against 0.694).
 
 **Where wavelengths come from.** QuPath stores channel names and colors, not wavelengths. The
 check reads each channel's emission wavelength from the file's OME metadata when Bio-Formats
