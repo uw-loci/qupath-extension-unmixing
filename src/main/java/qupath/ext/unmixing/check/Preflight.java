@@ -222,7 +222,7 @@ public final class Preflight {
                         Severity.ERROR,
                         "E7",
                         "%s: already unmixed: %s. Its channels are abundances, not detector bands; unmix the "
-                                + "original multispectral image instead.",
+                                + "original acquisition instead.",
                         n,
                         f.unmixedBy()));
                 continue;

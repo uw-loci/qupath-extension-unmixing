@@ -110,6 +110,18 @@ public final class ReferenceSpectraWindow {
     private static final Logger logger = LoggerFactory.getLogger(ReferenceSpectraWindow.class);
 
     static final String TITLE = "Reference Spectra";
+
+    /** Help text on the From annotations tab. */
+    static final String ANNOTATION_HELP = "Draw each annotation on a region that holds only one dye (a single-stained "
+            + "control, or an unstained region for autofluorescence). The mean spectrum of its pixels becomes "
+            + "the reference. On a section stained with many dyes such regions rarely exist: a reference that "
+            + "holds other dyes too makes that dye's abundances too bright, by about 1 / its share of the "
+            + "region's light. Use single-stain control slides then.";
+
+    /** Tooltip of the This image's channels detector choice. */
+    static final String CURVES_IMAGE_TIP = "Sample the curves at this image's channel wavelengths. For spectral "
+            + "detectors only: filter channels need references measured on control slides.";
+
     private static final String[] COLORS = {
         "#E69F00",
         "#56B4E9",
@@ -516,9 +528,7 @@ public final class ReferenceSpectraWindow {
         skipSaturated.setSelected(true);
         TitledPane advanced = new TitledPane("Advanced", new VBox(4, brighterHalf, skipSaturated));
         advanced.setExpanded(false);
-        Label help = new Label("Draw each annotation on a region that holds only one dye (a single-stained "
-                + "control, or an unstained region for autofluorescence). The mean spectrum of its pixels becomes "
-                + "the reference.");
+        Label help = new Label(ANNOTATION_HELP);
         help.setWrapText(true);
         Button measure =
                 taskButton("Measure spectra", "Read each annotation and add its mean spectrum as a component.");
@@ -536,7 +546,7 @@ public final class ReferenceSpectraWindow {
         ToggleGroup det = new ToggleGroup();
         detImage.setToggleGroup(det);
         detProfile.setToggleGroup(det);
-        detImage.setTooltip(new Tooltip("Sample the curves at this image's channel wavelengths."));
+        detImage.setTooltip(new Tooltip(CURVES_IMAGE_TIP));
         detProfile.setTooltip(
                 new Tooltip("Sample the curves through LUMIC's 32-channel ZEISS LSM 980 profile (idealized bands)."));
         String d = UnmixingPreferences.getReferenceSetting("curves.detector", "image");

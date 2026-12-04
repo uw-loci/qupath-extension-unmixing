@@ -40,8 +40,11 @@ public final class LumicCredits {
 
     /** Plain text for the About dialog. */
     public static final String ABOUT_TEXT = "This extension runs LUMIC (Linear Unmixing for Microscopy) "
-            + LUMIC_VERSION + " inside QuPath. LUMIC does all of the unmixing; this extension only moves "
-            + "pixels and reference spectra between QuPath and LUMIC.\n\n"
+            + LUMIC_VERSION + " inside QuPath. LUMIC does all of the unmixing; this extension moves pixels "
+            + "and reference spectra between QuPath and LUMIC, measures annotation spectra, checks the data "
+            + "before a run, computes the residual channel, and records each run. The one exception is the "
+            + "optional GPU solver (off by default): the extension's own port of LUMIC's method to NVIDIA "
+            + "graphics cards, checked against LUMIC on every tile.\n\n"
             + "LUMIC was developed at the Centre for Cellular Imaging (CCI), University of Gothenburg, "
             + "by Rafael Camacho, Ketan Gupta, Raffaele Vitale and contributors (Noemi Bosio, "
             + "Julia Fernandez-Rodriguez, Simon Leclerc). It is released under the MIT license.\n\n"

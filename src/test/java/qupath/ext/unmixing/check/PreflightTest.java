@@ -180,6 +180,7 @@ class PreflightTest {
         assertEquals(List.of("component_data.tif"), r.refusedImages(), r.toText());
         assertEquals("E7", r.rows("E7").get(0).code());
         assertTrue(r.rows("E7").get(0).message().contains("IsUnmixedComponent=True"), r.toText());
+        assertTrue(r.rows("E7").get(0).message().endsWith("unmix the original acquisition instead."), r.toText());
         assertEquals(1, r.rows().size(), r.toText());
     }
 

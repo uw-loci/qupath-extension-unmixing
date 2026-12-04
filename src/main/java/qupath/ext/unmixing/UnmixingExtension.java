@@ -38,9 +38,9 @@ public class UnmixingExtension implements QuPathExtension, GitHubProject {
 
     static final String NAME = "Spectral Unmixing (LUMIC)";
     private static final String MENU = "Spectral Unmixing";
-    private static final String DESCRIPTION = "Linear spectral unmixing of multichannel fluorescence images, "
-            + "using LUMIC (Linear Unmixing for Microscopy) by the Centre for Cellular Imaging, "
-            + "University of Gothenburg.";
+    private static final String DESCRIPTION = "Linear spectral unmixing of lambda stacks, and crosstalk "
+            + "correction of filter-channel images, with reference spectra, using LUMIC (Linear Unmixing for "
+            + "Microscopy) by the Centre for Cellular Imaging, University of Gothenburg.";
 
     private boolean installed;
 

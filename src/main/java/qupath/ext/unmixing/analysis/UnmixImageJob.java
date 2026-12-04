@@ -924,6 +924,7 @@ public final class UnmixImageJob {
                     r.outputFile == null
                             ? null
                             : paths.baseDir().resolve(r.outputFile).toString(),
+                    r.outputFile == null ? List.of() : outputChannelNames(),
                     paths.runDir(runId).toString(),
                     r.message,
                     List.copyOf(warnings),
@@ -938,6 +939,15 @@ public final class UnmixImageJob {
         step = Step.DONE;
         logger.info("Unmixing run {} {}: {}", runId, status, text);
         return new BatchOutcome(status, runId, paths.runDir(runId).toString(), List.copyOf(outcomes), text);
+    }
+
+    /** @return the channel names an image output of this run has: the components, then Residual */
+    private List<String> outputChannelNames() {
+        List<String> out = new ArrayList<>(RegionMeasurements.displayNames(refs));
+        if (settings.hasResidual()) {
+            out.add("Residual");
+        }
+        return List.copyOf(out);
     }
 
     private static String summary(RunRecord record) {

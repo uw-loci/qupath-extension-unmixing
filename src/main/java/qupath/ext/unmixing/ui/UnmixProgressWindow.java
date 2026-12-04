@@ -234,6 +234,29 @@ public final class UnmixProgressWindow {
         });
     }
 
+    /**
+     * @param o one image's outcome
+     * @return its line in the finished window
+     */
+    static String resultLine(UnmixOutcome o) {
+        return switch (o.status()) {
+            case "complete" ->
+                "[OK]   " + o.imageName()
+                        + (o.outputEntryName() == null
+                                ? ": " + o.message()
+                                : " -> " + o.outputEntryName()
+                                        + (o.outputChannels().isEmpty()
+                                                ? ""
+                                                : ": channels " + String.join(", ", o.outputChannels())
+                                                        + " (32-bit abundances)"));
+            case "skipped" -> "[SKIP] " + o.imageName() + ": " + o.message();
+            case "canceled" -> "[STOP] " + o.imageName() + ": " + o.message();
+            default ->
+                "[FAIL] " + o.imageName() + ": " + o.message()
+                        + " Details: Extensions > Spectral Unmixing > Python console.";
+        };
+    }
+
     private void showFinished(BatchOutcome outcome, String error) {
         finished = true;
         poll.stop();
@@ -250,19 +273,7 @@ public final class UnmixProgressWindow {
         } else {
             lines.add(outcome.message());
             for (UnmixOutcome o : outcome.images()) {
-                lines.add(
-                        switch (o.status()) {
-                            case "complete" ->
-                                "[OK]   " + o.imageName()
-                                        + (o.outputEntryName() != null
-                                                ? " -> " + o.outputEntryName()
-                                                : ": " + o.message());
-                            case "skipped" -> "[SKIP] " + o.imageName() + ": " + o.message();
-                            case "canceled" -> "[STOP] " + o.imageName() + ": " + o.message();
-                            default ->
-                                "[FAIL] " + o.imageName() + ": " + o.message()
-                                        + " Details: Extensions > Spectral Unmixing > Python console.";
-                        });
+                lines.add(resultLine(o));
             }
             notify = outcome.message() + " Record: " + outcome.runFolder();
         }

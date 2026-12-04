@@ -76,7 +76,7 @@ public final class UnmixingScripts {
      * Runs the data check for project images against a reference set, without unmixing anything.
      *
      * @param project the project
-     * @param imageNames image names to check, or null for every image
+     * @param imageNames image names to check, or null for every image that is not an unmixed output
      * @param references reference file: absolute, or relative to {@code <project>/unmixing/references/}
      *     or the project folder
      * @return the report; {@code report.toText()} gives the readable form

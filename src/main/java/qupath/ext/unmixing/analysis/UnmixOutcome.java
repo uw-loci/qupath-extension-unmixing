@@ -20,6 +20,7 @@ import java.util.List;
  * @param outputEntryName the new or refreshed entry's name, or null
  * @param outputEntryId its ID, or null
  * @param outputFile the written OME-TIFF, or null
+ * @param outputChannels the written image's channel names, in order; empty when no image was written
  * @param runFolder the run folder
  * @param message one line for people
  * @param warnings data-check warnings, as shown to users
@@ -33,6 +34,7 @@ public record UnmixOutcome(
         String outputEntryName,
         String outputEntryId,
         String outputFile,
+        List<String> outputChannels,
         String runFolder,
         String message,
         List<String> warnings,

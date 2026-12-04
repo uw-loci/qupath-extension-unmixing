@@ -19,6 +19,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 import javafx.animation.PauseTransition;
@@ -149,10 +150,13 @@ public final class UnmixImagesDialog {
         NORMS.put("L2", "L2 (length 1)");
         NORMS.put("none", "None (as stored)");
         NORM_HELP.put(
-                "L1", "Abundance = that component's signal summed over all channels. Comparable between components.");
+                "L1",
+                "Abundance = that component's signal summed over all channels, where the fit is good. Same scale "
+                        + "for every component.");
         NORM_HELP.put(
                 "L2",
-                "Each reference has length 1; abundance = signal along that spectrum. Comparable between components.");
+                "Each reference has length 1; abundance = signal along that spectrum. Not comparable between "
+                        + "components whose spectra differ in width; use L1 for that.");
         NORM_HELP.put(
                 "none",
                 "Abundance 1 = as bright as the reference as stored (for annotation references: that region's mean).");
@@ -259,6 +263,7 @@ public final class UnmixImagesDialog {
             residualBox.setDisable(measurements);
             copyBox.setDisable(measurements);
             existingCombo.setDisable(measurements);
+            updateRefsSummary();
             rerender();
         });
 
@@ -266,6 +271,7 @@ public final class UnmixImagesDialog {
         nameField.textProperty().addListener((v, o, n) -> validate());
         nameExample.setStyle("-fx-opacity: 0.75;");
         residualBox.setTooltip(new Tooltip("Add a channel showing what the references could not explain."));
+        residualBox.selectedProperty().addListener((v, o, n) -> updateRefsSummary());
         copyBox.setTooltip(new Tooltip("Copy this image's annotations to the new image."));
         existingCombo.getItems().addAll("Update it if nothing changed, else add", "Add another");
         existingCombo.setTooltip(
@@ -622,13 +628,7 @@ public final class UnmixImagesDialog {
         } else {
             try {
                 refs = ReferenceSet.read(resolveReferences(v));
-                List<String> names = new ArrayList<>();
-                for (int i = 0; i < refs.nComponents(); i++) {
-                    names.add(refs.displayName(i));
-                }
-                refsSummary.setText(String.format(
-                        "%d components: %s; %d channels",
-                        refs.nComponents(), String.join(", ", names), refs.nChannels()));
+                updateRefsSummary();
             } catch (java.nio.file.NoSuchFileException e) {
                 refsError = e.getMessage();
                 refsSummary.setText("No reference set named " + v + " here. Choose one from the list, or build one "
@@ -640,6 +640,51 @@ public final class UnmixImagesDialog {
             }
         }
         validate();
+    }
+
+    /** Shows the chosen set's components and channels, and what the output will hold. */
+    private void updateRefsSummary() {
+        if (refs == null) {
+            return;
+        }
+        List<String> names = new ArrayList<>();
+        for (int i = 0; i < refs.nComponents(); i++) {
+            names.add(refs.displayName(i));
+        }
+        refsSummary.setText(
+                referenceSummary(names, refs.nChannels(), residualBox.isSelected(), outputImage.isSelected()));
+    }
+
+    /**
+     * @param names component names
+     * @param nChannels the set's channel count
+     * @param residual whether a residual channel is added
+     * @param imageOutput true for a new image, false for annotation measurements
+     * @return the line shown under the reference set
+     */
+    static String referenceSummary(List<String> names, int nChannels, boolean residual, boolean imageOutput) {
+        String set = String.format(
+                Locale.ROOT, "%d components: %s; %d channels.", names.size(), String.join(", ", names), nChannels);
+        if (!imageOutput) {
+            return set + " Each annotation gets the mean abundance of each component.";
+        }
+        if (residual) {
+            return String.format(
+                    Locale.ROOT,
+                    "%s The new image gets %d channels: the %d components, then Residual.",
+                    set,
+                    names.size() + 1,
+                    names.size());
+        }
+        return String.format(Locale.ROOT, "%s The new image gets %d channels, one per component.", set, names.size());
+    }
+
+    /**
+     * @param key {@code L1}, {@code L2} or {@code none}
+     * @return the line shown under the normalization choice
+     */
+    static String normHelp(String key) {
+        return NORM_HELP.get(key);
     }
 
     private void scheduleCheck() {

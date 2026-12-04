@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 import qupath.lib.color.ColorModelFactory;
+import qupath.lib.common.ColorTools;
 import qupath.lib.images.servers.AbstractTileableImageServer;
 import qupath.lib.images.servers.ImageChannel;
 import qupath.lib.images.servers.ImageServer;
@@ -74,6 +75,39 @@ public final class UnmixedImageServer extends AbstractTileableImageServer {
             new java.util.concurrent.ConcurrentSkipListMap<>();
 
     /**
+     * The output's channels: one per component, then {@code Residual}. A component named like a
+     * source channel (ignoring case) takes that channel's color; the others take QuPath's default
+     * colors.
+     *
+     * @param names component names, in output order
+     * @param residualBand add a {@code Residual} channel
+     * @param sourceChannels the source image's channels
+     * @return the channels with their display colors
+     */
+    /** Display color of the {@code Residual} channel: gray, so it reads as no dye. */
+    static final int RESIDUAL_COLOR = ColorTools.packRGB(160, 160, 160);
+
+    static List<ImageChannel> outputChannels(
+            List<String> names, boolean residualBand, List<ImageChannel> sourceChannels) {
+        List<ImageChannel> channels = new ArrayList<>();
+        for (String n : names) {
+            Integer color = null;
+            for (ImageChannel c : sourceChannels) {
+                if (c.getName() != null && c.getName().strip().equalsIgnoreCase(n.strip())) {
+                    color = c.getColor();
+                    break;
+                }
+            }
+            channels.add(ImageChannel.getInstance(
+                    n, color != null ? color : ImageChannel.getDefaultChannelColor(channels.size())));
+        }
+        if (residualBand) {
+            channels.add(ImageChannel.getInstance("Residual", RESIDUAL_COLOR));
+        }
+        return channels;
+    }
+
+    /**
      * @param source the spectral image
      * @param names component names; output channels in this order
      * @param residualBand add a {@code Residual} channel
@@ -105,13 +139,8 @@ public final class UnmixedImageServer extends AbstractTileableImageServer {
         this.singlePlane = singlePlane;
         this.canceled = canceled == null ? () -> false : canceled;
         this.id = "qupath-unmixing:" + source.getPath() + "#" + runId;
-        List<ImageChannel> channels = new ArrayList<>();
-        for (String n : names) {
-            channels.add(ImageChannel.getInstance(n, ImageChannel.getDefaultChannelColor(channels.size())));
-        }
-        if (residualBand) {
-            channels.add(ImageChannel.getInstance("Residual", ImageChannel.getDefaultChannelColor(channels.size())));
-        }
+        List<ImageChannel> channels =
+                outputChannels(names, residualBand, source.getMetadata().getChannels());
         var cal = source.getPixelCalibration();
         var builder = new ImageServerMetadata.Builder(source.getMetadata())
                 .width(bounds.getWidth())
