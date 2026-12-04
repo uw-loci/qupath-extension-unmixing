@@ -548,7 +548,7 @@ records can be searched.
 | E1 | Refused | RGB image. Unmixing needs one channel per detector band. |
 | E2 | Refused | Fewer than two channels. |
 | E3 | Refused | The image's channel count differs from the reference set's. "References must have the same channels, in the same order, as the image. Try: build references on this image (Reference Spectra), or use a set made with the same detector setup." |
-| E4 | Refused (every image) | The reference set cannot be read, has a component that is all zeros, or has more components than the images have channels. |
+| E4 | Refused (every image) | The reference set cannot be read, or has a component that is all zeros. |
 | E5 | Refused | The image cannot be read, or there is not enough free disk space: room for the new image uncompressed (every pyramid level), plus working files of about a third of its full-resolution level while it is written, counting the earlier images of the same run. |
 | E6 | Refused | The output file path would be longer than 240 characters. Move the project to a shorter folder (the image and set names in the file name are already cut to 60 and 30 characters). |
 | E7 | Refused | The image is already unmixed: a PerkinElmer inForm component file (its TIFF description says `IsUnmixedComponent`), or an output of this extension. Its channels are abundances, not detector bands; unmix the original multispectral image. |
@@ -559,13 +559,48 @@ records can be searched.
 | W5 | Warning | Bit depth differs from most images, or the pixel type differs from the image the reference set was measured on. |
 | W6 | Warning | More than 0.1 % of sampled pixels are at the maximum value of the pixel type (65535 for 16-bit). "Saturated pixels do not follow the linear model, so their abundances are wrong. Try: acquire again with lower laser power or gain, or unmix a region without them." |
 | W7 | Warning | Floating-point pixels and no channel wavelengths. This is what most exported unmixing results look like; unmix the raw detector channels instead. |
+| W8 | Warning (every image) | More components than channels. Many sets of abundances can then fit a pixel equally well, so the answer is not unique in general; nonnegative abundances still separate a component that no mix of the others reproduces. Lists each component's distance from the nearest nonnegative mix of the other references (0 = reproduced exactly, 1 = nothing in common; see *Can these references be told apart?* below). Also says that the normalization changes which component gets the light, not only the scale. |
+| W9 | Warning (every image) | A component is close to a nonnegative mix of the other references (distance below 0.25), with any number of components; the line names the mix. Below 0.02 the pixel values alone cannot tell that component's light from the mix: the solver still gives an answer, preferring the fewest components, which is right where those stains do not overlap and wrong where they do. The component's entry in the run record is flagged. To measure it, record more channels (a lambda stack) or image that stain on its own slide. |
 | I1 | Note | Wavelengths unknown for the image or the set; only the channel count was checked. |
 | I2 | Note | The image has z-slices or time points; says whether only the current plane or every plane is unmixed. |
 | I3 | Note | More than six components: they are fit pixel by pixel (LUMIC's nnls method), several times slower than up to six. More Python processes help. |
-| I4 | Note | At most eight integer channels without wavelengths. If these are filter channels rather than a lambda stack, unmixing corrects crosstalk between them; measure references on single-stained areas (emission curves need detector bands). |
+| I4 | Note | At most eight integer channels with no wavelengths, or with wavelengths more than 20 nm apart (median gap). If these are filter channels rather than a lambda stack, unmixing corrects crosstalk between them. Every dye on the slide, autofluorescence included, needs a reference, and with more components than channels the result depends on how different their signatures are (W8). Measure references on single-stain control slides scanned with the same filters; emission curves need detector bands. |
 
 W3, W4 and W5 compare an image with the other images of the same run (only those with the
 reference set's channel count), so the same image can get them in one run and not in another.
+
+<a id="identifiability"></a>
+**Can these references be told apart?** Two numbers answer this, one before the run and one
+after.
+
+- *Distance from the nearest mix* (W8, W9, and `components` in the run record), before the run:
+  each reference is scaled to length 1 and fit with a nonnegative mix of the other references; the
+  distance is what is left over. 0 means some mix of the others reproduces that reference exactly
+  in these channels, 1 means it shares nothing with them. It depends only on the reference set.
+  Thresholds: below 0.25 is a W9 warning (close to a mix), below 0.02 the W9 line says the pixel
+  values alone cannot tell it apart. Example, PerkinElmer's 5-filter LuCa scan with its 8 stains
+  (signatures measured from the scanner maker's own unmixing): PD-L1 0.773, CD8 0.489, FoxP3 0.205,
+  CD68 0.574, PD-1 0.088, CK 0.404, DAPI 0.771, autofluorescence 0.000 (it equals 0.61 DAPI + 0.59
+  PD-L1 + 0.30 FoxP3 + 0.21 CD68). A distance of 0 does not mean the stain is lost: with L2
+  normalization autofluorescence still came out at r 0.79 against the scanner maker's unmixing
+  (best raw channel 0.59), because the solver prefers few components and the stains rarely overlap.
+  With L1 it came out as 0 everywhere.
+- *Re-mix score* (run record, `run.txt`, run log, Preview), after the run, on a sample of at most
+  20000 pixels of the image or region: unmix them, shuffle each component's abundances across the
+  pixels, mix them back through the references with Gaussian noise of the fit's RMS residual in
+  each channel, unmix again, and take the Pearson r between the shuffled and recovered abundances,
+  per component. It uses the run's own solver and normalization. 1 means the component was
+  recovered exactly; components below 0.90 are named. **It is a ranking, not an accuracy**: the
+  references are exactly right by construction, so it is optimistic and does not predict r. On
+  LuCa it ranked the components as their agreement with the scanner maker's unmixing did (Spearman
+  0.96, 0.96 and 0.98 for normalization none, L1 and L2). With normalization none it gave CD8 0.865
+  and FoxP3 0.866, everything else 0.954-1.000 (agreement r 0.694 and 0.738, the rest 0.912-0.969);
+  with L1 FoxP3 0.617, PD-1 0.851, CD8 0.880 (r 0.364, 0.688, 0.616). A component that is 0 in
+  every sampled pixel has no score (`n/a`).
+
+With more components than channels, the normalization changes the result itself, not only its
+scale: on LuCa, FoxP3 agreed with the scanner maker's unmixing at r 0.36 with L1, 0.77 with L2 and
+0.74 with none. Run Preview with each normalization and compare the re-mix scores.
 
 **Where wavelengths come from.** QuPath stores channel names and colors, not wavelengths. The
 check reads each channel's emission wavelength from the file's OME metadata when Bio-Formats
@@ -591,9 +626,8 @@ image that will be updated or added to.
 
 - **One channel per detector band** (a lambda stack), at least two channels. Not an RGB image,
   and not an image the microscope software already unmixed (refused as E7 when the file says so,
-  warned as W7 when it only looks like one). A few filter channels without wavelengths (I4) can be
-  unmixed too: that corrects crosstalk between the filters, with references measured on
-  single-stained areas.
+  warned as W7 when it only looks like one). A few filter channels (I4) can be unmixed too: that
+  corrects crosstalk between the filters, with references measured on single-stain control slides.
 - **References with the same channels, in the same order** as the image, ideally recorded with
   the same detector settings (gain, laser power, pinhole). QuPath does not see those settings, so
   the check cannot compare them.
@@ -780,7 +814,13 @@ warnings were passed); the Python, numpy, scipy and scikit-learn versions of the
 every data-check line; and for each image its size, channels, pixel size, outcome, output file
 and entry, tile count, time, the solver that ran, counts of solved, all-zero and unresolved pixels, the relative
 residual, a SHA-256 of the computed pixel values, the fingerprint and its parts (including a
-SHA-256 of the source pixels that were unmixed), and what the saturation sample read. When the reference set used curves downloaded from FPbase, the record names the
+SHA-256 of the source pixels that were unmixed), what the saturation sample read, and the re-mix
+score (`remix_score`: the score per component, the components below 0.90, how it was made with
+its noise model, the pixel sample and the seed, or why it was not computed). For each output
+component, `components` gives its distance from the nearest mix of the other references, that
+mix, and a verdict (`separable`, `close to a mix of the others`, `matches a mix of the others`);
+`run.txt` marks a component that matches a mix as FLAGGED. Preview records the same two in its
+own run record. When the reference set used curves downloaded from FPbase, the record names the
 address, the download date and the cache folder, and `run.txt` credits FPbase.
 
 The region's annotation IDs and outlines are part of the fingerprint, in `run.json` and the output

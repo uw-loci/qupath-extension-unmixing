@@ -37,14 +37,14 @@ run that one through the driver (`qupath_run_groovy`), not the Script Editor.
 |---|---|
 | `scripting` | `UnmixingScripts`: the public facade. Every window action goes through it, so dialog runs, generated scripts and workflow steps share one code path. |
 | `analysis` | The unmixing job: tile server, single-pass OME-TIFF write (lower pyramid levels staged while the level above is written, `StagedPyramidServer`), the new project entry, Preview, measurements output, settings. |
-| `check` | Image facts and the data check (rules E1-E6, W1-W6, I1-I3). |
+| `check` | Image facts, the data check (rules E1-E7, W1-W9, I1-I4) and the cone test (`Identifiability`). |
 | `refs`, `spectra` | Reference builders, the reference-file reader, detector descriptions, FPbase client and curve cache. |
 | `run` | Project paths, run records, run log, run history, script templates, the output pyramid's levels and disk need (`OutputPyramid`). |
 | `service` | The Python processes. `ApposeEnvLocation`, `ApposeSupport`, `ApposeTaskRunner`, `ApposeArrays` and `ApposeGpu` (and their tests) are copies shared with the other Appose-based extensions in the QPSC monorepo; change them together with `tools/check_appose_copies.py --sync --from qupath-extension-unmixing`. `ApposeUnmixingService`, `WorkerPool`, `WorkerSlot` and `WorkerSizing` belong to this extension. |
 | `ui` | Windows and dialogs. |
 
 The Python side is in `src/main/resources/qupath/ext/unmixing/scripts/`: one script per task
-(`unmix_tile.py`, `unmix_region.py`, `region_spectrum.py`, `library_references.py`,
+(`unmix_tile.py`, `unmix_region.py`, `remix_score.py`, `region_spectrum.py`, `library_references.py`,
 `candidate_spectra.py`, `save_references.py`) plus `init_unmixing.py`, which every process runs
 once. Python code writes nothing to stdout.
 

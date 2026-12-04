@@ -33,7 +33,7 @@ project.
 - L1 normalization by default (None and L2 available); region: whole image, selected
   annotations, or annotations of a class; current plane or every plane; several Python processes
   side by side.
-- A live data check (Refused / Warning / Note, rules E1-E7, W1-W7, I1-I4): refused images are
+- A live data check (Refused / Warning / Note, rules E1-E7, W1-W9, I1-I4): refused images are
   skipped with the reason, warnings need an acknowledgment, already-unmixed images (inForm
   component files, this extension's outputs) are refused, and saturation is checked on up to
   about 4 million full-resolution pixels.
