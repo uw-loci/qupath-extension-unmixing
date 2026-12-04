@@ -32,6 +32,26 @@ class DetectorSpecTest {
     }
 
     @Test
+    void namesThatMarkExcitationGiveNoWavelengths() {
+        assertNull(
+                DetectorSpec.parseChannelNames(List.of("355 nm ex", "405 nm ex", "488 nm ex")),
+                "excitation-multiplexed channels named after the laser");
+        assertNull(DetectorSpec.parseChannelNames(List.of("Ex 488 nm", "Ex 561 nm")));
+        assertNull(DetectorSpec.parseChannelNames(List.of("Exc488nm", "Exc561nm")));
+        assertNull(DetectorSpec.parseChannelNames(List.of("Excitation 488 nm", "Excitation 561 nm")));
+        assertNull(DetectorSpec.parseChannelNames(List.of("Laser 405 nm", "Laser 488 nm")));
+        assertNull(DetectorSpec.parseChannelNames(List.of("500 nm", "488 nm ex")), "one excitation name is enough");
+        assertArrayEquals(
+                new double[] {488, 520},
+                DetectorSpec.parseChannelNames(List.of("Alexa 488 nm", "Texas 520 nm")),
+                "ex inside a word is not a marker");
+        assertArrayEquals(
+                new double[] {450, 520},
+                DetectorSpec.parseChannelNames(List.of("Em 450 nm", "emission 520nm")),
+                "emission markers are fine");
+    }
+
+    @Test
     void provenanceMatchesTheReferenceSetSchema() {
         assertEquals(
                 Map.of("kind", "profile", "name", "980_32ch"),

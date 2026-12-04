@@ -813,8 +813,9 @@ lowest agreement was better with L2 (0.725 against 0.694).
 
 **Where wavelengths come from.** QuPath stores channel names and colors, not wavelengths. The
 check reads each channel's emission wavelength from the file's OME metadata when Bio-Formats
-provides it, otherwise a number in the channel name (exactly one "NNN nm" per name). Otherwise
-the image gets I1.
+provides it, otherwise a number in the channel name (exactly one "NNN nm" per name). A name
+that marks the number as an excitation wavelength ("355 nm ex", "Ex 488 nm", "Laser 561 nm")
+gives none, since it says nothing about the detector band. Otherwise the image gets I1.
 
 **The saturation sample** (W6, integer pixel types only) reads part of the first z-slice and time
 point to stay fast: up to about 4 million full-resolution pixels as 512-pixel tiles spread across

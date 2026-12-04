@@ -36,6 +36,7 @@ public record DetectorSpec(String kind, String profileName, double[] centersNm, 
     public static final String SOURCE_TYPED = "typed";
 
     private static final Pattern NM = Pattern.compile("(?i)(\\d{3,4}(?:\\.\\d+)?)\\s*nm\\b");
+    private static final Pattern EXCITATION = Pattern.compile("(?i)(?<![a-z])(ex|exc|excit[a-z]*|laser)(?![a-z])");
 
     public DetectorSpec {
         centersNm = centersNm == null ? null : centersNm.clone();
@@ -68,7 +69,8 @@ public record DetectorSpec(String kind, String profileName, double[] centersNm, 
 
     /**
      * Channel centers from names that each hold one wavelength followed by "nm" ("500 nm",
-     * "Ch3-520nm"), or null when any name has none or more than one.
+     * "Ch3-520nm"), or null when any name has none or more than one, or names an excitation
+     * wavelength ("355 nm ex", "Ex 488 nm", "Laser 561 nm"), which is not a detector band.
      */
     public static double[] parseChannelNames(List<String> names) {
         if (names == null || names.isEmpty()) {
@@ -77,7 +79,7 @@ public record DetectorSpec(String kind, String profileName, double[] centersNm, 
         double[] out = new double[names.size()];
         for (int i = 0; i < out.length; i++) {
             String n = names.get(i);
-            if (n == null) {
+            if (n == null || EXCITATION.matcher(n).find()) {
                 return null;
             }
             Matcher m = NM.matcher(n);
