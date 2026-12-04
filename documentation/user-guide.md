@@ -166,6 +166,10 @@ fixed COS-7 cells labeled with DAPI (nuclei), Oregon Green 488 (TOM20, mitochond
    Oregon Green 488 and TMR.
 9. **Type `controls` in the Reference set: box and press Save.** The status line says "[OK] Saved 3
    components to .../unmixing/references/controls.json."
+   In a script, steps 5 to 9 are one call:
+   `UnmixingScripts.referencesFromImages(getProject(), ['DAPI_avg_16.czi',
+   'OregonGreen488_avg_16.czi', 'TMR_avg_16.czi'], 'controls', [grouping: 'class'])`. In our test it
+   saved the same 96 values as a set built with the calls the window's Measure spectra and Save use.
 10. **Open `mixed_avg_16.czi` and choose Extensions > Spectral Unmixing > Unmix images...**
 11. **Pick `controls` under Reference set:.** The line under it reads "3 components: DAPI, Oregon
     Green 488, TMR; 32 channels. The new image gets 4 channels: the 3 components, then Residual.",
