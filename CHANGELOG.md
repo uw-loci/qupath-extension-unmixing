@@ -60,8 +60,8 @@ project.
   `lumic/_nnls.py`) to the graphics card, in double precision, for up to 10 components. LUMIC
   solves 256 pixels of every tile too; a tile that differs by more than 1e-8 of its largest
   abundance is solved by LUMIC instead. Measured agreement: 4.6e-16 on a whole-slide scan, 2.7e-15
-  on a 32-channel image. Whole runs on one test computer: 125 s -> 68 s (8 components, 32
-  channels).
+  on a 32-channel image. Whole runs on one test computer: 103 s -> 54 s (8 components, 32
+  channels), 549 s -> 391 s (a 24,960 x 34,560 whole-slide scan, 4 components).
 - A separate environment with CuPy (about 210 MB to download, 1.1 GB on disk), installed only with
   **Install GPU solver** in Set up Python environment; then **Use the GPU solver** (also in
   Preferences). The card is chosen by the shared "GPU device (all Appose extensions)" preference.

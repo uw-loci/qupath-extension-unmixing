@@ -1047,12 +1047,12 @@ With several cards, **GPU device (all Appose extensions)** in the same preferenc
 
 **When it helps.** Measured on one shared Linux computer (Intel i9-11900KF, 8 cores; NVIDIA RTX
 5060 Ti; 4 Python processes; other work running at the same time, so treat the times as rough),
-whole runs including the pyramid:
+whole runs including the pyramid, each pair run one after the other:
 
 | Image | Components | Processor only | With the GPU solver |
 |---|---|---|---|
-| 32-channel image, 5604 x 4200 pixels | 8 | 125 s | 68 s |
-| Whole-slide scan, 24,960 x 34,560 pixels, 5 channels | 4 | WS_CPU s | 588 s |
+| 32-channel image, 5604 x 4200 pixels | 8 | 103 s | 54 s |
+| Whole-slide scan, 24,960 x 34,560 pixels, 5 channels | 4 | 549 s | 391 s |
 
 Solving alone, per Python process, took 1.0-1.2 µs per pixel with LUMIC and 0.13-0.25 µs on the
 card at 4 components and 5 channels, and 10.4 µs and 0.8 µs at 8 components and 32 channels. The
