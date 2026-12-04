@@ -171,7 +171,8 @@ public final class Preflight {
                         Severity.INFO,
                         "I3",
                         "%d components: more than six components are fit pixel by pixel (LUMIC's nnls method), "
-                                + "several times slower than up to six. More Python processes help.",
+                                + "several times slower than up to six. More Python processes help, and so does "
+                                + "the optional GPU solver (NVIDIA cards).",
                         k));
             }
         }
