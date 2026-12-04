@@ -7,7 +7,14 @@ First release. All unmixing, reference refinement and candidate search is done b
 For research use only; not validated for clinical or diagnostic use. Every action needs an open
 project.
 
-**Reference spectra** (Extensions > Spectral Unmixing > Reference spectra...)
+Every dye and the autofluorescence need a reference. More components than channels run with
+warnings, and their answer is not unique in general. Images with a few filter channels get
+crosstalk correction between those channels, and references must be in the same exposure units as
+the image.
+
+### Reference spectra
+
+Extensions > Spectral Unmixing > Reference spectra...
 
 - From annotations: the mean spectrum of each annotation or each class (Automatic by default: per
   class when every annotation has one, else per annotation), optionally skipping saturated pixels
@@ -23,12 +30,17 @@ project.
   the open image, and checks before saving. Every set is written and read back by LUMIC itself.
   "Without image names" (script option `withoutNames`) saves a set for sharing without the image
   name, file locations or annotation names.
+- One set can collect components from several images (for example single-stain control slides):
+  the Components table keeps its rows when you open another image, and **All with class** switches
+  to a class of the new image.
 
-**Unmix images** (Extensions > Spectral Unmixing > Unmix images...)
+### Unmix images
+
+Extensions > Spectral Unmixing > Unmix images...
 
 - The open image or ticked project images, under one run. Output: a new project image with one
-  32-bit abundance channel per component plus a `Residual` channel (root mean square over
-  channels, in intensity units), written tile by tile as a pyramidal OME-TIFF, with the source's
+  32-bit abundance channel per component plus a `Residual` channel (on by default; root mean
+  square over channels, in intensity units, shown in gray), written tile by tile as a pyramidal OME-TIFF, with the source's
   annotations copied; or mean abundances as annotation measurements.
 - L1 normalization by default (None and L2 available); region: whole image, selected
   annotations, or annotations of a class; current plane or every plane; several Python processes
@@ -48,13 +60,19 @@ project.
   plus the residual, shown over the 0.5-99.5 percentile range by default (2-98 % and minimum to
   maximum available) so a few saturated pixels do not hide the rest; the residual is shown from 0
   to at least the region's typical signal, so a good fit looks dark. No image is saved; the preview is logged.
+- The reference-set line says what the output will hold ("The new image gets 3 channels: the 2
+  components, then Residual"), and the progress window's `[OK]` line names the new image's
+  channels, so the output is easy to tell from the source image. A component named like a source channel
+  takes that channel's display color.
 - Progress window with Cancel (stops the run and removes partial files); closing it does not stop
   the run, and Show run progress brings it back; Open unmixed image after a single-image run.
 - Create script: one script that checks and unmixes the same images with the same settings, and
   stops if the reference set has changed since (`referencesSha256`). Each unmixing also adds a
   runnable step to the source image's Workflow history; replays report SAME or DIFFERENT per image.
 
-**Optional GPU solver** (NVIDIA cards, Linux and Windows; off by default)
+### Optional GPU solver
+
+NVIDIA cards, Linux and Windows; off by default.
 
 - The extension's own port of LUMIC's exact solver for a few components (`solver auto`,
   `lumic/_nnls.py`) to the graphics card, in double precision, for up to 10 components. LUMIC
@@ -68,7 +86,7 @@ project.
 - Run records name the solver and its check ("validated against LUMIC on N pixels, max relative
   difference X"), `run.json` has a `gpu` entry per image, and the fingerprint records `+gpu`.
 
-**Records and tools**
+### Records and tools
 
 - A run folder per run under `<project>/unmixing/runs/`: `run.json`, `run.txt`, `run.log`, a
   copy of the reference set, `rerun.groovy`; `runs/index.tsv` lists every run. Records keep the
@@ -88,7 +106,9 @@ project.
   `saveProjectScript`, `referencesFromAnnotations`, `referencesFromLibrary`,
   `referencesFromCandidates`). Option maps refuse unknown keys.
 
-**Platforms:** the bundled lockfile for the Python environment (Python 3.12, LUMIC 0.1.0) covers
+### Platforms
+
+The bundled lockfile for the Python environment (Python 3.12, LUMIC 0.1.0) covers
 Windows x64, Linux x64 and macOS on Apple silicon. The environment has been installed and tested
 inside QuPath on Linux only. No Intel Mac: LUMIC's dependency `pylibCZIrw` has no Intel-Mac
 build.

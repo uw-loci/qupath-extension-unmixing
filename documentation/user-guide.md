@@ -3,8 +3,9 @@
 This guide covers version 0.1.0 of the QuPath extension. **All of the unmixing is done by
 [LUMIC](https://github.com/CCI-GU-Sweden/lumic)** (Linear Unmixing for Microscopy, Centre for
 Cellular Imaging, University of Gothenburg). The extension moves pixels, annotations and reference
-spectra between QuPath and LUMIC, checks your data before a run, and records what it did. Please
-[cite LUMIC](#citing) when you publish results.
+spectra between QuPath and LUMIC, measures annotation spectra, checks your data before a run,
+computes the residual channel, and records what it did. Please [cite LUMIC](#citing) when you
+publish results.
 
 **For research use only.** The extension and LUMIC have not been validated for clinical or
 diagnostic use; do not use their results to make decisions about patient care.
@@ -38,23 +39,29 @@ their emission overlaps, so every channel holds some light from each of them.
 Unmixing assumes that each pixel's spectrum is a weighted sum of a few known spectra, one per
 *component* (a dye, a fluorescent protein, or autofluorescence). Given those *reference spectra*,
 it finds the weights, the *abundances*, for every pixel. Each component then gets its own image
-channel, an *abundance map*, with the overlap removed. What the reference spectra cannot explain
-goes into a *residual* channel.
+channel, an *abundance map*, with the overlap removed as far as the reference spectra differ. What
+the reference spectra cannot explain goes into a *residual* channel.
 
-For example, if 60 % of a pixel's light (summed over its 32 channels) comes from EGFP and 40 %
+For example, if the references are exact and 60 % of a pixel's light (summed over its 32 channels) comes from EGFP and 40 %
 from mCherry, unmixing with the default L1 normalization returns an EGFP abundance and an mCherry
 abundance in a 60:40 ratio, and a residual near zero.
 
 ### What you need
 
 - **A lambda stack** open in a QuPath project: one image channel per detector band, at least two
-  channels. RGB images cannot be unmixed. See [Data requirements](#data-requirements). A project
-  is required: unmixing and building references save their images, reference sets and records in
+  channels. Not an RGB image, and not an image other software already unmixed (both are refused).
+  An image with a few filter channels, such as a 5-filter slide scan, gets crosstalk correction
+  between those channels. See [Data requirements](#data-requirements). A project is required: unmixing and building references save their images, reference sets and records in
   the project folder, and without one they stop with "Open a project first: ...". An image that is
   open but not in the project gets "Add the image to the project first".
-- **Reference spectra** for every component in the sample, measured with the same detector
-  channels in the same order. You can make them in QuPath (see
-  [Build reference spectra](#common-tasks)) or load a LUMIC reference file made elsewhere.
+- **One reference spectrum for every dye, fluorescent protein and autofluorescence in the
+  sample**, measured with the same detector channels in the same order and in the same exposure
+  units as the image. Light from anything without a reference ends up in the other components or
+  in the `Residual` channel. On tissue stained with many dyes, measure references on single-stain
+  control slides, or, for lambda stacks, use fluorophore curves (task 1 explains why). You can make
+  references in QuPath (see [Build reference spectra](#common-tasks)) or load a LUMIC reference
+  file made elsewhere. More components than channels are allowed, with warnings; see
+  [Can the stains be told apart?](#concepts-identifiability).
 - **The Python environment**, set up once. It downloads Python 3.12, LUMIC 0.1.0 and their
   dependencies, takes several minutes the first time, and needs about 700 MB of disk for the
   environment itself, plus the downloaded packages, which stay in a cache in your home folder.
@@ -80,7 +87,164 @@ keeps a cache of downloaded packages in your home folder, which the location pre
 move.
 
 **Next:** build a reference set (task 1, from annotations, or task 2, from fluorophore curves),
-then unmix the image (task 4). The README's Quick start is the short version.
+then unmix the image (task 4). The README's Quick start is the short version, and the
+[worked example](#worked-example) goes through every step on a real lambda stack you can
+download.
+
+</details>
+
+<a id="worked-example"></a>
+<details>
+<summary><strong>Worked example: LUMIC's COS-7 lambda stack</strong> (real data, four files of 145 MB)</summary>
+
+You unmix a real 32-band image of fixed cells with references measured on single-laser images of
+the same field, then check each unmixed channel against its dye's own image. Every number below
+came from the steps as written, in QuPath 0.7 on Linux.
+
+**The data.** Rafael Camacho (Centre for Cellular Imaging, University of Gothenburg) recorded these
+images for LUMIC's tutorials and released them under CC0: Camacho R, *Confocal spectral imaging of
+COS-7 cells at three signal-to-noise conditions for fluorescence unmixing*, BioImage Archive, 2026,
+https://doi.org/10.6019/S-BIAD4448. The sample is a commercial GATTA-Cells 4C slide (GATTAquant):
+fixed COS-7 cells labeled with DAPI (nuclei), Oregon Green 488 (TOM20, mitochondria), TMR
+(tubulin) and SiR (actin). Only the first three are excited. The images were taken on a ZEISS LSM
+880 in Lambda mode (40x/1.4 oil): 32 bands of 8.9 nm from 410 to 695 nm, 1504 x 1504 pixels of
+70.7 nm, 16-bit. Please credit the dataset if you use it.
+
+1. **Download four files** from the study's `high_SNR` folder
+   (https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD4448): `mixed_avg_16.czi` (all three
+   lasers on: the image to unmix), and the same field with one laser at a time, `DAPI_avg_16.czi`
+   (405 nm), `OregonGreen488_avg_16.czi` (488 nm) and `TMR_avg_16.czi` (561 nm).
+2. **Create a QuPath project and add the four files** (image type **Fluorescence**).
+3. **Open `DAPI_avg_16.czi` and choose Extensions > Spectral Unmixing > Reference spectra...** The
+   top line reads "Image: DAPI_avg_16.czi (32 channels, 415-690 nm)": QuPath read the 32 band
+   wavelengths from the file.
+4. **Mark regions that carry one dye.** On each single-laser image, draw small rectangles on
+   structures that are bright in that image and dim in the other two, and give them the dye's
+   class: nuclei in the DAPI image (`DAPI`), mitochondria near the edge of the cells in the Oregon
+   Green image (`Oregon Green 488`), microtubules in the TMR image (`TMR`). The edge matters for
+   Oregon Green: the 488 nm laser also excites TMR, which is bright in the cluster of cells. Our
+   numbers come from 20 boxes of 5 x 5 pixels per dye, chosen by brightness. To use the same
+   boxes, run this script once in **Automate > Script editor** with **Run**, while none of the
+   three images is open:
+
+   <details>
+   <summary>Script: add the guide's boxes</summary>
+
+   ```groovy
+   // Adds the guide's 5 x 5 pixel boxes to the three single-laser images (run once).
+   import qupath.lib.objects.PathObjects
+   import qupath.lib.objects.classes.PathClass
+   import qupath.lib.regions.ImagePlane
+   import qupath.lib.roi.ROIs
+
+   def boxes = [
+       'DAPI_avg_16.czi'          : ['DAPI', [[1059, 895], [1417, 778], [1188, 870], [1436, 524], [1107, 885], [1313, 690], [1419, 688], [1447, 581], [1266, 1014], [1357, 583], [1376, 657], [1164, 995], [1306, 650], [1462, 648], [1485, 781], [1204, 966], [1229, 1115], [1147, 905], [1198, 1052], [1475, 844]]],
+       'OregonGreen488_avg_16.czi': ['Oregon Green 488', [[1246, 398], [1338, 455], [1406, 1215], [1240, 441], [1301, 1234], [1282, 751], [1439, 368], [1384, 382], [1322, 395], [1244, 764], [1271, 794], [1165, 473], [1316, 205], [1222, 214], [1263, 712], [1029, 211], [981, 1048], [1264, 147], [1378, 241], [1420, 134]]],
+       'TMR_avg_16.czi'           : ['TMR', [[1291, 837], [475, 325], [964, 926], [1331, 1217], [1164, 1202], [922, 669], [1110, 555], [1288, 478], [612, 193], [1196, 18], [1465, 120], [855, 159], [1055, 499], [1432, 341], [1079, 822], [977, 792], [1185, 393], [1102, 64], [1153, 431], [924, 924]]],
+   ]
+   boxes.each { imageName, spec ->
+       def entry = getProject().getImageList().find { it.getImageName() == imageName }
+       def data = entry.readImageData()
+       def cls = PathClass.fromString(spec[0])
+       data.getHierarchy().addObjects(spec[1].collect { xy ->
+           PathObjects.createAnnotationObject(ROIs.createRectangleROI(xy[0], xy[1], 5, 5, ImagePlane.getDefaultPlane()), cls)
+       })
+       entry.saveImageData(data)
+       println "${imageName}: ${spec[1].size()} boxes of class ${spec[0]}"
+   }
+   ```
+
+   </details>
+
+5. **With `DAPI_avg_16.czi` open, choose Use annotations: All with class** on the **From
+   annotations** tab. The class box shows `DAPI` and "20 found". Leave **Make: Automatic**.
+6. **Press Measure spectra.** The status line says "Added 1 component(s) from 20 annotation(s) on
+   DAPI_avg_16.czi."
+7. **Open `OregonGreen488_avg_16.czi` and press Measure spectra.** The window stays open and keeps
+   the DAPI component; the class box switches to `Oregon Green 488`.
+8. **Open `TMR_avg_16.czi` and press Measure spectra.** The **Components** table now lists DAPI,
+   Oregon Green 488 and TMR.
+9. **Type `controls` in the Reference set: box and press Save.** The status line says "[OK] Saved 3
+   components to .../unmixing/references/controls.json."
+10. **Open `mixed_avg_16.czi` and choose Extensions > Spectral Unmixing > Unmix images...**
+11. **Pick `controls` under Reference set:.** The line under it reads "3 components: DAPI, Oregon
+    Green 488, TMR; 32 channels. The new image gets 4 channels: the 3 components, then Residual.",
+    and the data check "[OK] 1 image passes every check."
+12. **Press Run**, keeping the defaults (L1, Whole image, New image with abundance channels). On our
+    computer the run took about 10 seconds (9 tiles, 4 Python processes) and ended with "[OK]
+    mixed_avg_16.czi -> mixed_avg_16.czi [unmixed: controls]: channels DAPI, Oregon Green 488,
+    TMR, Residual (32-bit abundances)".
+13. **Press Open unmixed image**, then show one channel at a time in **Brightness/Contrast**: DAPI on
+    the nuclei, Oregon Green 488 on the mitochondria, TMR on the microtubules.
+14. **Press Open run record** in the progress window. It gives a relative residual of 0.1349 and
+    the re-mix score "DAPI 1.00, Oregon Green 488 0.98, TMR 0.99; mean 0.99".
+15. **Run the single-laser check.** Each single-laser image shows mostly one dye, so each unmixed
+    channel should follow its dye's image. This Python script compares them (Pearson r) over the
+    bands where each dye emits and the other excited dyes barely do. Run it with the Python of the
+    extension's environment, which includes LUMIC and so reads CZI files:
+    `<environment folder>/.pixi/envs/default/bin/python check_single_laser.py <unmixed .ome.tif>
+    <folder with the four .czi files>` (the environment folder is shown in **Set up Python
+    environment...**).
+
+    <details>
+    <summary>Script: check_single_laser.py</summary>
+
+    ```python
+    import sys
+    import numpy as np
+    import tifffile
+    from lumic.io import load_image
+
+    unmixed, folder = sys.argv[1], sys.argv[2]
+    out = tifffile.imread(unmixed)  # height x width x (components + 1)
+    # Each dye's own single-laser image, summed over the bands where that dye emits
+    # and the other excited dyes barely do (bands 0-7 = 415-477 nm, 10-15 = 504-548 nm,
+    # 18-23 = 575-619 nm).
+    checks = [("DAPI", "DAPI_avg_16.czi", slice(0, 8)),
+              ("Oregon Green 488", "OregonGreen488_avg_16.czi", slice(10, 16)),
+              ("TMR", "TMR_avg_16.czi", slice(18, 24))]
+    for k, (name, file, bands) in enumerate(checks):
+        single = load_image(f"{folder}/{file}", t=0, z=0).data[bands].astype(float).sum(axis=0)
+        r = np.corrcoef(out[..., k].ravel(), single.ravel())[0, 1]
+        print(f"{name}: r = {r:.3f}")
+    ```
+
+    </details>
+
+    It printed `DAPI: r = 0.983`, `Oregon Green 488: r = 0.901` and `TMR: r = 0.967`. Oregon
+    Green is the weakest, probably because its reference carries some TMR (488 nm excites both).
+    The check has limits: the single-laser images are the same four-label slide
+    lit one laser at a time, not slides stained with one dye each; a correlation measures how well
+    the patterns agree, not whether the amounts are right; and there is no ground truth. The
+    residual of 0.13 says the three references do not explain everything: SiR (present but not
+    excited on purpose) and autofluorescence are plausible missing pieces, not tested here.
+
+**Optional: QuPath gives LUMIC's own answer.** LUMIC's tutorial notebook takes its references from
+three single pixels of the mixed image, at (x, y) = (1053, 897), (1074, 530) and (228, 252).
+
+1. **Open `mixed_avg_16.czi` and run this script**, which draws a 1 x 1 pixel rectangle at each:
+
+   ```groovy
+   import qupath.lib.objects.PathObjects
+   import qupath.lib.objects.classes.PathClass
+   import qupath.lib.regions.ImagePlane
+   import qupath.lib.roi.ROIs
+
+   [['blue reference', 1053, 897], ['green reference', 1074, 530], ['red reference', 228, 252]].each { c, x, y ->
+       addObject(PathObjects.createAnnotationObject(
+               ROIs.createRectangleROI(x, y, 1, 1, ImagePlane.getDefaultPlane()), PathClass.fromString(c)))
+   }
+   ```
+
+2. **Select the three annotations.**
+3. **Press Measure spectra** with **Use annotations: Selected**, then save the set under a new name.
+4. **Unmix `mixed_avg_16.czi` with that set.**
+
+The references equal the notebook's, and the unmixed image equals LUMIC's result to the last bit
+of 32-bit floating point (0 of 6,786,048 values differ). These three pixels are not three pure
+dyes, though: the "red" component follows the TMR image only at r 0.33, because TMR's light is
+split between the "green" and "red" pixels. That is why steps 4-9 measure the references on the
+single-laser images.
 
 </details>
 
@@ -120,9 +284,11 @@ for a synthetic 32-channel test image; the **From annotations** tab is open belo
   the tab. The status line under the tabs says what a step is doing, including setting up or
   starting Python before the first step; **Cancel** stops a step (setup itself cannot be
   interrupted, so a step canceled during setup stops when setup finishes).
-- Saving checks that there are at least two checked components, no more than the channels, every
-  name filled in and different (ignoring case), no component called `Residual`, and a set name of
-  letters, digits, spaces and `- _ . ( ) +` (at most 80 characters).
+- Saving checks that there are at least two checked components, every name filled in and
+  different (ignoring case), no component called `Residual`, and a set name of letters, digits,
+  spaces and `- _ . ( ) +` (at most 80 characters) that is not a name Windows reserves (such as
+  `CON` or `NUL`) and does not end in a period. More components than channels can be saved; the
+  data check then warns (W8).
 
 </details>
 
@@ -132,7 +298,8 @@ for a synthetic 32-channel test image; the **From annotations** tab is open belo
 **When:** you have regions where only one dye is present: a single-stained control slide, an
 unstained region for autofluorescence, or a structure that unmistakably carries one dye ("dye"
 here also means a fluorescent protein). This is usually the most accurate source of references,
-because it includes your filters, lasers, detector settings and sample.
+because it includes your filters, lasers, detector settings and sample. On a section stained with
+many dyes such regions rarely exist: read *Multiplexed tissue* below before you draw.
 
 1. **Draw one area annotation per dye**, on a region that holds only that dye. Give each a
    classification (for example `EGFP`, `mCherry`, `Autofluorescence`) or a name; the component is
@@ -161,13 +328,23 @@ all in dim regions; see [Data requirements](#data-requirements).
 **Multiplexed tissue.** On a section stained with many dyes, a region that holds only one marker
 may not exist: autofluorescence is everywhere, and nuclear markers sit on DAPI. A reference drawn
 there is the marker plus whatever else is under it, and the abundances it gives are scaled by
-about 1 / purity (the marker's share of the region's light). In our check on a 7-color lung
-cancer field (PerkinElmer LuCa sample data, CC-BY 4.0; see [Limitations](#limitations)), the best regions we could
-pick for the six Opal markers held only 42-60 % of their marker's light, and the unmixed markers
-came out 1.5-2 times too bright, with autofluorescence moved into them. For such samples, measure
-references on **single-stained control slides** (one dye each, plus an unstained slide for
-autofluorescence), or use fluorophore curves (task 2). The tell in the result: the `Residual`
-channel shows tissue structure (membranes, bright cells) instead of plain noise.
+about 1 / purity (the marker's share of the region's light). In our check on a 32-band stack
+remixed from a 7-color lung cancer field (PerkinElmer LuCa sample data, CC-BY 4.0; see
+[Limitations](#limitations)), with the regions picked from the known answer (the best case a user
+could draw), the best regions for the six Opal markers held only 42-60 % of their marker's light,
+and the unmixed markers came out 1.5-2 times too bright, with autofluorescence moved into them.
+For such samples, measure references on **single-stained control slides** (one dye each, plus an
+unstained slide for autofluorescence), or, for lambda stacks, use fluorophore curves (task 2).
+The relative residual in `run.txt` does not show the problem (0.035 with the exact spectra, 0.041
+with the annotation references); open the `Residual` channel instead and look for tissue
+structure (membranes, bright cells) rather than plain noise.
+
+**Control slides.** Open each control slide in the same project, draw its regions, and press
+**Measure spectra** on each image in turn: the **Components** table keeps the components when you
+switch images, so one set collects a component from each slide (the [worked example](#worked-example)
+builds a set from three images this way). The slides must be scanned with the same channels,
+gain and exposure as the sample, or the references must be rescaled to the sample's exposures
+before you use them; see [Data requirements](#data-requirements).
 
 </details>
 
@@ -185,7 +362,10 @@ your sample are usually closer (the tab says so too).
    - **This image's channels** uses the open image's channel wavelengths, with band edges halfway
      between neighboring channel centers. If the line beside it says "No wavelengths found in this
      image's metadata or channel names", press **Edit wavelengths...** and type the center of each
-     channel (the values are saved in the reference set, not in the image).
+     channel (the values are saved in the reference set, not in the image). This assumes a
+     spectral detector whose bands sit side by side. For an image with a few filter channels
+     (broad bands with gaps between them), do not type filter centers here: the references will not
+     match the scan. Measure references on single-stain control slides (task 1) instead.
    - **ZEISS LSM 980, 32 channels (LUMIC profile, idealized)** uses LUMIC's built-in detector
      profile, whose box-shaped bands are an idealization, not a measured transmission curve.
 3. **Curves:** check the curves to use. The list holds:
@@ -259,9 +439,10 @@ The saved set records these settings and how MCR-ALS stopped.
 answer depends on the starting spectra and the number of components. Dyes whose spectra overlap
 strongly can come out merged with each other or with autofluorescence while the residual stays
 as flat as with the true spectra, so a flat residual does not prove the components are right. In
-our check on the LuCa field, a search for 8 components found the 5 well-separated ones cleanly,
-while the three overlapping green-yellow Opals (520, 540, 570) came out mixed with
-autofluorescence. Compare each found spectrum with the dye you expect. **Cancel** stops a running
+our check on the LuCa field, a search for 8 components found the 5 well-separated ones with the
+right pattern but the wrong brightness (markers at 1.6-1.8 times the truth, DAPI at 0.87,
+autofluorescence at about a third), while the three overlapping green-yellow Opals (520, 540, 570)
+came out mixed with autofluorescence. Compare each found spectrum with the dye you expect. **Cancel** stops a running
 search by restarting its Python process, which takes a few seconds.
 
 </details>
@@ -274,10 +455,14 @@ brackets (see [Scripting](#scripting)).
 
 1. **Open the image and choose Extensions > Spectral Unmixing > Unmix images...**
 2. **Reference set:** pick a set from the project, or **Browse...** for a file. **Edit...** opens
-   it in Reference Spectra. The line below says how many components and channels it has.
+   it in Reference Spectra. The line below names the components, gives the set's channel count,
+   and says what the output will hold, for example "The new image gets 3 channels: the 2
+   components, then Residual."
 3. **Normalize references:** **L1 (sum to 1)** is the default and the usual choice. **None (as
    stored)** and **L2 (length 1)** are LUMIC's other options. This sets what an abundance value
-   means; see [Concepts](#concepts). (`normalization`)
+   means; see [Concepts](#concepts). With more components than channels it also changes which
+   component gets the light: run **Preview...** with each normalization and keep the one with the
+   highest mean re-mix score ([why](#identifiability)). (`normalization`)
 4. **Unmix:** **Current image**.
 5. **Region:** **Whole image**, or **Inside selected annotations** (the bounding box of the
    selected area annotations; pixels outside every annotation are written as 0). Unmixing only the
@@ -300,20 +485,24 @@ brackets (see [Scripting](#scripting)).
     lines, read them and check **I have read the N warnings and want to run anyway**.
 12. **Press Run.** The **Unmixing Progress** window opens.
 
-![Unmix Images dialog in Current image mode: reference set refs_egfp_mcherry with 2 components and 32 channels, normalization L1, whole image, a new image with abundance channels named "{image} [unmixed: {refs}]", the Advanced section open with Python processes set automatically to 4, and the Data check reading "[OK] 1 image passes every check."](images/Docs_UnmixImages_Dialog.png)
+![Unmix Images dialog in Current image mode: reference set refs_egfp_mcherry, with the line "2 components: EGFP, mCherry; 32 channels. The new image gets 3 channels: the 2 components, then Residual.", normalization L1 with the line "Abundance = that component's signal summed over all channels, where the fit is good. Same scale for every component.", whole image, a new image with abundance channels named "{image} [unmixed: {refs}]", Advanced folded, and the Data check reading "[OK] 1 image passes every check." and "[NOTE] This image already has an unmixed image. It is updated if nothing that changes the pixels differs; otherwise a new one is added beside it."](images/Docs_UnmixImages_Dialog.png)
 
-*The **Unmix Images** dialog in QuPath 0.7 on Linux, on a synthetic 32-channel test image, with
-**Advanced** expanded.*
+*The **Unmix Images** dialog in QuPath 0.7 on Linux, at its default size, on a synthetic
+32-channel test image.*
 
 The **Unmixing Progress** window shows the tile count, elapsed time and an estimate of the time
 left, the output file, **Show Python console** and **Cancel run**. Cancel asks first (**Stop run**
 or **Keep running**); images already finished stay in the project, the image in progress is
 discarded and its partial file deleted. Closing the window does not stop the run; **Extensions >
-Spectral Unmixing > Show run progress** brings it back. When the run ends, **Open run record**
-shows `run.txt`, and after a single-image run **Open unmixed image** opens the new image.
+Spectral Unmixing > Show run progress** brings it back. When the run ends, each image gets a line
+such as `[OK]   mixed_avg_16.czi -> mixed_avg_16.czi [unmixed: controls]: channels DAPI, Oregon
+Green 488, TMR, Residual (32-bit abundances)`, **Open run record** shows `run.txt`, and after a
+single-image run **Open unmixed image** opens the new image.
 
 **What you get:** a new project image, by default `<image> [unmixed: <reference set>]`, with one
-32-bit channel per component (named after the components) plus `Residual`. The source image's
+32-bit channel per component (named after the components) plus `Residual`, shown in gray. A
+component named like one of the source image's channels (for example `DAPI`) takes that channel's
+display color. The source image's
 annotations are copied (only those inside the region, with their IDs and measurements; detections
 are not copied). The new image starts with the source image's metadata, then gets **Unmixing
 kind** (marks it as an unmixed output), **Unmixing source image**, **Unmixing source entry ID**,
@@ -323,6 +512,19 @@ and **Unmixed with**, which point back to the source and the references (**Unmix
 names the run's frozen copy, `unmixing/runs/<run ID>/references.json`), plus **Unmixing
 fingerprint** and **Unmixing fingerprint parts** (below). The file is a pyramidal, losslessly compressed OME-TIFF in
 `<project>/unmixing/images/`. Run cell detection on it like on any other image.
+
+**How to tell it from the original:** its name ends in `[unmixed: <reference set>]`, its channels
+are named after your components with `Residual` last (unless **Add a residual channel** was off),
+its pixels are 32-bit, and its metadata has **Unmixing kind** = `Abundance channels`. It can have
+as many channels as the original (4 components plus `Residual` from a 5-channel scan), so check
+the channel names, not the count.
+
+**Example.** Unmixing LUMIC's 32-band COS-7 image `mixed_avg_16.czi` with the set `controls` (DAPI,
+Oregon Green 488, TMR; see the [worked example](#worked-example)) adds `mixed_avg_16.czi [unmixed:
+controls]` with four 32-bit channels: **DAPI**, **Oregon Green 488**, **TMR**, **Residual**. A
+5-channel filter scan unmixed with four references (DAPI, CK, CD68, Autofluorescence) also gives
+five channels: **DAPI**, **CK**, **CD68**, **Autofluorescence**, **Residual**. The five output
+channels hold components; the five input channels held filters.
 
 <a id="running-again"></a>
 **Running again.** Each unmixed image carries a fingerprint of everything that decides its pixels:
@@ -470,7 +672,7 @@ or the current values. Create script writes `workers: 0` (automatic, sized for w
 runs it) unless you changed the count, and `failOnWarnings: true` when the data check showed
 warnings you had not acknowledged.
 
-**Many images: one run, not one per image.** Each run starts its Python processes (fewer for small
+**Many images: start one run for all of them.** Each run starts its Python processes (fewer for small
 images: never more than the image has 512-pixel tiles). Running the workflow step through **Run
 for project** starts one run per image, so for many images Create script or one `unmixProject`
 call (generated scripts make one call) is faster.
@@ -550,8 +752,8 @@ records can be searched.
 | E3 | Refused | The image's channel count differs from the reference set's. "References must have the same channels, in the same order, as the image. Try: build references on this image (Reference Spectra), or use a set made with the same detector setup." |
 | E4 | Refused (every image) | The reference set cannot be read, or has a component that is all zeros. |
 | E5 | Refused | The image cannot be read, or there is not enough free disk space: room for the new image uncompressed (every pyramid level), plus working files of about a third of its full-resolution level while it is written, counting the earlier images of the same run. |
-| E6 | Refused | The output file path would be longer than 240 characters. Move the project to a shorter folder (the image and set names in the file name are already cut to 60 and 30 characters). |
-| E7 | Refused | The image is already unmixed: a PerkinElmer inForm component file (its TIFF description says `IsUnmixedComponent`), or an output of this extension. Its channels are abundances, not detector bands; unmix the original multispectral image. |
+| E6 | Refused | The output file path would be longer than 240 characters. "Move the project to a shorter folder. Shortening the image name helps only while it is under 60 characters: image and set names in the file name are cut to 60 and 30." |
+| E7 | Refused | The image is already unmixed: a PerkinElmer inForm component file (its TIFF description says `IsUnmixedComponent`), or an output of this extension. Its channels are abundances, not detector bands; unmix the original acquisition. |
 | W1 | Warning | A channel's wavelength differs from the reference set's: by more than half the reference's band width, or 5 nm when the set has no band widths. The first differing channel is named, with a count. |
 | W2 | Warning | Channel names differ from those of the image the reference set was measured on. |
 | W3 | Warning | Channel names or order differ from most images in the run. |
@@ -632,12 +834,27 @@ image that will be updated or added to.
 <summary><strong>Data requirements</strong></summary>
 
 - **One channel per detector band** (a lambda stack), at least two channels. Not an RGB image,
-  and not an image the microscope software already unmixed (refused as E7 when the file says so,
-  warned as W7 when it only looks like one). A few filter channels (I4) can be unmixed too: that
-  corrects crosstalk between the filters, with references measured on single-stain control slides.
-- **References with the same channels, in the same order** as the image, ideally recorded with
-  the same detector settings (gain, laser power, pinhole). QuPath does not see those settings, so
-  the check cannot compare them.
+  and not an image other software already unmixed: refused as E7 when the file says so (an inForm
+  component file, or this extension's output), warned as W7 when it has floating-point pixels and
+  no wavelengths. An unmixed export stored as whole numbers (8- or 16-bit) without such a flag is
+  not recognized; check that the image's channels are detector bands or filters, not dyes.
+- **Filter channels.** A few filter channels can be run too: that corrects crosstalk between the
+  filters. Every dye on the slide needs a reference, and the references should be measured on
+  single-stain control slides scanned with the same filters (a multiplexed section has no
+  single-stain areas, and emission curves need detector bands). Dyes read through the same filter
+  have nearly the same signature and separate poorly. The data check notes such images (I4) when
+  they have at most eight integer channels and either no wavelengths or wavelengths more than
+  20 nm apart; with more components than channels W8 applies too.
+- **References with the same channels, in the same order** as the image, recorded with the same
+  detector settings (gain, laser power, pinhole) and **the same exposure in each channel**. QuPath
+  does not see those settings, so the check cannot compare them, and the extension cannot rescale
+  references. When the control slides were scanned at other exposures, multiply each reference's
+  value in each channel by sample exposure / control exposure for that channel before you use it.
+  On a follicular lymphoma Vectra core (35 bands; library slides scanned at exposures up to 94
+  times different from the core's, cube by cube), references as measured gave a CD8 channel that
+  was 98.7 % zeros (r -0.02 against inForm's unmixing), and nothing warned except a higher
+  relative residual (0.20 against 0.08); rescaled to the core's exposures, the seven stains agreed
+  with inForm at r 0.98-1.00.
 - **No saturated pixels** where it matters. LUMIC does not check for saturation; the data check
   warns on a sample.
 - **No detector offset.** Unmixing assumes a pixel with no light reads 0 in every channel. The
@@ -690,17 +907,27 @@ the reference spectrum's own scale. Before the fit, each reference is scaled:
 - **L1 (sum to 1)**, the default: each reference sums to 1 over its channels. Then an abundance is
   the part of the pixel's detected signal, summed over all channels, that the fit assigns to that
   component (exactly so only where the residual is small). It is in the image's intensity units
-  times channels, and it can be compared between components and between reference sources *as
-  detected signal*. It is not the amount of dye: dyes differ in brightness, in excitation at your
-  laser lines and in detector response.
+  times channels, so abundances of different components in one run are on one scale of detected
+  signal, provided the references are right. A different reference set, even for the same dyes
+  measured another way, gives different values, so compare abundances only between runs that used
+  the same set and normalization. It is not the amount of dye: dyes differ in brightness, in
+  excitation at your laser lines and in detector response.
 - **None (as stored)**: an abundance of 1 means as bright as the reference as stored. That has a
   physical meaning only for annotation references (1 = that region's mean); curve references are on
   an arbitrary scale and MCR-ALS references are stored L1-normalized.
 - **L2 (length 1)**: each reference has length 1; the abundance is the signal along that spectrum.
+  A broad spectrum and a narrow one carrying the same signal get different abundances, so L2
+  abundances are not comparable between components whose spectra differ in width; use L1 for that.
 
-Normalization changes the scale of each abundance map, not the separation: the fitted spectra,
-and so the residual, are the same. Compare abundances only between runs made with the same
-references and normalization; both are in every run record.
+With no more components than channels, normalization changes the scale of each abundance map,
+not the separation: the fitted spectra, and so the residual, are the same. With more components
+than channels it can also change which component gets the light (see
+[Can the stains be told apart?](#concepts-identifiability)). Compare abundances only between runs
+made with the same references and normalization; both are in every run record.
+
+Abundances are not in the units of a microscope or scanner maker's unmixing (inForm, ZEN, LAS X)
+and cannot be compared with them value for value; compare patterns, for example a correlation over
+the same cells. That is how the checks under [Limitations](#limitations) compare with inForm.
 
 <details>
 <summary>Why L1 gives "signal summed over channels"</summary>
@@ -715,10 +942,11 @@ LUMIC's documented workflow also normalizes references with L1.
 
 **Residual.** What the references cannot explain in a pixel. The `Residual` channel is the root
 mean square over channels of the difference between the measured spectrum and the fitted one, in
-the image's intensity units. A high residual means a missing component, a wrong reference,
-saturation, or misregistered channels. The residual is per channel, while an L1 abundance is
-summed over channels, so compare the residual with the pixel's per-channel intensity, not with an
-abundance.
+the image's intensity units. A high residual points to a missing component, a wrong reference,
+saturation, or misregistered channels. A low residual does not rule them out: see *Every component
+must be in the reference set* below, and task 3. The residual is per channel, while an L1
+abundance is summed over channels, so compare the residual with the pixel's per-channel intensity,
+not with an abundance.
 
 The *relative residual* (in run records, the Preview and the measurements output) is
 ‖measured − fitted‖ / ‖measured‖ over a whole region, a ratio of root-sum-of-squares (L2) norms:
@@ -737,6 +965,43 @@ Relative residual over a region with pixels X (pixels x channels), abundances A 
 
 </details>
 
+**Every component must be in the reference set.** Each pixel gives one equation per detector
+channel, and the fit can only use the references you give it. Light from a dye, protein or
+autofluorescence that is not in the set is split among the components that are, as far as their
+spectra can imitate it, and only the part they cannot imitate reaches the `Residual` channel. A
+missing component can therefore leave a low residual and inflate other abundances. With as many
+components as channels, any pixel the references can reproduce with nonnegative amounts has a
+residual of zero, whatever is missing, so the residual is most informative when the image has more
+channels than components. Removing a reference for a dye that is present does not help; it moves
+that dye's light into the others. For example, with the four references DAPI, CK, CD68 and
+autofluorescence on PerkinElmer's 5-filter LuCa scan, a pixel holding only PD-1 is reported as 71
+CK and 34 CD68 (L1 units, from 100), with a residual about 13 % of the per-channel signal
+(calculated from signatures measured on that scan).
+
+<a id="concepts-identifiability"></a>
+**Can the stains be told apart?** Unmixing can separate two stains only as far as their reference
+spectra differ in the image's channels. Two things limit it. First, a reference that looks like a
+mix of the others: if some nonnegative mix of the other references reproduces it, the pixel values
+alone cannot say whether the light came from that stain or from the mix. The solver still gives
+an answer: it prefers the fewest components, which is right where those stains do not overlap and
+wrong where they do. Second, more components than channels: then many sets of abundances fit a
+pixel equally well, so the answer is not unique, and the normalization changes which component
+gets the light. The extension runs such sets, but tells you how close each reference is to a mix
+of the others before the run (W8, W9) and how well each component came back in a test after it
+(the re-mix score). For a unique answer, record more channels than components.
+
+Example: PerkinElmer's LuCa slide scan has 5 filter channels and 8 components (7 stains plus
+autofluorescence). Each component's distance from the nearest mix of the others (0 = reproduced
+exactly, 1 = nothing in common) was PD-L1 0.773, CD8 0.489, FoxP3 0.205, CD68 0.574, PD-1 0.088,
+CK 0.404, DAPI 0.771 and autofluorescence 0.000: in these five channels autofluorescence equals
+0.61 DAPI + 0.59 PD-L1 + 0.30 FoxP3 + 0.21 CD68. A distance of 0 does not mean the stain cannot
+be recovered. With the 8 signatures measured from the scanner maker's own unmixing (the best case;
+a user would not have them), unmixing with L2 normalization gave every component at r 0.725-0.974
+against that unmixing, autofluorescence 0.79 (its best raw channel: 0.59), because the stains
+rarely overlap. With L1 normalization autofluorescence came out as 0 everywhere and FoxP3 fell to
+r 0.36. These numbers come from one dataset; for your own set, read the distances in the data
+check and the re-mix scores, explained under [the data check](#identifiability).
+
 **Unresolved pixels.** Pixels the solver returned no answer for, and pixels with a non-finite
 value in any channel. With the default **Write 0 and count them**, an unresolved pixel gets
 abundance 0, and the count goes in the run record. Its residual is the whole pixel when the solver
@@ -746,8 +1011,10 @@ channel (including pixels outside the chosen annotations) get abundance 0 and re
 a fit.
 
 **Detector channels (bands).** A reference spectrum is one value per band, so it only fits the
-same bands. A reference made on another microscope, or with other detector settings, does not
-transfer.
+same bands. A reference made on another microscope, or with other detector settings or exposures,
+does not transfer. The more alike two reference spectra are in those bands, the more noise moves
+between their abundance maps; the data check measures this as the distance from the nearest mix
+(W9), and the chart on the Reference Spectra window (**Normalized L1**) shows the shapes.
 
 **Candidate search.** LUMIC reduces the sampled pixel spectra to a few dimensions (the *candidate
 search dimensions*) and takes the most extreme ones, the corners of the cloud of points, as
@@ -986,7 +1253,7 @@ Under **Edit > Preferences > Spectral Unmixing**:
 | Preference | Default | Meaning |
 |---|---|---|
 | Python environment location | blank (`~/.local/share/appose`) | Folder the Python environment is built under. Set it when your home folder has a quota; the package downloader's cache stays in the home folder regardless. Takes effect after restarting QuPath, or at once with **Set up Python environment... > Rebuild environment**. The old environment is left alone; you are asked about removing it only after the new one works. |
-| Python processes | 0 | How many Python processes unmix at once. 0 = automatic: half the CPU cores, at most 4, and fewer when free memory is short (each process is allowed 0.22 GB plus 12.5 MB per image channel and 4 MB per component, measured on Linux: about 0.3 GB for 5 channels and 4 components, 0.65 GB for 32 channels and 8 components). A number you set yourself, here, under **Advanced** in Unmix Images (which starts at the automatic count), or as `workers` in a script, is used as given. A run never starts more processes than its images have 512-pixel tiles, and measurements use one. The first process stays running; extra ones stop after a job. |
+| Python processes | 0 | How many Python processes unmix at once. 0 = automatic: half the CPU cores, at most 4, and fewer when free memory is short (each process is allowed 0.22 GB plus 12.5 MB per image channel and 4 MB per component, measured on Linux: about 0.3 GB for 5 channels and 4 components, 0.65 GB for 32 channels and 8 components). A number you set here is capped at the number of CPU cores and lowered when free memory is short. A number set under **Advanced** in Unmix Images (which starts at the automatic count), or as `workers` in a script, is used as given. A run never starts more processes than its images have 512-pixel tiles, and measurements use one. The first process stays running; extra ones stop after a job. |
 
 | Use the GPU solver (NVIDIA) | off | Solve the abundances on an NVIDIA graphics card; needs the optional GPU environment. See [Faster on an NVIDIA graphics card](#gpu-solver). Takes effect at the next run. |
 | GPU device (all Appose extensions) | auto | Which NVIDIA card the GPU solver uses. One setting shared with the other extensions that use Appose; auto picks the card with the most free memory. |
@@ -1126,6 +1393,23 @@ the Mosaic-PICASSO workflow uses.
 <details>
 <summary><strong>Limitations</strong></summary>
 
+- **Only the components you supply.** Light from a dye without a reference goes into the modeled
+  components, and the residual catches only part of it. See Concepts, *Every component must be in
+  the reference set*.
+- **More components than channels have no unique answer.** The extension runs such a set with
+  warnings (W8, and W9 for each component close to a mix of the others) and a re-mix score per
+  component, but the abundances depend on the normalization, and a component that matches a mix
+  of the others is flagged in the run record. See
+  [Can the stains be told apart?](#concepts-identifiability).
+- **Filter-channel images get crosstalk correction, not spectral unmixing.** A slide scan with a
+  few broad filter channels gives one equation per filter, and dyes read through the same filter
+  have nearly the same signature: on PerkinElmer's 5-filter LuCa scan, CD8 (Opal 540) and FoxP3
+  (Opal 570) had a cosine similarity of 0.82 across the five channels, and PD-1 (Opal 650) and CK
+  (Opal 690) 0.91 (1 = identical shape). For per-stain results from such panels, acquire a lambda
+  (multispectral) image with more bands than the panel has components.
+- **References and image must share exposure units.** Control slides scanned at other exposures
+  give wrong components without any warning except a higher residual; see
+  [Data requirements](#data-requirements).
 - **LUMIC 0.1.0 is Alpha** by its authors' own label. Results and its interface may change between
   versions. The extension pins one exact version; a new LUMIC means a new extension release and a
   new citation record.
@@ -1162,12 +1446,53 @@ the Mosaic-PICASSO workflow uses.
 - **Not recorded:** detector settings QuPath cannot see.
 - **Research use only.** Not validated for clinical or diagnostic use.
 
-**Real-data check.** Besides synthetic images, 0.1.0 was checked on PerkinElmer's 7-color lung
-cancer (LuCa) Vectra sample images, (c) PerkinElmer, licensed CC-BY 4.0, from
-https://downloads.openmicroscopy.org/images/Vectra-QPTIFF/perkinelmer/ : a 32-band stack remixed
-from one field with known abundances (recovered to the noise limit, and identical to LUMIC called
-directly), references from annotations and from the image (the limits above), and the full
-24,960 x 34,560 slide scan (unmixed in 9-14 minutes depending on the load of the computer, with clean cancels during the unmixing and during the pyramid).
+**Real-data checks.** Besides synthetic images, 0.1.0 was checked on four public datasets, on
+Linux, in QuPath 0.7:
+
+- **LUMIC's COS-7 example** (BioImage Archive S-BIAD4448, CC0; the [worked example](#worked-example)):
+  a 32-band ZEISS LSM 880 lambda stack with three excited dyes. With LUMIC's tutorial references
+  the output equals LUMIC called directly to the last bit of 32-bit floating point (0 of 6,786,048
+  values differ). With references measured on the single-laser images of the same field, each
+  component agreed with its dye's single-laser image at r 0.983 (DAPI), 0.901 (Oregon Green 488)
+  and 0.967 (TMR). The 32 channel wavelengths reached the data check from the CZI file through
+  Bio-Formats, complete and in order.
+- **Guo et al. 2024 Pdot images** (Zenodo, MIT license): 8 stains in 8 emission channels, and 3
+  stains under 3 lasers, against a SciPy reproduction of the authors' unmixing (the same
+  nonnegative least-squares method as their MATLAB script): 0 of 33,554,432 and 0 of 12,582,912
+  values differ. The authors subtract a background of 101-130 counts per channel first; the
+  extension cannot, so it was subtracted outside QuPath. Without it, dim stains came out up to
+  90 % too bright with the same pattern (r 0.99 or more).
+- **A follicular lymphoma Vectra core** (Tsakiroglou, Mendeley Data, CC BY 4.0): 35 bands, 7
+  stains plus autofluorescence, references from the single-stain library slides, against inForm's
+  unmixing of the same core. The seven stains agreed at r 0.98-1.00 once the references were
+  rescaled to the core's exposures outside QuPath; as measured, CD8 was lost (r -0.02).
+  Autofluorescence did not match inForm's with any reference tried (r 0.22).
+- **PerkinElmer's 7-color lung cancer (LuCa) Vectra sample** ((c) PerkinElmer, CC-BY 4.0, from
+  https://downloads.openmicroscopy.org/images/Vectra-QPTIFF/perkinelmer/):
+  - *Pipeline accuracy:* a 32-band stack mixed from one field's vendor-unmixed components with
+    FPbase curves, then unmixed with those same curves: abundances recovered to the noise limit
+    (r 0.988-0.9996), identical to LUMIC called directly. It tests the extension itself; it says
+    nothing about how good your references are.
+  - *Reference routes:* annotation references and found spectra on that stack: the limits in
+    tasks 1 and 3.
+  - *More components than channels:* the 5-filter scan with all 8 components, as above under
+    [Can the stains be told apart?](#concepts-identifiability).
+  - *Scale:* the full 24,960 x 34,560, 5-filter slide scan with 4 references, in 9-14 minutes
+    depending on the load of the computer, with clean cancels during the unmixing and during the
+    pyramid. This was crosstalk correction with 4 of the panel's 8 components (relative residual
+    0.25); per-stain accuracy was not measured on the whole slide. On one field, the four modeled
+    stains agreed with the vendor's unmixing at r 0.59-0.93.
+
+Sources: Camacho R, *Confocal spectral imaging of COS-7 cells at three signal-to-noise conditions
+for fluorescence unmixing*, BioImage Archive, 2026, https://doi.org/10.6019/S-BIAD4448. Guo Z,
+Poudel C, Sarfatis MC, et al., Highly multiplexed fluorescence microscopy with spectrally tunable
+semiconducting polymer dots, *Science Advances* 10, eadk8829 (2024),
+https://doi.org/10.1126/sciadv.adk8829; data: Poudel C, Guo Z, Vaughan J, *Linear Unmixing of
+Spectral Crosstalk in Pdot-stained tissues*, Zenodo, 2024, https://doi.org/10.5281/zenodo.11100240.
+Tsakiroglou AM, *Tumour Infiltrating Lymphocytes in Follicular Lymphoma*, Mendeley Data, 2020,
+https://doi.org/10.17632/274xbhc5rx.2 (inForm component data); *... - additional data 4*, 2021,
+https://doi.org/10.17632/p5yvtms2yx.1 (raw core); *... - Spectral library*, 2021,
+https://doi.org/10.17632/2fz5gndzzf.1 (library slides).
 
 </details>
 
@@ -1233,8 +1558,33 @@ another project. Choose one from the list, or build one with **Edit...**.
 one and add the image to it.
 
 **"the output file path would be N characters long (limit 240)."** Windows limits path lengths.
-Move the project to a shorter folder; the image and set names in the file name are already cut
-to 60 and 30 characters.
+Move the project to a shorter folder. Shortening the image name helps only while it is under 60
+characters: the image and set names in the file name are cut to 60 and 30 characters.
+
+**"...: already unmixed: PerkinElmer inForm component data (IsUnmixedComponent=True in the TIFF
+description). Its channels are abundances, not detector bands; unmix the original acquisition
+instead."** The file is an inForm export whose channels are already the stains, as 32-bit values.
+Unmixing it again would treat abundances as light. Use the component file as it is, or unmix the
+original acquisition. The same refusal names "an unmixed image made by this extension in run <run
+ID>" when you select one of this extension's outputs.
+
+**The unmixed image looks like the original.**
+- Check its channel names (see *How to tell it from the original* in task 4): an unmixed image of
+  a 5-channel scan can also have five channels.
+- **Show one channel at a time** in **Brightness/Contrast**; QuPath shows every channel at once.
+- With filter channels where each channel already holds mostly one stain, unmixing changes little.
+  On the LuCa scan, the corrected DAPI agreed with the vendor's DAPI no better than the raw DAPI
+  channel (r 0.93 against 0.94); the change shows where there is crosstalk, for example CD68 (r
+  0.66 for the raw channel, 0.78 unmixed).
+- References measured on regions that hold the same mixture as the rest of the tissue keep that
+  mixture in the result (task 1, *Multiplexed tissue*).
+
+**A stain comes out empty, or follows another stain, with references from control slides.** Check
+that the control slides and the sample were scanned with the same exposure in every channel (Data
+requirements). On a Vectra core, references at the library slides' exposures turned CD8 into a
+channel of zeros and made CD21 follow CD8; rescaled to the core's exposures, both agreed with
+inForm (r 0.98 and 0.99). The data check cannot see exposures; a relative residual well above
+that of a good set is the only sign.
 
 **"Not enough disk space for ..."** Free space in the project folder or unmix a region. The check
 asks for the new image uncompressed (every pyramid level; lossless compression usually makes the
@@ -1261,7 +1611,8 @@ full-resolution level. The message gives both.
 (most useful above six components), and look at the [Limitations](#limitations).
 
 **Abundance looks wrong in bright areas.** Check the data check for W6 (saturation) and the
-`Residual` channel: high residual marks pixels the references cannot explain.
+`Residual` channel: high residual marks pixels the references cannot explain (a low residual does
+not prove the references are complete; see Concepts).
 
 **Filing a bug.** Issues: https://github.com/uw-loci/qupath-extension-unmixing/issues (questions
 about the method itself: https://github.com/CCI-GU-Sweden/lumic/issues). **Issues are public.** In
@@ -1289,7 +1640,7 @@ A methods paragraph to adapt (fill in the bracketed parts from `run.txt` and the
 > [version] (Bankhead et al. 2017) with the Spectral Unmixing extension [version], which runs
 > LUMIC [version] (Gupta, Vitale and Camacho 2026). Abundances were fit per pixel by nonnegative
 > least squares against [number] reference spectra ([names]), [measured as the mean spectrum of
-> single-dye regions / integrated from FPbase emission curves (Lambert 2019; spectrum IDs [..],
+> single-dye regions on single-stain control slides / on the sample / integrated from FPbase emission curves (Lambert 2019; spectrum IDs [..],
 > retrieved [date]) / found in the image with essential spectral pixels and SIMPLISMA (Ghaffari
 > et al. 2019; Windig and Guilment 1991) and refined by MCR-ALS (Tauler 1995)], with [L1]
 > normalization, over [the whole image / annotations of class X]; [no offset was subtracted / an
@@ -1309,12 +1660,15 @@ A methods paragraph to adapt (fill in the bracketed parts from `run.txt` and the
 | **Component** | One thing whose light you want to separate: a dye, a fluorescent protein, or autofluorescence. Each gets its own channel in the result. |
 | **Data check** | The comparison of each image with the reference set and with the other images before a run. Lines are Refused, Warning or Note. |
 | **Fingerprint** | A summary of everything that decides an unmixed image's pixels (source pixels, region, reference values, result-changing settings, versions). Equal fingerprints mean a rerun would give the same pixels. |
+| **Distance from the nearest mix** | How far a reference is from the closest nonnegative mix of the other references, each scaled to length 1: 0 = some mix reproduces it exactly, 1 = nothing in common. |
 | **Detector channel** | One narrow wavelength band recorded as one image channel. Also called a band. |
 | **Lambda stack** | An image with one channel per detector band, covering the emission range. |
 | **MCR-ALS** | A method that improves rough spectra by fitting them to the image's own pixels. |
 | **NaN** | "Not a number": an empty value, used for unresolved pixels when you choose **Leave them empty (NaN)**. |
-| **Normalization** | How reference spectra are scaled before unmixing (None, L1, L2). Changes the scale of abundances, not the separation. |
+| **Marker, stain** | In multiplexed tissue work, a dye attached to an antibody; one component each. |
+| **Normalization** | How reference spectra are scaled before unmixing (None, L1, L2). Changes the scale of abundances; with more components than channels it can also change which component gets the light. |
 | **Reference spectrum** | How bright one component is in each detector channel. A **reference set** (one file) holds one reference spectrum per component. |
+| **Re-mix score** | Per component, how well its abundances come back when the run's own result is shuffled, mixed through the references and unmixed again. A ranking of the components, not an accuracy. |
 | **Relative residual** | Over a region: the size of what the references leave unexplained divided by the size of the signal. |
 | **Residual** | The part of a pixel's measured signal the reference spectra cannot explain. Near zero means a good fit. |
 | **Run record** | The folder a run leaves in the project: settings, versions, a copy of the references, the data check, outcomes and a replay script. |

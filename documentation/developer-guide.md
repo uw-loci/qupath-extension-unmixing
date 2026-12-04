@@ -1,8 +1,10 @@
 # Spectral Unmixing (LUMIC): Developer Guide
 
 For people who build the extension, script it in depth, or maintain it. Users start with the
-[user guide](user-guide.md); its [Scripting](user-guide.md#scripting) section lists every public
-method of `UnmixingScripts` with its options.
+[user guide](user-guide.md); its [Scripting](user-guide.md#scripting) section lists the
+`UnmixingScripts` methods meant for scripts, with their options. The other public methods
+(`createJob`, `selectedAreaAnnotations` and the `preview` overloads with cancel and progress
+arguments) serve the windows.
 
 <details>
 <summary><strong>Building and testing</strong></summary>
