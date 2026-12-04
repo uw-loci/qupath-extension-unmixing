@@ -96,6 +96,16 @@ class UserFacingTextTest {
     }
 
     @Test
+    void allWithClassFollowsTheClassesOfTheNewImage() {
+        java.util.TreeSet<String> og = new java.util.TreeSet<>(List.of("Oregon Green 488"));
+        assertEquals("Oregon Green 488", ReferenceSpectraWindow.classToShow("DAPI", og));
+        assertEquals(
+                "DAPI", ReferenceSpectraWindow.classToShow("DAPI", new java.util.TreeSet<>(List.of("CK", "DAPI"))));
+        assertEquals("CK", ReferenceSpectraWindow.classToShow(null, new java.util.TreeSet<>(List.of("CK", "DAPI"))));
+        assertEquals("DAPI", ReferenceSpectraWindow.classToShow("DAPI", new java.util.TreeSet<>()));
+    }
+
+    @Test
     void curvesForThisImageAreForSpectralDetectors() {
         assertTrue(ReferenceSpectraWindow.CURVES_IMAGE_TIP.contains("filter channels"));
     }

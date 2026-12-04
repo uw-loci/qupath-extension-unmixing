@@ -734,10 +734,9 @@ public final class ReferenceSpectraWindow {
                     classes.add(p.getPathClass().toString());
                 }
             }
+            String kept = classToShow(classCombo.getValue(), classes);
             classCombo.getItems().setAll(classes);
-            if (classCombo.getValue() == null && !classes.isEmpty()) {
-                classCombo.setValue(classes.first());
-            }
+            classCombo.setValue(kept);
         }
         typedCenters = null;
         refresh();
@@ -794,6 +793,18 @@ public final class ReferenceSpectraWindow {
         updateFound();
         refreshChart();
         validate();
+    }
+
+    /**
+     * @param current the class chosen before the image changed, or null
+     * @param classes the annotation classes of the new image, sorted
+     * @return the class to show for the new image
+     */
+    static String classToShow(String current, java.util.SortedSet<String> classes) {
+        if (classes.isEmpty() || (current != null && classes.contains(current))) {
+            return current;
+        }
+        return classes.first();
     }
 
     private double[] imageCenters() {
