@@ -25,6 +25,7 @@ the residual and counted in nan_pixels.
 Holds unmix_lock (from init_unmixing.py) around every LUMIC call.
 """
 
+import gc
 import json
 import logging
 import time
@@ -108,3 +109,6 @@ try:
 except Exception as e:
     logger.error("unmix_region failed: %s\n%s", e, traceback.format_exc())
     task.outputs["result_json"] = json.dumps({"error": str(e)})
+finally:
+    # Appose's task scope sits in a reference cycle; collect so this task's arrays are freed.
+    gc.collect()

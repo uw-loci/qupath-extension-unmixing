@@ -19,6 +19,7 @@ Outputs (task.outputs):
 sum and sum_sq let Java pool several annotations of one class exactly.
 """
 
+import gc
 import json
 import logging
 import traceback
@@ -62,3 +63,6 @@ try:
 except Exception as e:
     logger.error("region_spectrum failed: %s\n%s", e, traceback.format_exc())
     task.outputs["result_json"] = json.dumps({"error": str(e)})
+finally:
+    # Appose's task scope sits in a reference cycle; collect so this task's arrays are freed.
+    gc.collect()

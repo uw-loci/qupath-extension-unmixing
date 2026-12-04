@@ -3,9 +3,11 @@
 Needs LUMIC (Python 3.12); skipped when it is not importable.
 """
 
+import gc
 import json
 import pathlib
 import threading
+import weakref
 
 import numpy as np
 import pytest
@@ -46,6 +48,19 @@ def solver_for(k):
 
 def run_tile(image, basis, normalization="none", residual="rms", nan_policy="zero"):
     """Runs the script on a (C, H, W) image; returns (out, stats, task)."""
+    scope = run_tile_scope(image, basis, normalization, residual, nan_policy)
+    return (
+        scope["out"].ndarray(),
+        json.loads(scope["task"].outputs["stats"]),
+        scope["task"],
+    )
+
+
+def run_tile_scope(
+    image, basis, normalization="none", residual="rms", nan_policy="zero", cycle=False
+):
+    """Runs the script; returns the scope it ran in. cycle=True puts the scope in a
+    reference cycle, as Appose's worker does."""
     image = np.ascontiguousarray(image, dtype=np.float32)
     k = basis.shape[0]
     out = np.full((k + 1,) + image.shape[1:], -1.0, dtype=np.float32)
@@ -61,8 +76,10 @@ def run_tile(image, basis, normalization="none", residual="rms", nan_policy="zer
         "unmix_lock": threading.Lock(),
         "solver_for": solver_for,
     }
+    if cycle:
+        task.scope = scope
     exec(compile(SCRIPT, "unmix_tile.py", "exec"), scope)
-    return out, json.loads(task.outputs["stats"]), task
+    return scope
 
 
 def harness_image():
@@ -194,3 +211,20 @@ def test_channel_mismatch_is_an_error():
     image = np.ones((16, 2, 2), dtype=np.float32)
     with pytest.raises(ValueError, match="16 channels"):
         run_tile(image, np.ones((2, 32)))
+
+
+def test_the_next_tile_frees_the_previous_tiles_arrays():
+    # With the cycle collector off, a scope in a reference cycle is freed only by an
+    # explicit collection; each tile must not leave the previous one's arrays alive.
+    image, refs, _ = harness_image()
+    gc.collect()
+    gc.disable()
+    try:
+        first = run_tile_scope(image, refs, cycle=True)
+        pixels = weakref.ref(first["pixels"])
+        del first
+        run_tile_scope(image, refs, cycle=True)
+        assert pixels() is None, "the previous tile's arrays are still in memory"
+    finally:
+        gc.enable()
+        gc.collect()

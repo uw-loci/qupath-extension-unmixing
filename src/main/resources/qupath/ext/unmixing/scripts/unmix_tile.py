@@ -26,9 +26,10 @@ Outputs (task.outputs):
 All-zero pixels (and pixels Java zeroed outside the chosen annotations) get
 abundance 0 and residual 0 without a solve. Holds unmix_lock (init_unmixing.py)
 around the LUMIC call; the solver comes from solver_for(K), which never writes
-to stdout.
+to stdout. Ends with gc.collect(), which frees the previous tile's arrays.
 """
 
+import gc
 import json
 import re
 import time
@@ -114,3 +115,7 @@ task.outputs["stats"] = json.dumps(
         "sum_sq_x": sum_sq_x,
     }
 )
+
+# Appose's task scope sits in a reference cycle: collect, or every finished tile's arrays stay
+# in memory until Python's cycle collector happens to run.
+gc.collect()
