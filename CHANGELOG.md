@@ -37,6 +37,10 @@ project.
   skipped with the reason, warnings need an acknowledgment, already-unmixed images (inForm
   component files, this extension's outputs) are refused, and saturation is checked on up to
   about 4 million full-resolution pixels.
+- More components than channels are allowed, with a warning (W8) that lists how far each
+  reference is from the nearest nonnegative mix of the others; a component close to such a mix
+  gets its own warning (W9) naming the mix, with any number of components. Runs and Preview report
+  a re-mix score per component, a ranking of how well each component is separated on that image.
 - Running again: an earlier unmixed image is refreshed only when the run's fingerprint (source
   pixels, region, reference values, result-changing settings, versions) is the same; otherwise a
   new image is added and the earlier one is left alone.
