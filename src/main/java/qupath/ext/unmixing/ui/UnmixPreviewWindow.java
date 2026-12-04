@@ -204,6 +204,7 @@ public final class UnmixPreviewWindow {
         VBox.setVgrow(scroll, Priority.ALWAYS);
         pointer.setTooltip(new Tooltip("Values under the pointer, in image pixel coordinates."));
         summary.setWrapText(true);
+        summary.setMinHeight(Region.USE_PREF_SIZE);
         VBox center = new VBox(8, header, new HBox(8, status, progress), scroll, contrastRow(), pointer, summary);
         center.setPadding(new Insets(10));
 

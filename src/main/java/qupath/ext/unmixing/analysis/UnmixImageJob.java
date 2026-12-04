@@ -1069,6 +1069,17 @@ public final class UnmixImageJob {
                 "LUMIC " + record.software.lumic + ", doi:" + LumicCredits.DOI_URL.replace("https://doi.org/", ""));
         m.put(UnmixedEntry.KEY_FINGERPRINT, fp.sha256());
         m.put(UnmixedEntry.KEY_FINGERPRINT_PARTS, fp.partsText());
+        List<String> flagged = new ArrayList<>();
+        if (record.components != null) {
+            for (RunRecord.ComponentCheck c : record.components) {
+                if (c.verdict.startsWith("matches")) {
+                    flagged.add(c.name + " (= " + c.nearestMix + "; the pixel values alone cannot tell them apart)");
+                }
+            }
+        }
+        if (!flagged.isEmpty()) {
+            m.put(UnmixedEntry.KEY_NOT_SEPARABLE, String.join("; ", flagged));
+        }
         return m;
     }
 

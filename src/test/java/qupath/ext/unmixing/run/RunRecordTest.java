@@ -53,6 +53,36 @@ class RunRecordTest {
     }
 
     @Test
+    void componentChecksFlagAComponentThatMatchesAMix() {
+        RunRecord r = sample();
+        double[][] s = {
+            {0.14, 4.49, 0.00, 0.05, 0.00},
+            {0.87, 2.40, 6.51, 0.00, 0.15},
+            {0.29, 1.10, 12.05, 7.38, 0.00},
+            {0.49, 0.00, 6.01, 32.45, 0.82},
+            {0.08, 0.19, 0.30, 3.71, 3.90},
+            {0.16, 0.06, 0.29, 1.21, 3.39},
+            {7.42, 0.00, 0.00, 0.00, 0.00},
+            {2.21, 2.12, 1.02, 1.28, 0.04},
+        };
+        r.setComponentChecks(qupath.ext.unmixing.check.Identifiability.coneTest(
+                s, List.of("PD-L1", "CD8", "FoxP3", "CD68", "PD-1", "CK", "DAPI", "Autofluorescence")));
+        RunRecord.ComponentCheck af = r.components.get(7);
+        assertEquals(7, af.channel);
+        assertEquals("matches a mix of the others", af.verdict);
+        assertEquals("0.61 DAPI + 0.59 PD-L1 + 0.30 FoxP3 + 0.21 CD68", af.nearestMix);
+        assertTrue(af.note.startsWith("The pixel values alone cannot tell"), af.note);
+        assertEquals("separable", r.components.get(0).verdict);
+        assertEquals(null, r.components.get(0).note);
+        String text = r.toText();
+        assertTrue(
+                text.contains("FLAGGED channel Autofluorescence: The pixel values alone cannot tell this component's "
+                        + "light from 0.61 DAPI + 0.59 PD-L1 + 0.30 FoxP3 + 0.21 CD68"),
+                text);
+        assertTrue(text.contains("FoxP3 0.205 (close to a mix of the others: 0.73 CD8 + 0.54 CD68)"), text);
+    }
+
+    @Test
     void jsonKeysFollowTheSchema() {
         JsonObject o = JsonParser.parseString(sample().toJson()).getAsJsonObject();
         assertEquals(

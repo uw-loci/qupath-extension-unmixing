@@ -56,6 +56,12 @@ public final class UnmixedEntry {
     public static final String KEY_RESIDUAL = "Unmixing residual";
     public static final String KEY_REGION = "Unmixing region";
     public static final String KEY_UNMIXED_WITH = "Unmixed with";
+    /**
+     * Components whose reference matches a nonnegative mix of the others (cone distance below
+     * {@link qupath.ext.unmixing.check.Identifiability#MATCHES_MIX_BELOW}), with that mix; absent
+     * when there are none.
+     */
+    public static final String KEY_NOT_SEPARABLE = "Unmixing components matching a mix";
     /** SHA-256 of everything that determines the output ({@link RunFingerprint}). */
     public static final String KEY_FINGERPRINT = "Unmixing fingerprint";
     /** The fingerprint's parts ({@link RunFingerprint#partsText()}). */

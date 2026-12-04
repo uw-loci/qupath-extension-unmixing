@@ -263,6 +263,11 @@ class UnmixImageJobTest {
         assertTrue(score.sample.contains("pixels with signal"), score.sample);
         assertEquals(2, rec.components.size());
         assertEquals("separable", rec.components.get(0).verdict);
+        ProjectImageEntry<BufferedImage> out = project.getImageList().stream()
+                .filter(UnmixedEntry::isOutput)
+                .findFirst()
+                .orElseThrow();
+        assertFalse(out.getMetadata().containsKey(UnmixedEntry.KEY_NOT_SEPARABLE));
         String text = Files.readString(paths.runText(outcome.runId()));
         assertTrue(
                 text.contains("re-mix score (a ranking of the components, not an accuracy; 1234 pixels, L1): EGFP "
