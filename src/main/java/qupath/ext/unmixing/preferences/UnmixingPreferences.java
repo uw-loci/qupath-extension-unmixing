@@ -12,6 +12,7 @@ package qupath.ext.unmixing.preferences;
 import javafx.beans.property.BooleanProperty;
 import javafx.beans.property.IntegerProperty;
 import javafx.beans.property.StringProperty;
+import qupath.ext.unmixing.service.ApposeGpu;
 import qupath.fx.prefs.controlsfx.PropertyItemBuilder;
 import qupath.lib.gui.QuPathGUI;
 import qupath.lib.gui.prefs.PathPrefs;
@@ -36,6 +37,7 @@ public final class UnmixingPreferences {
     private static StringProperty unresolvedPolicy;
     private static StringProperty normalization;
     private static IntegerProperty workers;
+    private static BooleanProperty gpuSolver;
     private static boolean installed;
     private static boolean paneInstalled;
 
@@ -63,6 +65,7 @@ public final class UnmixingPreferences {
         existingPolicy = PathPrefs.createPersistentPreference(PREFIX + "existingOutputPolicy", "update");
         unresolvedPolicy = PathPrefs.createPersistentPreference(PREFIX + "unresolvedPolicy", "zero");
         workers = PathPrefs.createPersistentPreference(PREFIX + "workers", 0);
+        gpuSolver = PathPrefs.createPersistentPreference(PREFIX + "gpuSolver", false);
         installed = true;
     }
 
@@ -98,6 +101,28 @@ public final class UnmixingPreferences {
                                 + "(32 channels) of memory; "
                                 + "fewer are started when free memory is short. More processes help most "
                                 + "above six components.")
+                        .build());
+        qupath.getPreferencePane()
+                .getPropertySheet()
+                .getItems()
+                .add(new PropertyItemBuilder<>(gpuSolver, Boolean.class)
+                        .name("Use the GPU solver (NVIDIA)")
+                        .category(CATEGORY)
+                        .description("Solve the abundances on an NVIDIA graphics card with the extension's own "
+                                + "solver, checked against LUMIC on a sample of every tile; a tile that differs "
+                                + "is solved by LUMIC instead. Needs the optional GPU environment (Set up Python "
+                                + "environment... > Install GPU solver). Off by default. Takes effect at the next "
+                                + "run. The card is the one chosen in \"GPU device (all Appose extensions)\".")
+                        .build());
+        qupath.getPreferencePane()
+                .getPropertySheet()
+                .getItems()
+                .add(new PropertyItemBuilder<>(ApposeGpu.preferenceProperty(), String.class)
+                        .propertyType(PropertyItemBuilder.PropertyType.CHOICE)
+                        .choices(ApposeGpu.preferenceChoices())
+                        .name(ApposeGpu.PREFERENCE_NAME)
+                        .category(CATEGORY)
+                        .description(ApposeGpu.preferenceDescription())
                         .build());
     }
 
@@ -205,6 +230,23 @@ public final class UnmixingPreferences {
     public static void setNormalization(String v) {
         installPreferences();
         normalization.set(v == null ? "L1" : v);
+    }
+
+    /** @return true when the user turned the optional GPU solver on */
+    public static boolean getGpuSolver() {
+        installPreferences();
+        return gpuSolver.get();
+    }
+
+    public static void setGpuSolver(boolean on) {
+        installPreferences();
+        gpuSolver.set(on);
+    }
+
+    /** @return the GPU solver preference, for binding a check box */
+    public static BooleanProperty gpuSolverProperty() {
+        installPreferences();
+        return gpuSolver;
     }
 
     /** @return requested number of Python processes; 0 = automatic */

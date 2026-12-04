@@ -1,0 +1,50 @@
+# OPTIONAL GPU environment for the Spectral Unmixing extension (NVIDIA only).
+#
+# Installed only when the user asks for it (Set up Python environment... >
+# Install GPU solver); never part of the default install. It is the CPU
+# environment (pixi.toml: Python 3.12, LUMIC and its dependencies, with the
+# same pins) plus CuPy, which runs the extension's own GPU solver
+# (init_unmixing.py, "Optional GPU solver"). LUMIC itself still runs in this
+# environment, on the CPU, to check every GPU result.
+#
+# LUMIC (Linear Unmixing for Microscopy), by Rafael Camacho, Ketan Gupta,
+# Raffaele Vitale and contributors at the Centre for Cellular Imaging,
+# University of Gothenburg (MIT license):
+#   https://github.com/CCI-GU-Sweden/lumic
+#   https://doi.org/10.5281/zenodo.24505172
+#
+# CuPy rather than PyTorch: the solver needs only CuPy's kernel compiler and
+# memory copies. Measured on linux-64 (06i_gpu.md): this environment is a
+# 208 MB conda download and 1.1 GB installed; the same environment with
+# pytorch-gpu instead was a 3.9 GB download and 9.7 GB installed.
+#
+# Keep [dependencies] and [pypi-dependencies] a superset of pixi.toml with the
+# same pins (PixiManifestsTest checks it). Regenerate pixi-gpu.lock with
+# tools/regen-pixi-lock.sh after editing this file, and commit both together.
+[workspace]
+channels = ["conda-forge"]
+# NVIDIA GPUs only: no macOS.
+platforms = ["linux-64", "win-64"]
+
+# pixi checks this on every install: without an NVIDIA driver for CUDA 12 or
+# later the install refuses, and the extension stays on the CPU environment.
+[system-requirements]
+cuda = "12"
+
+[dependencies]
+python = "3.12.*"
+appose = ">=0.12, <0.13"
+numpy = ">=2.1"
+scipy = ">=1.14"
+# CuPy without its CUDA math libraries (cuBLAS, cuFFT, ...), which the solver
+# does not use. cuda-nvrtc compiles the solver's kernel for the card at run
+# time; cuda-cudart-dev has the headers CuPy's own small kernels include.
+# CUDA 12.9 compiles for every card from Maxwell to Blackwell (compute 12.0).
+cupy-core = ">=13.4, <14"
+cuda-nvrtc = "*"
+cuda-cudart-dev = "*"
+cuda-version = "12.9.*"
+
+[pypi-dependencies]
+# Same pin as pixi.toml.
+lumic = "==0.1.0"

@@ -79,6 +79,23 @@ public final class PoolTileUnmixer implements TileUnmixer {
                 o.get("sum_sq_x").getAsDouble(),
                 o.has("solver") && !o.get("solver").isJsonNull()
                         ? o.get("solver").getAsString()
-                        : null);
+                        : null,
+                parseGpu(o));
+    }
+
+    /** The tile's {@code "gpu"} entry; {@link GpuCheck#NONE} when the GPU solver was off. */
+    static GpuCheck parseGpu(JsonObject o) {
+        if (!o.has("gpu") || !o.get("gpu").isJsonObject()) {
+            return GpuCheck.NONE;
+        }
+        JsonObject g = o.getAsJsonObject("gpu");
+        boolean fellBack = g.has("fell_back") && g.get("fell_back").getAsBoolean();
+        double diff = g.has("max_rel_diff") && !g.get("max_rel_diff").isJsonNull()
+                ? g.get("max_rel_diff").getAsDouble()
+                : Double.NaN;
+        String note =
+                g.has("note") && !g.get("note").isJsonNull() ? g.get("note").getAsString() : null;
+        long checked = g.has("checked") ? g.get("checked").getAsLong() : 0;
+        return new GpuCheck(fellBack ? 0 : 1, checked, diff, fellBack ? 1 : 0, note);
     }
 }

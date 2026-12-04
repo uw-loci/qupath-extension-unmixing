@@ -118,6 +118,14 @@ public final class UnmixImageJob {
         default Map<String, String> pythonVersions() {
             return Map.of();
         }
+
+        /**
+         * @return the optional GPU solver's state in the processes ("on: ..." or "requested but
+         *     off: ..."), or null when it was not requested
+         */
+        default String gpuStatus() {
+            return null;
+        }
     }
 
     /**
@@ -474,6 +482,16 @@ public final class UnmixImageJob {
                 // The service learns the Python versions only once a process has started.
                 fillSoftware(record);
                 log.event("Python processes: %d (wanted %d), LUMIC %s", workers, wanted, engine.lumicVersion());
+                String gpu = engine.gpuStatus();
+                record.settings.gpuSolver = gpu;
+                if (gpu != null) {
+                    log.event("GPU solver: %s", gpu);
+                    if (gpu.startsWith("on") && refs.nComponents() > UnmixingSettings.GPU_MAX_COMPONENTS) {
+                        log.event(
+                                "GPU solver: %d components is above its limit of %d; LUMIC solves on the CPU",
+                                refs.nComponents(), UnmixingSettings.GPU_MAX_COMPONENTS);
+                    }
+                }
             }
 
             for (int i = 0; i < targets.size(); i++) {
@@ -676,7 +694,8 @@ public final class UnmixImageJob {
         scoreRemix(t.name(), source, bounds, regionShape(region), result, log);
         deleteQuietly(temp);
 
-        RunFingerprint fp = fingerprint(source, computed, result.region);
+        RunFingerprint fp =
+                fingerprint(source, computed, result.region, stats.gpu().gpuTiles() > 0);
         result.inputSha256 = computed.inputHash();
         result.fingerprint = fp.sha256();
         result.fingerprintParts = fp.orderedParts();
@@ -687,7 +706,11 @@ public final class UnmixImageJob {
         result.zeroPixels = stats.zeroPixels();
         result.nanPixels = stats.nanPixels();
         result.bvlsFallbackPixels = stats.bvlsFallback();
-        result.solverPath = stats.solver();
+        result.solverPath = stats.solverSummary();
+        result.gpu = gpuRecord(stats.gpu());
+        if (stats.gpu().used()) {
+            log.event("%s: solver %s", t.name(), result.solverPath);
+        }
         result.pixelSha256 = computed.pixelHash();
         double rel = stats.relativeResidual();
         result.relativeResidual = Double.isFinite(rel) ? rel : null;
@@ -702,7 +725,7 @@ public final class UnmixImageJob {
                             : List.of(),
                     finalFile,
                     outName,
-                    entryMetadata(t, record, bounds, fp),
+                    entryMetadata(t, record, bounds, fp, stats.gpu().gpuTiles() > 0),
                     "update".equals(settings.existing()));
             result.outputEntryId = added.entry().getID();
             result.outputEntryName = added.entry().getImageName();
@@ -1058,7 +1081,8 @@ public final class UnmixImageJob {
         }
     }
 
-    private Map<String, String> entryMetadata(Target t, RunRecord record, ImageRegion b, RunFingerprint fp) {
+    private Map<String, String> entryMetadata(
+            Target t, RunRecord record, ImageRegion b, RunFingerprint fp, boolean gpu) {
         Map<String, String> m = new LinkedHashMap<>();
         m.put(UnmixedEntry.KEY_KIND, UnmixedEntry.VALUE_KIND);
         m.put(UnmixedEntry.KEY_SOURCE_IMAGE, t.name());
@@ -1078,7 +1102,8 @@ public final class UnmixImageJob {
                         : "whole image");
         m.put(
                 UnmixedEntry.KEY_UNMIXED_WITH,
-                "LUMIC " + record.software.lumic + ", doi:" + LumicCredits.DOI_URL.replace("https://doi.org/", ""));
+                "LUMIC " + record.software.lumic + ", doi:" + LumicCredits.DOI_URL.replace("https://doi.org/", "")
+                        + (gpu ? "; abundances by the extension's own GPU solver, checked against LUMIC" : ""));
         m.put(UnmixedEntry.KEY_FINGERPRINT, fp.sha256());
         m.put(UnmixedEntry.KEY_FINGERPRINT_PARTS, fp.partsText());
         List<String> flagged = new ArrayList<>();
@@ -1096,7 +1121,7 @@ public final class UnmixImageJob {
     }
 
     private RunFingerprint fingerprint(
-            ImageServer<BufferedImage> source, UnmixedImageServer computed, RunRecord.Region region) {
+            ImageServer<BufferedImage> source, UnmixedImageServer computed, RunRecord.Region region, boolean gpu) {
         var cal = source.getPixelCalibration();
         String shape = String.format(
                 Locale.ROOT,
@@ -1112,9 +1137,24 @@ public final class UnmixImageJob {
                 shape,
                 region.sha256,
                 refs.sha256(),
-                RunFingerprint.settingsText(settings, refs.nComponents()),
+                RunFingerprint.settingsText(settings, refs.nComponents(), gpu),
                 engine.lumicVersion(),
                 extensionVersion());
+    }
+
+    /** @return the run record's entry for the GPU solver, or null when it was off */
+    static RunRecord.GpuSolver gpuRecord(TileUnmixer.GpuCheck g) {
+        if (!g.used()) {
+            return null;
+        }
+        RunRecord.GpuSolver r = new RunRecord.GpuSolver();
+        r.gpuTiles = g.gpuTiles();
+        r.lumicTiles = g.lumicTiles();
+        r.checkedPixels = g.checkedPixels();
+        r.maxRelativeDifference = Double.isFinite(g.maxRelDiff()) ? g.maxRelDiff() : null;
+        r.tolerance = UnmixingSettings.GPU_TOLERANCE;
+        r.notes = g.notes();
+        return r;
     }
 
     private static String extensionVersion() {

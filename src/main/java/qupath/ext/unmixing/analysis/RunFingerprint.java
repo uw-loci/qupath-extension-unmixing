@@ -76,8 +76,16 @@ public record RunFingerprint(Map<String, String> parts, String sha256) {
         return of(m);
     }
 
-    /** @return the result-changing settings as one line */
+    /** @return the result-changing settings as one line, for a run on LUMIC alone */
     public static String settingsText(UnmixingSettings s, int components) {
+        return settingsText(s, components, false);
+    }
+
+    /**
+     * @param gpu true when the optional GPU solver produced any tile
+     * @return the result-changing settings as one line
+     */
+    public static String settingsText(UnmixingSettings s, int components, boolean gpu) {
         String planes = "current".equals(s.planes()) ? "current (z " + s.z() + ", t " + s.t() + ")" : s.planes();
         return String.format(
                 Locale.ROOT,
@@ -87,7 +95,7 @@ public record RunFingerprint(Map<String, String> parts, String sha256) {
                 s.nanPolicy(),
                 planes,
                 UnmixingSettings.TILE_SIZE,
-                UnmixingSettings.solverFor(components));
+                UnmixingSettings.solverLabel(components, gpu));
     }
 
     /** @return the parts in {@link #KEYS} order */

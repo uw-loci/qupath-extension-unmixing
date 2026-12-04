@@ -47,6 +47,16 @@ public class ApposeUnmixingService {
     private static final String PIXI_LOCK_RESOURCE = RESOURCE_BASE + "pixi.lock";
     private static final String SCRIPTS_BASE = RESOURCE_BASE + "scripts/";
     private static final String ENV_NAME = "qupath-unmixing";
+    private static final String PIXI_GPU_TOML_RESOURCE = RESOURCE_BASE + "pixi-gpu.toml";
+    private static final String PIXI_GPU_LOCK_RESOURCE = RESOURCE_BASE + "pixi-gpu.lock";
+    private static final String GPU_ENV_NAME = "qupath-unmixing-gpu";
+
+    /** What installing the GPU environment downloads and takes on disk (06i_gpu.md, linux-64 and win-64). */
+    public static final String GPU_ENV_SIZE =
+            "about 210 MB to download (300 MB on Windows) and 1.1 GB on disk, beside the CPU environment";
+
+    /** Turns the GPU solver on in a worker started from the GPU environment (init_unmixing.py). */
+    private static final String ENABLE_GPU_SCRIPT = "task.outputs['gpu'] = enable_gpu_solver()\n";
 
     private static ApposeUnmixingService instance;
 
@@ -69,6 +79,12 @@ public class ApposeUnmixingService {
     private volatile String lumicVersion;
     private volatile Map<String, String> pythonVersions = Map.of();
     private volatile String initError;
+    /** The GPU environment the pool's processes run from, or null when they run from the CPU one. */
+    private volatile Environment gpuEnvironment;
+    /** The GPU solver's state ("on: ..." / "requested but off: ..."), or null when not requested. */
+    private volatile String gpuStatus;
+    /** True when the GPU solver is on but its environment was missing or stale at start-up. */
+    private volatile boolean gpuWaitingForInstall;
 
     private ApposeUnmixingService() {}
 
@@ -99,6 +115,73 @@ public class ApposeUnmixingService {
         return ApposeEnvLocation.resolve(UnmixingPreferences.getEnvBaseDir(), ENV_NAME);
     }
 
+    /** @return where the optional GPU environment is (or would be) built */
+    public static Path gpuEnvironmentPath() {
+        return ApposeEnvLocation.resolve(UnmixingPreferences.getEnvBaseDir(), GPU_ENV_NAME);
+    }
+
+    /** @return true when the optional GPU environment is built */
+    public static boolean isGpuEnvironmentBuilt() {
+        return ApposeEnvLocation.isBuilt(gpuEnvironmentPath());
+    }
+
+    /**
+     * @return why this machine cannot run the GPU solver (macOS, no NVIDIA card), or null when it can
+     */
+    public static String gpuUnsupportedReason() {
+        String os = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT);
+        if (os.contains("mac")) {
+            return "the GPU solver needs an NVIDIA card; macOS has none";
+        }
+        if (ApposeGpu.list().isEmpty()) {
+            return "no NVIDIA card found (nvidia-smi lists none)";
+        }
+        return null;
+    }
+
+    /**
+     * @return true when the built GPU environment was made from this extension's bundled manifest
+     *     and lock; false when it is missing or from another version (then it must be reinstalled,
+     *     which is never done without the user)
+     */
+    public static boolean isGpuEnvironmentCurrent() {
+        Path dir = gpuEnvironmentPath();
+        if (!ApposeEnvLocation.isBuilt(dir)) {
+            return false;
+        }
+        try {
+            return sameText(
+                            Files.readString(dir.resolve("pixi.toml")),
+                            ApposeSupport.loadResource(PIXI_GPU_TOML_RESOURCE))
+                    && sameText(
+                            Files.readString(dir.resolve("pixi.lock")),
+                            ApposeSupport.loadResource(PIXI_GPU_LOCK_RESOURCE));
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    private static boolean sameText(String a, String b) {
+        return a.replace("\r\n", "\n").strip().equals(b.replace("\r\n", "\n").strip());
+    }
+
+    /**
+     * @return the GPU solver's state in the running processes ("on: card ..." or "requested but
+     *     off: why"), or null when it was not requested
+     */
+    public String getGpuStatus() {
+        return gpuStatus;
+    }
+
+    /** @return true when the GPU preference no longer matches what the running processes were started with */
+    public boolean solverModeChanged() {
+        if (!initialized) {
+            return false;
+        }
+        boolean wanted = UnmixingPreferences.getGpuSolver();
+        return wanted != (gpuStatus != null) || (wanted && gpuWaitingForInstall && isGpuEnvironmentCurrent());
+    }
+
     /** @return the LUMIC version the Python process reported, or null before setup */
     public String getLumicVersion() {
         return lumicVersion;
@@ -125,6 +208,13 @@ public class ApposeUnmixingService {
      * @param statusCallback receives progress text; may be null
      */
     public synchronized void initialize(Consumer<String> statusCallback) throws IOException {
+        if (initialized && solverModeChanged()) {
+            logger.info(
+                    "GPU solver preference is now {}; restarting the Python processes",
+                    UnmixingPreferences.getGpuSolver() ? "on" : "off");
+            report(statusCallback, "Restarting Python for the GPU solver setting...");
+            shutdown();
+        }
         if (initialized) {
             if (isAvailable()) {
                 report(statusCallback, "Already initialized");
@@ -163,7 +253,8 @@ public class ApposeUnmixingService {
                 environment = envBuilder.build();
                 logger.info("Appose environment at {}", environment.base());
 
-                installDependencies(statusCallback);
+                installDependencies(environment, statusCallback);
+                prepareGpu(statusCallback);
 
                 report(statusCallback, "Starting Python and checking LUMIC...");
                 WorkerPool newPool = new WorkerPool(TITLE, this::launchWorker, logger);
@@ -210,7 +301,8 @@ public class ApposeUnmixingService {
      * first line of the init script: on Windows anything else first has deadlocked the stdin pump.
      */
     private WorkerSlot.Started launchWorker(int index) throws IOException {
-        Environment env = environment;
+        Environment gpuEnv = gpuEnvironment;
+        Environment env = gpuEnv != null ? gpuEnv : environment;
         if (env == null) {
             throw new IOException(TITLE + " Python environment is not built");
         }
@@ -251,6 +343,9 @@ public class ApposeUnmixingService {
             }
             Object pid = verifyTask.outputs.get("pid");
             long pidValue = pid instanceof Number n ? n.longValue() : -1;
+            if (gpuEnv != null) {
+                enableGpu(service, index);
+            }
             return new WorkerSlot.Started(service, pidValue);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -347,6 +442,9 @@ public class ApposeUnmixingService {
             p.shutdown();
         }
         initialized = false;
+        gpuEnvironment = null;
+        gpuStatus = null;
+        gpuWaitingForInstall = false;
     }
 
     /** Deletes the environment at the configured location. Call {@link #shutdown()} first. */
@@ -373,8 +471,8 @@ public class ApposeUnmixingService {
         }
     }
 
-    private void installDependencies(Consumer<String> statusCallback) throws IOException {
-        Path envBase = Path.of(environment.base());
+    private void installDependencies(Environment env, Consumer<String> statusCallback) throws IOException {
+        Path envBase = Path.of(env.base());
         Path pixi = ApposeSupport.findPixiBinary();
         if (pixi == null) {
             throw new IOException("Cannot find the pixi binary. Try Extensions > " + TITLE
@@ -390,6 +488,152 @@ public class ApposeUnmixingService {
                 "install",
                 "--frozen");
         logger.info("pixi install --frozen finished in {} ms", ApposeSupport.elapsedMs(start));
+    }
+
+    /**
+     * Chooses the environment the processes start from: the GPU one when the preference is on and
+     * it is installed, current and usable here; otherwise the CPU one, with the reason in {@link
+     * #getGpuStatus()}.
+     */
+    private void prepareGpu(Consumer<String> statusCallback) {
+        gpuEnvironment = null;
+        gpuStatus = null;
+        gpuWaitingForInstall = false;
+        if (!UnmixingPreferences.getGpuSolver()) {
+            return;
+        }
+        String why = gpuUnsupportedReason();
+        if (why == null && !isGpuEnvironmentBuilt()) {
+            why = "the GPU environment is not installed (Set up Python environment... > Install GPU solver)";
+            gpuWaitingForInstall = true;
+        } else if (why == null && !isGpuEnvironmentCurrent()) {
+            why = "the GPU environment was installed by another version of this extension; "
+                    + "install it again (Set up Python environment... > Install GPU solver)";
+            gpuWaitingForInstall = true;
+        }
+        if (why == null) {
+            try {
+                report(statusCallback, "Starting the GPU environment...");
+                gpuEnvironment = buildGpuEnvironment(statusCallback);
+                gpuStatus = "requested, not checked yet";
+            } catch (Exception e) {
+                why = "the GPU environment did not start: " + e.getMessage();
+                logger.warn("GPU environment failed to start", e);
+            }
+        }
+        if (why != null) {
+            gpuStatus = "requested but off: " + why;
+            logger.warn("GPU solver {}; LUMIC solves on the CPU", gpuStatus);
+        }
+    }
+
+    /** Builds (or reuses) the GPU environment from the bundled manifest and lock. */
+    private Environment buildGpuEnvironment(Consumer<String> statusCallback) throws IOException {
+        String toml = ApposeSupport.loadResource(PIXI_GPU_TOML_RESOURCE);
+        String lock = ApposeSupport.loadResource(PIXI_GPU_LOCK_RESOURCE);
+        Path dir = gpuEnvironmentPath();
+        ApposeSupport.syncManifest(dir, toml, lock, logger);
+        var builder = Appose.pixi()
+                .content(toml)
+                .scheme("pixi.toml")
+                .name(GPU_ENV_NAME)
+                .logDebug();
+        Path configured = configuredEnvDir(GPU_ENV_NAME);
+        if (configured != null) {
+            Files.createDirectories(configured);
+            builder.base(configured.toFile());
+        }
+        Environment env;
+        try {
+            env = builder.build();
+        } catch (Exception e) {
+            throw new IOException("Building the GPU environment failed: " + e.getMessage(), e);
+        }
+        installDependencies(env, statusCallback);
+        return env;
+    }
+
+    /** Asks a process started from the GPU environment to turn the GPU solver on, and records the outcome. */
+    private void enableGpu(Service service, int index) {
+        String status;
+        try {
+            Task task = service.task(ENABLE_GPU_SCRIPT);
+            task.waitFor();
+            Object out = task.outputs.get("gpu");
+            Map<?, ?> m = out instanceof Map<?, ?> map ? map : Map.of();
+            if (Boolean.TRUE.equals(m.get("enabled"))) {
+                status = "on: " + m.get("device");
+            } else {
+                status = "requested but off: " + m.get("reason");
+            }
+        } catch (Exception e) {
+            status = "requested but off: the GPU check failed: " + e.getMessage();
+        }
+        logger.info("Python process w{} GPU solver {}", index, status);
+        if (index == 0 || gpuStatus == null || !gpuStatus.startsWith("on")) {
+            gpuStatus = status;
+        }
+    }
+
+    /**
+     * Installs the optional GPU environment (an explicit user action), then starts one Python
+     * process from it to check the GPU solver on this machine's card. The running processes keep
+     * their environment until the next run.
+     *
+     * @param statusCallback receives progress text; may be null
+     * @return the check's outcome ("on: card ..." or "requested but off: why")
+     */
+    public synchronized String installGpuEnvironment(Consumer<String> statusCallback) throws IOException {
+        String why = gpuUnsupportedReason();
+        if (why != null) {
+            throw new IOException("Cannot install the GPU solver: " + why);
+        }
+        ClassLoader original = Thread.currentThread().getContextClassLoader();
+        Thread.currentThread().setContextClassLoader(ApposeSupport.extensionClassLoader());
+        Service service = null;
+        try {
+            report(statusCallback, "Downloading the GPU environment (" + GPU_ENV_SIZE + ")...");
+            Environment env = buildGpuEnvironment(statusCallback);
+            report(statusCallback, "Checking the GPU solver on this card...");
+            service = ApposeGpu.forWorker(env).python();
+            service.debug(msg -> {
+                String line = consoleLine(msg);
+                if (line != null) {
+                    logger.info("[Unmixing GPU check] {}", line);
+                }
+            });
+            service.init("import numpy\n" + loadScript("init_unmixing.py"));
+            Task task = service.task(ENABLE_GPU_SCRIPT);
+            task.waitFor();
+            Object out = task.outputs.get("gpu");
+            Map<?, ?> m = out instanceof Map<?, ?> map ? map : Map.of();
+            String result = Boolean.TRUE.equals(m.get("enabled"))
+                    ? "on: " + m.get("device")
+                    : "requested but off: " + m.get("reason");
+            logger.info("GPU environment installed at {}; check: {}", env.base(), result);
+            return result;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Interrupted while installing the GPU environment", e);
+        } catch (TaskException e) {
+            throw new IOException("The GPU check failed: " + e.getMessage(), e);
+        } finally {
+            ApposeSupport.stopWorker(service, 1000, logger);
+            Thread.currentThread().setContextClassLoader(original);
+        }
+    }
+
+    /**
+     * Deletes the GPU environment. The processes are stopped first when they run from it.
+     */
+    public synchronized void deleteGpuEnvironment() throws IOException {
+        if (gpuEnvironment != null) {
+            shutdown();
+        }
+        Path target = gpuEnvironmentPath();
+        if (Files.exists(target)) {
+            ApposeSupport.deleteDirectoryRecursively(target);
+        }
     }
 
     private WorkerPool ensurePool() throws IOException {
@@ -436,11 +680,15 @@ public class ApposeUnmixingService {
     }
 
     private static Path configuredEnvDir() {
+        return configuredEnvDir(ENV_NAME);
+    }
+
+    private static Path configuredEnvDir(String envName) {
         String base = UnmixingPreferences.getEnvBaseDir();
         if (base == null || base.isBlank()) {
             return null;
         }
-        return ApposeEnvLocation.resolve(base, ENV_NAME);
+        return ApposeEnvLocation.resolve(base, envName);
     }
 
     /** After a verified build, offers once to remove the environment this one replaced. */

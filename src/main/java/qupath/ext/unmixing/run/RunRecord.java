@@ -225,6 +225,11 @@ public final class RunRecord {
         public int workers;
         public String compression;
         public String solver;
+        /**
+         * The optional GPU solver: null when it was not requested, else what the Python processes
+         * reported ("on: card, CuPy and CUDA versions" or "requested but off: why").
+         */
+        public String gpuSolver;
         /** "update" (refresh an earlier output entry whose fingerprint matches) or "add". */
         public String existing;
         /** Name template of the new image. */
@@ -255,6 +260,25 @@ public final class RunRecord {
         public List<Shape> shapes;
         /** SHA-256 of the bounds, planes and shapes. */
         public String sha256;
+    }
+
+    /** The GPU solver's tiles and its check against LUMIC, for one image. */
+    public static final class GpuSolver {
+        /** Tiles whose result came from the GPU. */
+        public long gpuTiles;
+        /** Tiles LUMIC solved on the CPU instead (the GPU differed, declined or failed). */
+        public long lumicTiles;
+        /** Pixels LUMIC also solved, to check the GPU's result. */
+        public long checkedPixels;
+        /**
+         * Largest |GPU - LUMIC| over the checked pixels, as a fraction of the largest abundance LUMIC
+         * gave them in the same tile; null when nothing was checked or it was not finite.
+         */
+        public Double maxRelativeDifference;
+        /** The largest difference accepted; beyond it LUMIC's result replaced the GPU's. */
+        public double tolerance;
+        /** Why tiles went to LUMIC, or null. */
+        public String notes;
     }
 
     /** One region annotation. */
@@ -290,6 +314,8 @@ public final class RunRecord {
         public long bvlsFallbackPixels;
         /** The solver that ran, as the Python process names it (several joined by "; "), or null. */
         public String solverPath;
+        /** What the GPU solver did for this image, or null when it was off. */
+        public GpuSolver gpu;
 
         public Double relativeResidual;
         /** SHA-256 of the computed level-0 values (see UnmixedImageServer.pixelHash), or null. */
@@ -578,6 +604,9 @@ public final class RunRecord {
                         settings.name,
                         settings.copyAnnotations,
                         settings.failOnWarnings);
+            }
+            if (settings.gpuSolver != null) {
+                line(sb, "GPU solver: %s", settings.gpuSolver);
             }
             if (settings.warningsOverride != null) {
                 line(sb, "Data-check warnings: %s", settings.warningsOverride);

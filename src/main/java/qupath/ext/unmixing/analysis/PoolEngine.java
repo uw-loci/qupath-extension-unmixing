@@ -45,7 +45,7 @@ public final class PoolEngine implements UnmixImageJob.Engine {
 
     @Override
     public int start(int wanted) throws IOException {
-        if (!service.isAvailable()) {
+        if (!service.isAvailable() || service.solverModeChanged()) {
             service.initialize(msg -> {
                 logger.info("[setup] {}", msg);
                 if (status != null) {
@@ -105,6 +105,11 @@ public final class PoolEngine implements UnmixImageJob.Engine {
         } finally {
             ApposeArrays.closeQuietly(sample, refs);
         }
+    }
+
+    @Override
+    public String gpuStatus() {
+        return service.getGpuStatus();
     }
 
     @Override

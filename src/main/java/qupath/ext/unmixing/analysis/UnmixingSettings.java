@@ -259,6 +259,24 @@ public record UnmixingSettings(
         return hasResidual() ? residual : "rms";
     }
 
+    /**
+     * Most components the optional GPU solver takes (its cost doubles with each one); above it LUMIC
+     * solves on the CPU. Same value as {@code GPU_MAX_COMPONENTS} in {@code init_unmixing.py}.
+     */
+    public static final int GPU_MAX_COMPONENTS = 10;
+
+    /** Largest GPU-vs-LUMIC difference accepted; {@code GPU_TOLERANCE} in {@code init_unmixing.py}. */
+    public static final double GPU_TOLERANCE = 1e-8;
+
+    /**
+     * @return the solver as the fingerprint records it: {@link #solverFor} alone, or with {@code
+     *     +gpu} when the GPU solver produced any tile (its output can differ from LUMIC's in the last
+     *     bits)
+     */
+    public static String solverLabel(int k, boolean gpu) {
+        return gpu ? solverFor(k) + "+gpu" : solverFor(k);
+    }
+
     /** @return the LUMIC solver for {@code k} components, as {@code init_unmixing.solver_for} picks it */
     public static String solverFor(int k) {
         return k <= 6 ? "auto" : "nnls";

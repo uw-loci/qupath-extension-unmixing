@@ -82,7 +82,7 @@ def run_tile_scope(
         "residual": residual,
         "nan_policy": nan_policy,
         "unmix_lock": threading.Lock(),
-        "solve_abundances": INIT_SCOPE["solve_abundances"],
+        "solve_abundances_checked": INIT_SCOPE["solve_abundances_checked"],
     }
     if cycle:
         task.scope = scope

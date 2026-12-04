@@ -19,16 +19,19 @@ Inputs (Appose injects them as Python variables):
 
 Outputs (task.outputs):
     stats : JSON string {"solved_pixels", "zero_pixels", "nan_pixels",
-            "bvls_fallback", "solver", "seconds", "sum_sq_res", "sum_sq_x"}
-    solver is the solver that ran (solve_abundances in init_unmixing.py), or
-    null when no pixel needed a fit.
+            "bvls_fallback", "solver", "gpu", "seconds", "sum_sq_res", "sum_sq_x"}
+    solver is the solver that ran (solve_abundances_checked in
+    init_unmixing.py), or null when no pixel needed a fit. gpu is null unless
+    the process has the GPU solver on; then {"checked", "max_rel_diff",
+    "fell_back", "note"}: pixels LUMIC solved too, their largest difference,
+    whether LUMIC's result replaced the GPU's, and why.
     sum_sq_res and sum_sq_x are over the fitted and all-zero pixels, so Java can
     report the region's relative residual ||X - A S|| / ||X||.
 
 All-zero pixels (and pixels Java zeroed outside the chosen annotations) get
 abundance 0 and residual 0 without a solve. Holds unmix_lock (init_unmixing.py)
-around the solve, solve_abundances() from init_unmixing.py, which never writes
-to stdout. Ends with gc.collect(), which frees the previous tile's arrays.
+around the solve, solve_abundances_checked() from init_unmixing.py, which never
+writes to stdout. Ends with gc.collect(), which frees the previous tile's arrays.
 """
 
 import gc
@@ -70,9 +73,10 @@ components = normalize_components(spectra, do_norm=do_norm)
 abundance = np.zeros((n, k), dtype=np.float64)
 bvls_fallback = 0
 solver = None
+gpu_check = None
 if solve.any():
     with unmix_lock:
-        abundance[solve], bvls_fallback, solver = solve_abundances(
+        abundance[solve], bvls_fallback, solver, gpu_check = solve_abundances_checked(
             pixels[solve], components
         )
 
@@ -107,6 +111,7 @@ task.outputs["stats"] = json.dumps(
         "nan_pixels": int((nonfinite | unresolved).sum()),
         "bvls_fallback": int(bvls_fallback),
         "solver": solver,
+        "gpu": gpu_check,
         "seconds": time.time() - t0,
         "sum_sq_res": sum_sq_res,
         "sum_sq_x": sum_sq_x,
