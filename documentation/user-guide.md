@@ -1052,22 +1052,18 @@ the Mosaic-PICASSO workflow uses.
   an idealized ZEISS LSM 980 32-channel set whose box-shaped bands are not a measured transmission
   curve. No DAPI or Alexa dyes offline: download them from FPbase once, add your own CSV, or
   measure references on your sample.
-- **Speed above six components.** Measured on a synthetic 4096 x 4096 x 32-channel 16-bit
-  OME-TIFF without a pyramid, Linux, 16 cores, L1. Whole run, including starting Python, the data
-  check and writing; measured before 0.1.0's faster saturation sample, which now saves about 12 s
-  of each total on this file:
+- **Speed.** Measured on Linux (16 threads, 4 Python processes, L1), whole run including starting
+  Python, the data check and writing the pyramid, which is written while the tiles are unmixed:
 
-  | Components | 1 Python process | 4 Python processes |
+  | Image | Components | Whole run |
   |---|---|---|
-  | 4 | 77 s | 49 s |
-  | 8 | 636 s | 235 s |
+  | 5,604 x 4,200 pixels, 32 channels (real spectra mixed into a synthetic field) | 8 | 116 s |
+  | Whole-slide scan, 24,960 x 34,560 pixels, 5 channels | 4 | 14 min, with the computer busy with other heavy work; about 9 min on a quieter run of the same steps |
 
-  The unmixing pass (reading tiles and unmixing them) took 3.0 µs per pixel at 4 components and
-  34.5 µs at 8 with one process. Scaled to a 10,000 x 10,000 plane, that pass alone is about 5
-  minutes (4 components) and about 58 minutes (8 components) with one process; estimates, not
-  measurements. Writing the pyramid comes on top and grows with the image: on a real whole-slide
-  scan (24,960 x 34,560 pixels, 5 channels, 4 components) it took 14 of the run's 24 minutes.
-  Real images and other computers differ.
+  Above six components each pixel is fit on its own: about 10 µs per pixel per process at 8
+  components and 32 channels, against about 1 µs at 4 components and 5 channels. Scaled to a
+  10,000 x 10,000 plane with one process, the fitting alone is about 17 minutes at 8 components
+  and 2 minutes at 4; estimates, not measurements. Real images and other computers differ.
 - **Candidate search** is capped at 8 dimensions and 200,000 sampled pixels.
 - **Mean abundances as measurements** reads each annotation in one piece (limit 1 GiB of 32-bit
   values for its bounding box x channels).
