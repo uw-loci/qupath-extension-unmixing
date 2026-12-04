@@ -872,6 +872,13 @@ class UnmixImageJobTest {
     }
 
     @Test
+    void theWriterReadsWithTwoThreadsMoreThanThereAreProcesses() {
+        assertEquals(6, UnmixImageJob.writerThreads(4));
+        assertEquals(3, UnmixImageJob.writerThreads(1));
+        assertEquals(3, UnmixImageJob.writerThreads(0));
+    }
+
+    @Test
     void noMoreProcessesStartThanTheImageHasTiles() throws Exception {
         FakeEngine engine = new FakeEngine(refs.values());
 

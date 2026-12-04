@@ -590,12 +590,13 @@ public final class UnmixImageJob {
         double[] downsamples =
                 OutputPyramid.downsamples(computed.getWidth(), computed.getHeight(), UnmixingSettings.TILE_SIZE);
         log.event(
-                "%s: %d tiles of %d x %d, %d pyramid levels -> %s",
+                "%s: %d tiles of %d x %d, %d pyramid levels, %d writer threads -> %s",
                 t.name(),
                 computed.tileCount(),
                 UnmixingSettings.TILE_SIZE,
                 UnmixingSettings.TILE_SIZE,
                 downsamples.length,
+                writerThreads(workers),
                 finalFile);
         long t0 = System.nanoTime();
         restartOnCancel = true;
@@ -611,7 +612,7 @@ public final class UnmixImageJob {
                     .downsamples(downsamples)
                     .tileSize(UnmixingSettings.TILE_SIZE)
                     .channelsInterleaved()
-                    .parallelize(workers)
+                    .parallelize(writerThreads(workers))
                     .allZSlices()
                     .allTimePoints()
                     .losslessCompression()
@@ -1262,6 +1263,17 @@ public final class UnmixImageJob {
             }
         }
         return String.join(" ", why);
+    }
+
+    /**
+     * Threads the pyramid writer reads tiles with: two more than the Python processes, so a
+     * process does not sit idle while its thread reads the next tile or compresses the last.
+     *
+     * @param processes Python processes
+     * @return writer threads
+     */
+    static int writerThreads(int processes) {
+        return Math.max(1, processes) + 2;
     }
 
     private void checkCanceled() {
