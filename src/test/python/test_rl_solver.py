@@ -196,10 +196,14 @@ def test_a_pixels_result_does_not_depend_on_the_other_pixels(init):
     refs = smooth_references(5, 20, 7)
     rng = np.random.default_rng(7)
     pixels = rng.poisson(rng.uniform(0, 50, size=(5000, 5)) @ refs * 20).astype(float)
-    whole, it_whole = init["rl_solve_cpu"](pixels, refs, 1000, 1e-4)
+    whole, it_whole = init["rl_solve_cpu"](pixels, refs, 20000, 1e-3)
+    # Pixels stop at different iterations, none at the limit: the case where a
+    # shared stop would show.
+    assert it_whole.max() < 20000 and it_whole.min() < it_whole.max() / 2
     order = rng.permutation(5000)
     parts = [
-        init["rl_solve_cpu"](pixels[order[i::3]], refs, 1000, 1e-4) for i in range(3)
+        init["rl_solve_cpu"](pixels[order[i::3]], refs, 20000, 1e-3)
+        for i in range(3)
     ]
     for i, (x, it) in enumerate(parts):
         np.testing.assert_allclose(x, whole[order[i::3]], rtol=1e-12, atol=1e-12)

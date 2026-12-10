@@ -89,7 +89,9 @@ public final class Preflight {
     /** Above this many components the per-pixel nnls solver runs (init_unmixing.solve_abundances). */
     static final int FAST_SOLVER_MAX_COMPONENTS = 6;
     /** The measurement behind W8's Richardson-Lucy sentence (06p_rl.md, through the extension). */
-    static final String RL_W8_EVIDENCE = "PLACEHOLDER";
+    static final String RL_W8_EVIDENCE = "5-channel scan unmixed into 8 stains: the correlation of each stain with a "
+            + "reference unmixing changed by at most 0.03 between L1 and L2 normalization, against up to 0.37 with "
+            + "NNLS";
     /** I4 considers at most this many channels as possible filter channels. */
     static final int FILTER_MAX_CHANNELS = 8;
     /** Channels whose wavelengths are further apart than this (median gap) count as filters. */
