@@ -202,8 +202,7 @@ def test_a_pixels_result_does_not_depend_on_the_other_pixels(init):
     assert it_whole.max() < 20000 and it_whole.min() < it_whole.max() / 2
     order = rng.permutation(5000)
     parts = [
-        init["rl_solve_cpu"](pixels[order[i::3]], refs, 20000, 1e-3)
-        for i in range(3)
+        init["rl_solve_cpu"](pixels[order[i::3]], refs, 20000, 1e-3) for i in range(3)
     ]
     for i, (x, it) in enumerate(parts):
         np.testing.assert_allclose(x, whole[order[i::3]], rtol=1e-12, atol=1e-12)

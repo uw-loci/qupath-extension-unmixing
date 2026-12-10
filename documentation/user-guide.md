@@ -1474,13 +1474,37 @@ Its residual is larger than the least-squares residual (0.0019 against 0.0014 he
 squares is the fit with the smallest residual by definition; do not compare residuals between the
 two solvers.
 
-**Speed.** SPEED_TABLE_PLACEHOLDER
+**Speed.** Each pixel needs tens to hundreds of steps, so on the processor the Poisson solver is
+as fast as least squares with few channels and much slower with many; on an NVIDIA card (the
+[GPU solver](#gpu-solver) setting, which runs it too) it is fast in every case. Solving one
+512 x 512 tile in one Python process (one processor core):
+
+| Image | Components, channels | Least squares | Poisson, processor | Poisson, card |
+|---|---|---|---|---|
+| 5-channel scan field | 8, 5 | 2.5 s | 1.5 s | 0.19 s |
+| Whole-slide scan | 4, 5 | 0.25 s | 1.9 s | 0.08 s |
+| 32-channel image | 8, 32 | 2.3 s | 23 s | 1.6 s |
+
+Whole runs, 4 Python processes, including reading and writing (measured on one shared Linux
+computer while other heavy work ran, load 11-22 on 16 threads; treat them as rough):
+
+| Image | Components, channels | Least squares, processor | Poisson, processor | Least squares, card | Poisson, card |
+|---|---|---|---|---|---|
+| 5-channel scan field, 5604 x 4200 pixels | 8, 5 | 204 s | 228 s | not run | 113 s |
+| 32-channel image, 5604 x 4200 pixels | 8, 32 | 169 s | 1015 s | 98 s | 158 s |
+| Whole-slide scan, 24,960 x 34,560 pixels | 4, 5 | 841 s | 2242 s | 522 s | 484 s |
+
+On the card the Poisson solver gave the same image as the processor (32-channel image: all 212
+million values identical) and checked 4e-16 or closer on every tile. With a lambda stack and
+bright signal it brings no gain: on the 32-channel image (8 components, simulated photon noise up
+to about 2000 counts per channel) both solvers recovered the known abundances equally well (mean
+Pearson r 0.9946 Poisson, 0.9948 least squares).
 
 **Records.** `run.txt` has the line "Richardson-Lucy: ..." with the method, citation and stopping
 rule, the solver line names "Richardson-Lucy (Poisson maximum likelihood, the extension's own
 implementation of Kumar et al. 2025, numpy float64)" (or "CuPy float64 on the GPU"), and each image
 has a line "Richardson-Lucy on N pixels: ..." with the step counts and the values set to 0.
-`run.json` holds the same under `settings.richardsonLucy` and each image's `richardsonLucy`. The
+`run.json` holds the same under `settings.richardson_lucy` and each image's `richardson_lucy`. The
 fingerprint records `solver=rl(iterations=1000,tolerance=0.0001)`, so a Poisson output never
 updates a least-squares one, and a change of the stopping rule gives a new image. The new image's
 "Unmixed with" metadata starts with "Richardson-Lucy". On the graphics card, the processor solves

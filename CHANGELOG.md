@@ -98,7 +98,9 @@ NVIDIA cards, Linux and Windows; off by default.
   unmixing on 7 of 8 stains (mean r 0.85-0.86 against 0.66-0.84 for least squares) and depended
   far less on the normalization.
 - Runs on the graphics card with the GPU solver on, checked against the processor on every tile.
-  Used for unmixing to an image, Measurements, Preview and the re-mix score.
+  Used for unmixing to an image, Measurements, Preview and the re-mix score. On the processor it
+  is about as fast as least squares with 5 channels and 10 times slower with 32 (1.5 s against
+  2.5 s, 23 s against 2.3 s per tile); on the card 0.1-1.6 s per tile.
 - Run records, the fingerprint (`solver=rl(iterations=...,tolerance=...)`), the data check (I5,
   and W8's text) and the image metadata say when it ran.
 

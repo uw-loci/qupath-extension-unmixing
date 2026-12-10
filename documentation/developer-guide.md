@@ -149,7 +149,7 @@ was taken from it, and nothing may be. Everything is in `init_unmixing.py`:
   it uses no cuBLAS (the GPU environment ships `cupy-core` without it). `solve_rl` checks 256 pixels
   of every GPU call against the CPU (limit max(1e-8, tolerance)) and falls back per tile.
 - Counts go back as the tile's `rl` entry and add up in `TileUnmixer.RlCounts`; the run record has
-  `settings.richardsonLucy` and each image's `richardsonLucy`. NNLS option maps leave the solver
+  `settings.richardsonLucy` and each image's `richardsonLucy` (`richardson_lucy` in `run.json`). NNLS option maps leave the solver
   keys out (`UnmixingSettings.toOptions`), so NNLS fingerprints and generated scripts are unchanged.
 
 Tests: `test_rl_solver.py` (hand-computed steps, NNLS agreement on noise-free data, non-negativity,
