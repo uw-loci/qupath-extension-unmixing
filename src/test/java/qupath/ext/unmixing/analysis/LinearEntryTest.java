@@ -19,6 +19,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.awt.image.BufferedImage;
 import java.io.InputStream;
+import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -32,6 +33,7 @@ import qupath.ext.unmixing.spectra.ReferenceSet;
 import qupath.lib.images.ImageData;
 import qupath.lib.images.servers.ImageServer;
 import qupath.lib.images.servers.ImageServers;
+import qupath.lib.images.servers.TransformingImageServer;
 import qupath.lib.images.writers.ome.OMEPyramidWriter;
 import qupath.lib.objects.PathObject;
 import qupath.lib.objects.PathObjects;
@@ -145,7 +147,8 @@ class LinearEntryTest {
                 .findFirst()
                 .orElseThrow();
         ImageData<BufferedImage> data = reopened.readImageData();
-        try (ImageServer<BufferedImage> lin = data.getServer()) {
+        ImageServer<BufferedImage> lin = data.getServer();
+        try {
             assertEquals("EGFP (linear)", lin.getChannel(0).getName());
             assertEquals(1, data.getHierarchy().getAnnotationObjects().size(), "annotations copied");
             ImageServer<BufferedImage> src = imageData.getServer();
@@ -164,6 +167,27 @@ class LinearEntryTest {
                             1e-4 * Math.max(1, Math.abs(want[k])));
                 }
             }
+        } finally {
+            closeWithWrapped(lin);
+        }
+    }
+
+    /**
+     * Closes a server and every server it wraps. A transformed server's close does not close the
+     * server it wraps, and an open file cannot be deleted on Windows.
+     *
+     * @param server the outermost server
+     */
+    static void closeWithWrapped(ImageServer<?> server) throws Exception {
+        ImageServer<?> s = server;
+        while (s != null) {
+            s.close();
+            if (!(s instanceof TransformingImageServer<?>)) {
+                break;
+            }
+            Method m = TransformingImageServer.class.getDeclaredMethod("getWrappedServer");
+            m.setAccessible(true);
+            s = (ImageServer<?>) m.invoke(s);
         }
     }
 
