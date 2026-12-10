@@ -129,6 +129,38 @@ against LUMIC when CuPy and a card are present, `UNMIXING_REQUIRE_GPU=1` to fail
 </details>
 
 <details>
+<summary><strong>The optional Poisson solver (Richardson-Lucy)</strong></summary>
+
+Our own implementation of the update in Kumar et al., Nature Photonics 19:1146-1156 (2025),
+doi:10.1038/s41566-025-01745-7. The authors' repository (`jdmanton/rlsu`) has no license; nothing
+was taken from it, and nothing may be. Everything is in `init_unmixing.py`:
+
+- `solver_options(scope)` reads the task inputs `solver_method` (`nnls` | `rl`), `rl_iterations`,
+  `rl_tolerance`, with defaults (`RL_DEFAULT_ITERATIONS` 1000, `RL_DEFAULT_TOLERANCE` 1e-4, the same
+  values as `UnmixingSettings`). Java sends them from `PoolTileUnmixer.solverInputs(settings)` to
+  `unmix_tile.py`, `remix_score.py` and `unmix_region.py`; all three call `solve_for_run` (or
+  `solve_rl`), so the re-mix score uses the run's solver.
+- `rl_prepare_input(pixels)` is where values below 0 are set to 0 and counted. It expects pixels
+  with any per-channel offset already subtracted; when offset subtraction lands, it must happen
+  before this call (in Java before the arrays are built, or in Python right before it).
+- `rl_solve_cpu`: numpy float64 in blocks of about 32768 values (5x faster at 32 channels than whole
+  tiles); each pixel stops on its own (L1 change <= tolerance x L1 sum, or the limit), so results do
+  not depend on tiling. `rl_solve_gpu`: a CUDA kernel, one thread per pixel, the same arithmetic;
+  it uses no cuBLAS (the GPU environment ships `cupy-core` without it). `solve_rl` checks 256 pixels
+  of every GPU call against the CPU (limit max(1e-8, tolerance)) and falls back per tile.
+- Counts go back as the tile's `rl` entry and add up in `TileUnmixer.RlCounts`; the run record has
+  `settings.richardsonLucy` and each image's `richardsonLucy`. NNLS option maps leave the solver
+  keys out (`UnmixingSettings.toOptions`), so NNLS fingerprints and generated scripts are unchanged.
+
+Tests: `test_rl_solver.py` (hand-computed steps, NNLS agreement on noise-free data, non-negativity,
+per-pixel independence, GPU dispatch with a stand-in and the kernel against the CPU), and the
+contract fixture `src/test/resources/qupath/ext/unmixing/rl_tile_contract.json`, which the pytest
+reproduces from the real `unmix_tile.py` and `PoolTileUnmixerTest` parses; regenerate both together
+if the stats change. Measurements: the team's report `06p_rl.md`.
+
+</details>
+
+<details>
 <summary><strong>Releasing</strong></summary>
 
 Releases go to the `qupath-catalog-mikenelson` extension catalog. Publishing a GitHub release

@@ -1136,7 +1136,8 @@ public final class UnmixImageJob {
         m.put(
                 UnmixedEntry.KEY_UNMIXED_WITH,
                 settings.richardsonLucy()
-                        ? "Richardson-Lucy (the extension's own implementation of " + RL_CITATION + "; "
+                        ? "Richardson-Lucy (the extension's own implementation of " + LumicCredits.RL_SHORT_CITATION
+                                + "; "
                                 + settings.rlStopText() + (gpu ? "; on the GPU, checked against the CPU" : "")
                                 + "), references normalized by LUMIC " + record.software.lumic + ", doi:"
                                 + LumicCredits.DOI_URL.replace("https://doi.org/", "")
@@ -1181,10 +1182,6 @@ public final class UnmixImageJob {
                 extensionVersion());
     }
 
-    /** Short citation of the Richardson-Lucy spectral unmixing method (checked at Crossref). */
-    public static final String RL_CITATION =
-            "Kumar et al., Nature Photonics 19:1146-1156 (2025), doi:10.1038/s41566-025-01745-7";
-
     /** @return true when the GPU produced any tile, with either solver */
     private static boolean gpuProduced(TileUnmixer.TileStats stats) {
         return stats.gpu().gpuTiles() > 0 || stats.rl().gpuTiles() > 0;
@@ -1197,7 +1194,7 @@ public final class UnmixImageJob {
         }
         RunRecord.RichardsonLucy r = new RunRecord.RichardsonLucy();
         r.method = "Poisson maximum likelihood by the Richardson-Lucy multiplicative update, per pixel, from all "
-                + "ones; the extension's own implementation of " + RL_CITATION;
+                + "ones; the extension's own implementation of " + LumicCredits.RL_SHORT_CITATION;
         r.maxIterations = settings.rlIterations();
         r.tolerance = settings.rlTolerance();
         r.stopRule = settings.rlStopText();

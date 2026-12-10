@@ -10,6 +10,7 @@
 package qupath.ext.unmixing.run;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -70,6 +71,8 @@ class RunRecordTest {
                 text.contains("Richardson-Lucy: Poisson maximum likelihood (test); at most 1000 iterations per pixel"),
                 text);
         assertTrue(text.contains("    Richardson-Lucy on 12 pixels: (test)"), text);
+        assertTrue(text.contains("Abundances by the Poisson solver (Richardson-Lucy"), text);
+        assertFalse(sample().toText().contains("Poisson solver"));
         RunRecord back = RunRecord.fromJson(r.toJson());
         assertEquals(1000, back.settings.richardsonLucy.maxIterations);
         assertEquals(12, back.images.get(0).richardsonLucy.pixels);

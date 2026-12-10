@@ -133,7 +133,8 @@ public final class UnmixImagesDialog {
     private final Spinner<Integer> rlIterationsSpinner =
             new Spinner<>(1, UnmixingSettings.RL_MAX_ITERATIONS, UnmixingSettings.RL_DEFAULT_ITERATIONS);
     private final TextField rlToleranceField = new TextField();
-    private final Label rlStopLabel = new Label("Richardson-Lucy stop:");
+    private final Label rlIterationsLabel = new Label("Richardson-Lucy iterations (most):");
+    private final Label rlToleranceLabel = new Label("Richardson-Lucy tolerance:");
     private final VBox checkRows = new VBox(3);
     private final CheckBox acknowledge = new CheckBox();
     private final Label runOff = new Label();
@@ -242,7 +243,8 @@ public final class UnmixImagesDialog {
             boolean rl = UnmixingSettings.SOLVER_RL.equals(solverKey());
             rlIterationsSpinner.setDisable(!rl);
             rlToleranceField.setDisable(!rl);
-            rlStopLabel.setDisable(!rl);
+            rlIterationsLabel.setDisable(!rl);
+            rlToleranceLabel.setDisable(!rl);
             scheduleCheck();
             validate();
         });
@@ -337,11 +339,13 @@ public final class UnmixImagesDialog {
         GridPane adv = grid();
         adv.addRow(0, labelFor("Python processes:", workersSpinner), new HBox(8, workersSpinner, workersNote));
         adv.addRow(1, labelFor("Pixels that cannot be fit:", unfitCombo), unfitCombo);
-        rlStopLabel.setLabelFor(rlIterationsSpinner);
-        rlStopLabel.setMinWidth(Region.USE_PREF_SIZE);
-        Label rlIterationsText = new Label("iterations at most; stop at a change below");
-        rlIterationsText.setMinWidth(Region.USE_PREF_SIZE);
-        adv.addRow(2, rlStopLabel, new HBox(8, rlIterationsSpinner, rlIterationsText, rlToleranceField));
+        rlIterationsLabel.setLabelFor(rlIterationsSpinner);
+        rlIterationsLabel.setMinWidth(Region.USE_PREF_SIZE);
+        rlToleranceLabel.setLabelFor(rlToleranceField);
+        rlToleranceLabel.setMinWidth(Region.USE_PREF_SIZE);
+        rlToleranceField.setMaxWidth(Region.USE_PREF_SIZE);
+        adv.addRow(2, rlIterationsLabel, rlIterationsSpinner);
+        adv.addRow(3, rlToleranceLabel, rlToleranceField);
         TitledPane advanced = new TitledPane("Advanced", adv);
         advanced.setExpanded(false);
 

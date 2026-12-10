@@ -38,13 +38,23 @@ public final class LumicCredits {
     public static final String FPBASE_CITATION = "Lambert TJ. FPbase: a community-editable fluorescent protein "
             + "database. Nature Methods 16, 277-278 (2019). doi:10.1038/s41592-019-0352-8";
 
+    /** The Poisson solver's method (Richardson-Lucy spectral unmixing), checked at Crossref. */
+    public static final String RL_CITATION = "Kumar A, et al. Multispectral live-cell imaging with uncompromised "
+            + "spatiotemporal resolution. Nature Photonics 19, 1146-1156 (2025). doi:10.1038/s41566-025-01745-7";
+
+    /** The same, short, for records and image metadata. */
+    public static final String RL_SHORT_CITATION =
+            "Kumar et al., Nature Photonics 19:1146-1156 (2025), doi:10.1038/s41566-025-01745-7";
+
     /** Plain text for the About dialog. */
     public static final String ABOUT_TEXT = "This extension runs LUMIC (Linear Unmixing for Microscopy) "
             + LUMIC_VERSION + " inside QuPath. LUMIC does all of the unmixing; this extension moves pixels "
             + "and reference spectra between QuPath and LUMIC, measures annotation spectra, checks the data "
-            + "before a run, computes the residual channel, and records each run. The one exception is the "
-            + "optional GPU solver (off by default): the extension's own port of LUMIC's method to NVIDIA "
-            + "graphics cards, checked against LUMIC on every tile.\n\n"
+            + "before a run, computes the residual channel, and records each run. Two optional solvers are "
+            + "the exceptions, both off by default: the GPU solver, the extension's own port of LUMIC's method "
+            + "to NVIDIA graphics cards, checked against LUMIC on every tile; and the Poisson solver "
+            + "(Richardson-Lucy), the extension's own implementation of the method of " + RL_CITATION
+            + ".\n\n"
             + "LUMIC was developed at the Centre for Cellular Imaging (CCI), University of Gothenburg, "
             + "by Rafael Camacho, Ketan Gupta, Raffaele Vitale and contributors (Noemi Bosio, "
             + "Julia Fernandez-Rodriguez, Simon Leclerc). It is released under the MIT license.\n\n"

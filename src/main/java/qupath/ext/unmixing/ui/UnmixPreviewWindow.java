@@ -73,6 +73,7 @@ public final class UnmixPreviewWindow {
     private final QuPathGUI qupath;
     private final Stage stage = new Stage();
     private final Label header = new Label();
+    private final Label credit = new Label();
     private final Label status = new Label();
     private final ProgressBar progress = new ProgressBar(0);
     private final FlowPane panels = new FlowPane(10, 10);
@@ -208,7 +209,7 @@ public final class UnmixPreviewWindow {
         VBox center = new VBox(8, header, new HBox(8, status, progress), scroll, contrastRow(), pointer, summary);
         center.setPadding(new Insets(10));
 
-        Label credit = new Label("Computed by LUMIC " + LumicCredits.LUMIC_VERSION + ".");
+        credit.setText("Computed by LUMIC " + LumicCredits.LUMIC_VERSION + ".");
         credit.setStyle("-fx-font-size: 90%;");
         again.setTooltip(new Tooltip("Preview the selected annotation, or the visible part of the viewer, again."));
         again.setOnAction(e -> {
@@ -331,6 +332,7 @@ public final class UnmixPreviewWindow {
         result = r;
         ranges = rs;
         header.setText(r.header());
+        credit.setText(r.credit());
         status.setText("");
         var s = r.stats();
         summary.setText(String.format(

@@ -774,6 +774,13 @@ public final class RunRecord {
                         n.cacheDir == null ? "" : ", cached in " + n.cacheDir);
             }
         }
+        if (settings != null && settings.richardsonLucy != null) {
+            sb.append("\nAbundances by the Poisson solver (Richardson-Lucy, the method of "
+                    + qupath.ext.unmixing.LumicCredits.RL_SHORT_CITATION
+                    + "); references read and normalized by LUMIC (Linear Unmixing for Microscopy), Centre for "
+                    + "Cellular Imaging, University of Gothenburg.\n");
+            return sb.toString();
+        }
         sb.append("\nUnmixing by LUMIC (Linear Unmixing for Microscopy), Centre for Cellular Imaging, "
                 + "University of Gothenburg.\n");
         return sb.toString();
