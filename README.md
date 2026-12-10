@@ -110,7 +110,7 @@ that does not depend on the microscope maker's software.
   run agreed with inForm at r 0.98-1.00 for the seven stains; with rescaling turned off, CD8 was
   98.7 % zeros (r -0.02) and only a higher relative residual (0.20 against 0.08) showed it.
 - **A detector offset is subtracted only when you give it** (per channel, or measured on
-  background annotations, in scripts); otherwise it adds to every abundance.
+  background annotations, in the Unmix images dialog or a script); otherwise it adds to every abundance.
 - **Images that are already unmixed** are refused (rule E7): PerkinElmer inForm component files and
   this extension's own outputs. A floating-point image without channel wavelengths gets a warning
   (W7). An unmixed export saved as 8- or 16-bit without such a flag is not recognized, so check

@@ -33,6 +33,15 @@ public final class RefFixtures {
      * exposures_ms} = {@code perComponent[j]} repeated for every channel (null leaves a row without).
      */
     public static Path egfpMcherry(Path target, Double... perComponent) throws IOException {
+        return write(target, false, perComponent);
+    }
+
+    /** As {@link #egfpMcherry}, with every row's source "annotation" (measured, so not exposure-free). */
+    public static Path measured(Path target, Double... perComponent) throws IOException {
+        return write(target, true, perComponent);
+    }
+
+    private static Path write(Path target, boolean measured, Double... perComponent) throws IOException {
         String text;
         try (InputStream in = RefFixtures.class.getResourceAsStream(FIXTURE)) {
             text = new String(in.readAllBytes(), StandardCharsets.UTF_8);
@@ -44,6 +53,11 @@ public final class RefFixtures {
                 .getAsJsonArray()
                 .size();
         JsonArray comps = root.getAsJsonArray("components");
+        if (measured) {
+            for (JsonElement comp : comps) {
+                comp.getAsJsonObject().getAsJsonObject("provenance").addProperty("source", "annotation");
+            }
+        }
         for (int j = 0; j < perComponent.length && j < comps.size(); j++) {
             if (perComponent[j] == null) {
                 continue;

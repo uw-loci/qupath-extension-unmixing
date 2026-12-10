@@ -41,7 +41,7 @@ import qupath.ext.unmixing.spectra.ReferenceSet;
  *       (perhaps unmixed by another program), W8 more components than channels (lists every
  *       component's cone distance, see {@link Identifiability}), W9 a component matches or is
  *       close to a nonnegative mix of the others (cone distance below 0.25; below 0.02 the pixel
- *       values alone cannot tell them apart), W10 the references are rescaled to the image's
+ *       values alone cannot tell them apart), I10 (a note) the references are rescaled to the image's
  *       exposures, W11 exposures unknown on one side while the channels used separate exposures
  *       (see {@link ExposureCheck}; only when the options carry the images' exposures).
  *   <li>Note: I1 wavelengths unknown, I2 several planes, I3 more than six components, I4 at most
@@ -59,14 +59,14 @@ public final class Preflight {
     public record Options(String planes, long freeBytes, UnmixingPaths paths, Map<String, ImageExposures> exposures) {
 
         /**
-         * @param exposures each image's exposures by image name, for W10 and W11; an image not in
+         * @param exposures each image's exposures by image name, for I10 and W11; an image not in
          *     the map gets no exposure rows
          */
         public Options {
             exposures = exposures == null ? Map.of() : Map.copyOf(exposures);
         }
 
-        /** Options without exposures (no W10 or W11 rows). */
+        /** Options without exposures (no I10 or W11 rows). */
         public Options(String planes, long freeBytes, UnmixingPaths paths) {
             this(planes, freeBytes, paths, Map.of());
         }

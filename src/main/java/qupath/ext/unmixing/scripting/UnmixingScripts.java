@@ -532,9 +532,8 @@ public final class UnmixingScripts {
     /**
      * Saves a copy of a reference set that records the exposures its components were measured at,
      * so runs can rescale them to each image's exposures. Use it for sets built before exposures
-     * were recorded, or from images whose files do not record them; for emission curves from a
-     * library (exposure-free shapes), give the same value for every channel (for example 1), so the
-     * references follow each image's per-channel exposures.
+     * were recorded, or from images whose files do not record them. Fluorophore curves need none:
+     * they are exposure-free and follow each image's per-channel exposures.
      *
      * <pre>{@code
      * UnmixingScripts.setReferenceExposures(getProject(), 'controls', ['CD8': cd8Ms, 'DAPI': dapiMs],

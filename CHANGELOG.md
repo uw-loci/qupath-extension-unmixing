@@ -47,7 +47,7 @@ Extensions > Spectral Unmixing > Unmix images...
 - L1 normalization by default (None and L2 available); region: whole image, selected
   annotations, or annotations of a class; current plane or every plane; several Python processes
   side by side.
-- A live data check (Refused / Warning / Note, rules E1-E7, W1-W11, I1-I4): refused images are
+- A live data check (Refused / Warning / Note, rules E1-E7, W1-W9, W11, I1-I4, I10): refused images are
   skipped with the reason, warnings need an acknowledgment, already-unmixed images (inForm
   component files, this extension's outputs) are refused, and saturation is checked on up to
   about 4 million full-resolution pixels.
@@ -59,9 +59,13 @@ Extensions > Spectral Unmixing > Unmix images...
   Bio-Formats does not pass on) or OME plane exposure times, or from the project entry's metadata
   (`UnmixingScripts.setImageExposures`); references built from annotations record the exposures of
   the image they were measured on. When both sides are known and differ, the references are
-  rescaled channel by channel to the image's exposures before the fit (W10, with the factors);
+  rescaled channel by channel to the image's exposures before the fit (note I10, with the factors);
+  fluorophore curves are exposure-free and follow the image's per-channel exposures;
   when one side is unknown while the channels used different exposures, W11 warns. Equal or
   unknown exposures change nothing. Script option `exposures` (`file`, `ignore`, or ms per channel).
+- Unmix images dialog: **Subtract offset** (none, median of background annotations of a class,
+  or typed per channel) and an **Exposures** line for the image and the set, with **Enter image
+  exposures...** for files that record none.
 - Offset: script options `offset` (per channel) or `offsetClass` (the median of each channel over
   each image's background annotations of that class), subtracted before the fit; the same options
   on `referencesFromAnnotations`/`referencesFromImages` remove it from measured references. Both

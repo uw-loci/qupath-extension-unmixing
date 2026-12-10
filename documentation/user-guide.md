@@ -354,7 +354,7 @@ image, and each component names the image it was measured on. In a script,
 makes one component per image, named after it. The slides must be scanned with the same channels
 and gain as the sample. Exposures may differ: each component records the exposures of its slide
 when the file has them (Vectra `.im3`, OME exposure times) or when you entered them, and a run
-rescales the references to each sample image's exposures (data check W10); see
+rescales the references to each sample image's exposures (data-check note I10); see
 [Exposures and offset](#exposures-offset).
 
 </details>
@@ -474,6 +474,19 @@ brackets (see [Scripting](#scripting)).
    means; see [Concepts](#concepts). With more components than channels it also changes which
    component gets the light: run **Preview...** with each normalization and keep the one with the
    highest mean re-mix score ([why](#identifiability)). (`normalization`)
+
+   **Subtract offset:** **None** (the default), **Median of background annotations of class**
+   (pick the class of annotations you drew on background; the list also holds the classes of the
+   open image's annotations; measured on each image when it runs), or **Typed per channel** (one
+   value per channel, separated by commas). Run stays off, with the reason, until the class is
+   chosen and the open image has such an annotation, or until there is one number per channel.
+   (`offsetClass`, `offset`)
+
+   **Exposures:** a read-only line saying what was found for the open image (for example "2.977-15.68
+   ms per channel (from the .im3 file)") and for the reference set ("recorded for all 8
+   components", "2 exposure-free curves", "none for mCherry"). When the file does not record them,
+   **Enter image exposures...** saves the image's exposure per channel with its project entry
+   (empty removes them); runs and scripts use them. See [Exposures and offset](#exposures-offset).
 4. **Unmix:** **Current image**.
 5. **Region:** **Whole image**, or **Inside selected annotations** (the bounding box of the
    selected area annotations; pixels outside every annotation are written as 0). Unmixing only the
@@ -779,12 +792,12 @@ records can be searched.
 | W7 | Warning | Floating-point pixels and no channel wavelengths. This is what most exported unmixing results look like; unmix the raw detector channels instead. |
 | W8 | Warning (every image) | More components than channels. Many sets of abundances can then fit a pixel equally well, so the answer is not unique in general; nonnegative abundances still separate a component that no mix of the others reproduces. Lists each component's distance from the nearest nonnegative mix of the other references (0 = reproduced exactly, 1 = nothing in common; see *Can these references be told apart?* below). Also says that the normalization changes which component gets the light, not only the scale. |
 | W9 | Warning (every image) | A component is close to a nonnegative mix of the other references (distance below 0.25), with any number of components; the line names the mix. Below 0.02 the pixel values alone cannot tell that component's light from the mix: the solver still gives an answer, preferring the fewest components, which is right where those stains do not overlap and wrong where they do. The component's entry in the run record is flagged. To measure it, record more channels (a lambda stack) or image that stain on its own slide. |
-| W10 | Warning | The references were measured at other exposures than this image; each is rescaled, channel by channel, to the image's exposures before the fit. Gives the range of factors (image / reference exposure) per component. Rescaling assumes counts proportional to exposure once the offset is removed. |
 | W11 | Warning | The image's channels were acquired at different exposures but some references have no recorded exposures, or the references were measured at separate exposures but the image's are unknown. Nothing can be rescaled, so unless the exposures happen to match, the unmixed values are wrong. "Record the references' exposures (`UnmixingScripts.setReferenceExposures`)" or "Enter the image's exposures". |
 | I1 | Note | Wavelengths unknown for the image or the set; only the channel count was checked. |
 | I2 | Note | The image has z-slices or time points; says whether only the current plane or every plane is unmixed. |
 | I3 | Note | More than six components: they are fit pixel by pixel (LUMIC's nnls method), several times slower than up to six. More Python processes help, and so does the optional [GPU solver](#gpu-solver) (NVIDIA cards). |
 | I4 | Note | At most eight integer channels with no wavelengths, or with wavelengths more than 20 nm apart (median gap). If these are filter channels rather than a lambda stack, unmixing corrects crosstalk between them. Every dye on the slide, autofluorescence included, needs a reference, and with more components than channels the result depends on how different their signatures are (W8). Measure references on single-stain control slides scanned with the same filters; emission curves need detector bands. |
+| I10 | Note | The references were measured at other exposures than this image, or are exposure-free curves; each is rescaled, channel by channel, to the image's exposures before the fit. Gives the range of factors (image / reference exposure) per component and names the exposure-free ones. Rescaling assumes counts proportional to exposure once the offset is removed. A note, not a warning: it needs no acknowledgment and `failOnWarnings` does not skip the image. |
 
 W3, W4 and W5 compare an image with the other images of the same run (only those with the
 reference set's channel count), so the same image can get them in one run and not in another.
@@ -869,7 +882,7 @@ image that will be updated or added to.
   recorded exposures**. QuPath does not see gain, laser power or pinhole, so the check cannot
   compare them. Exposures it can use: when the references and the image both record theirs, each
   reference is rescaled to the image's exposures before the fit, and the data check says so
-  (W10); when only one side records them while the channels used different exposures, the check
+  (note I10); when only one side records them while the channels used different exposures, the check
   warns (W11). See [Exposures and offset](#exposures-offset).
 - **No saturated pixels** where it matters. LUMIC does not check for saturation; the data check
   warns on a sample.
@@ -889,13 +902,15 @@ image's `inputs` entry) and the run log.
   Nuance `.im3` file (Bio-Formats does not pass them on, so the extension reads them itself), or
   the OME plane exposure times of a file Bio-Formats reads. Otherwise they are unknown. For a
   reference built from annotations: the exposures of the image it was measured on, the same way,
-  stored with that component in the set. Sets saved before this, curves and found spectra have
-  none; record them with `UnmixingScripts.setReferenceExposures`. For curves (shapes without an
-  exposure), give one value for every channel, for example 1, so they follow each image's
-  per-channel exposures.
+  stored with that component in the set. Fluorophore curves are **exposure-free** (signal per unit
+  time): the set marks them so (`exposure_free`), and curves in sets saved before that are
+  recognized by their source; nothing to enter. Older annotation sets and found spectra have no
+  exposures; record them with `UnmixingScripts.setReferenceExposures`.
 - *What a run does with them.* Each reference is multiplied, channel by channel, by image exposure
-  / reference exposure, so the output stays in the image's counts. This needs every component's
-  exposures and the image's; otherwise nothing is rescaled. Equal exposures change nothing (the
+  / reference exposure, so the output stays in the image's counts; an exposure-free curve is
+  multiplied by image exposure / the image's longest exposure (a curve has no absolute unit, so
+  only the ratios between channels matter). This needs the image's exposures and, for every
+  component that is not exposure-free, its own; otherwise nothing is rescaled. Equal exposures change nothing (the
   numbers and the fingerprint are the same as without exposures). Rescaling assumes counts
   proportional to exposure once the offset is removed, so give the offset too when there is one.
   `exposures: 'ignore'` turns rescaling off.
@@ -907,9 +922,9 @@ image's `inputs` entry) and the run log.
   `referencesFromImages` and the measured references have the offset removed too (the background
   annotations are then not measured as components); each component records the offset it had
   removed.
-- *In the dialog:* exposures recorded in the files and in the reference set are read and applied
-  without a setting, and the data check shows W10 or W11. The offset and typed exposures are script
-  options in this version.
+- *In the dialog:* **Subtract offset** sets the offset, the **Exposures** line shows what was found
+  for the image and the set, and **Enter image exposures...** records an image's exposures when its
+  file has none. Rescaling needs no setting; the data check shows I10 or W11.
 - **Z-stacks and time series:** the dialog offers the current plane or every plane; scripts unmix
   every plane unless `planes: 'current'` is set.
 - **File formats:** anything QuPath opens. A CZI file is read by QuPath (through Bio-Formats), not
@@ -1682,7 +1697,7 @@ ID>" when you select one of this extension's outputs.
   mixture in the result (task 1, *Multiplexed tissue*).
 
 **A stain comes out empty, or follows another stain, with references from control slides.** Check
-the data check for W10 and W11. With W10 the references were rescaled to the image's exposures;
+the data check for I10 and W11. With I10 the references were rescaled to the image's exposures;
 with W11, or with neither when the slides were scanned at other exposures than the sample, they
 were not, and the unmixed values are wrong: record the missing exposures
 ([Exposures and offset](#exposures-offset)). On a Vectra core, references used at the library

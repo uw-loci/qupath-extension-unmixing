@@ -40,12 +40,12 @@ class ExposureCheckTest {
     }
 
     @Test
-    void referencesAtOtherExposuresAreRescaledWithAWarningThatSaysByHowMuch() throws Exception {
+    void referencesAtOtherExposuresAreRescaledWithANoteThatSaysByHowMuch() throws Exception {
         ReferenceSet refs = ReferenceSet.read(RefFixtures.egfpMcherry(tmp.resolve("r.json"), 10.0, 20.0));
         List<PreflightReport.Row> rows = ExposureCheck.rows("core", all(40), refs);
         assertEquals(1, rows.size(), rows.toString());
-        assertEquals("W10", rows.get(0).code());
-        assertEquals(PreflightReport.Severity.WARNING, rows.get(0).severity());
+        assertEquals("I10", rows.get(0).code());
+        assertEquals(PreflightReport.Severity.INFO, rows.get(0).severity(), "a rescaling that was applied is a note");
         assertTrue(
                 rows.get(0).message().contains("EGFP x4, mCherry x2"),
                 rows.get(0).message());
@@ -63,7 +63,7 @@ class ExposureCheckTest {
 
     @Test
     void separateImageExposuresWithReferencesOfUnknownExposureWarn() throws Exception {
-        ReferenceSet partly = ReferenceSet.read(RefFixtures.egfpMcherry(tmp.resolve("p.json"), 10.0, null));
+        ReferenceSet partly = ReferenceSet.read(RefFixtures.measured(tmp.resolve("p.json"), 10.0, null));
         List<PreflightReport.Row> rows = ExposureCheck.rows("core", twoLevels(3.24, 15.7), partly);
         assertEquals(1, rows.size(), rows.toString());
         assertEquals("W11", rows.get(0).code());
@@ -82,5 +82,15 @@ class ExposureCheckTest {
         assertTrue(
                 rows.get(0).message().contains("this image's exposures are unknown: no file"),
                 rows.get(0).message());
+    }
+
+    @Test
+    void libraryCurvesAreExposureFreeAndFollowTheImagesExposures() throws Exception {
+        // The fixture's rows are LUMIC bundled curves without recorded exposures: exposure-free.
+        ReferenceSet curves = ReferenceSet.read(RefFixtures.egfpMcherry(tmp.resolve("c.json")));
+        List<PreflightReport.Row> rows = ExposureCheck.rows("core", twoLevels(3.24, 15.7), curves);
+        assertEquals(1, rows.size(), rows.toString());
+        assertEquals("I10", rows.get(0).code());
+        assertTrue(rows.get(0).message().contains("exposure-free"), rows.get(0).message());
     }
 }

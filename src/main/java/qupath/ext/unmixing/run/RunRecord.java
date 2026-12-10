@@ -364,6 +364,9 @@ public final class RunRecord {
         public double[] offset;
         /** Where {@link #offset} came from (entered, or measured on background annotations). */
         public String offsetSource;
+
+        /** Components treated as exposure-free (library curves), scaled by the image's exposures alone; null for none. */
+        public List<String> exposureFree;
     }
 
     /** A download from fpbase.org the run used. */

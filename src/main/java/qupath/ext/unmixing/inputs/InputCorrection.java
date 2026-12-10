@@ -48,7 +48,15 @@ public final class InputCorrection {
 
     /** No offset, no rescaling. */
     public static final InputCorrection NONE = new InputCorrection(
-            null, null, ImageExposures.unknown("not read"), null, null, "no exposures were compared", List.of(), null);
+            null,
+            null,
+            ImageExposures.unknown("not read"),
+            null,
+            null,
+            "no exposures were compared",
+            List.of(),
+            null,
+            List.of());
 
     private final double[] offset;
     private final String offsetSource;
@@ -58,6 +66,7 @@ public final class InputCorrection {
     private final String exposureNote;
     private final List<String> names;
     private final double[][] referenceExposures;
+    private final List<String> exposureFree;
 
     private InputCorrection(
             double[] offset,
@@ -67,7 +76,8 @@ public final class InputCorrection {
             double[][] references,
             String exposureNote,
             List<String> names,
-            double[][] referenceExposures) {
+            double[][] referenceExposures,
+            List<String> exposureFree) {
         this.offset = offset;
         this.offsetSource = offsetSource;
         this.imageExposures = imageExposures;
@@ -76,6 +86,7 @@ public final class InputCorrection {
         this.exposureNote = exposureNote;
         this.names = names;
         this.referenceExposures = referenceExposures;
+        this.exposureFree = exposureFree;
     }
 
     /**
@@ -96,6 +107,25 @@ public final class InputCorrection {
             ImageExposures image,
             double[] offset,
             String offsetSource) {
+        return of(rawReferences, referenceExposures, null, names, image, offset, offsetSource);
+    }
+
+    /**
+     * As {@link #of(double[][], double[][], List, ImageExposures, double[], String)}, with
+     * exposure-free components (library curves: signal per unit time, no absolute unit). Such a
+     * component counts as known and is multiplied by {@code image[c] / max(image)}, so it follows
+     * the image's per-channel exposures, and equal image exposures leave it unchanged.
+     *
+     * @param exposureFree one flag per component, or null for none
+     */
+    public static InputCorrection of(
+            double[][] rawReferences,
+            double[][] referenceExposures,
+            boolean[] exposureFree,
+            List<String> names,
+            ImageExposures image,
+            double[] offset,
+            String offsetSource) {
         int k = rawReferences.length;
         int c = rawReferences[0].length;
         if (offset != null && offset.length != c) {
@@ -108,8 +138,12 @@ public final class InputCorrection {
         double[][] factors = null;
         String note;
         List<String> unknownRefs = new ArrayList<>();
+        boolean[] free = exposureFree == null ? new boolean[k] : exposureFree.clone();
+        List<String> freeNames = new ArrayList<>();
         for (int j = 0; j < k; j++) {
-            if (refExp[j] == null || refExp[j].length != c) {
+            if (free[j]) {
+                freeNames.add(names.get(j));
+            } else if (refExp[j] == null || refExp[j].length != c) {
                 unknownRefs.add(names.get(j));
             }
         }
@@ -124,11 +158,12 @@ public final class InputCorrection {
             note = "not rescaled: the references for " + listed(unknownRefs) + " have no recorded exposures";
         } else {
             double[] e = img.ms();
+            double longest = Arrays.stream(e).max().orElse(1);
             double[][] f = new double[k][c];
             boolean allOne = true;
             for (int j = 0; j < k; j++) {
                 for (int ch = 0; ch < c; ch++) {
-                    f[j][ch] = e[ch] / refExp[j][ch];
+                    f[j][ch] = free[j] ? e[ch] / longest : e[ch] / refExp[j][ch];
                     allOne &= f[j][ch] == 1.0;
                 }
             }
@@ -138,6 +173,9 @@ public final class InputCorrection {
                 factors = f;
                 note = "references rescaled to this image's exposures (" + img.source() + ")";
             }
+        }
+        if (!freeNames.isEmpty()) {
+            note += "; exposure-free (library curves, scaled by the image's exposures alone): " + listed(freeNames);
         }
         double[][] refs = rawReferences;
         if (factors != null) {
@@ -149,7 +187,15 @@ public final class InputCorrection {
             }
         }
         return new InputCorrection(
-                off, off == null ? null : offsetSource, img, factors, refs, note, List.copyOf(names), copy(refExp));
+                off,
+                off == null ? null : offsetSource,
+                img,
+                factors,
+                refs,
+                note,
+                List.copyOf(names),
+                copy(refExp),
+                List.copyOf(freeNames));
     }
 
     /**
@@ -177,7 +223,14 @@ public final class InputCorrection {
         for (int i = 0; i < refs.nComponents(); i++) {
             names.add(refs.displayName(i));
         }
-        return of(refs.values(), refs.componentExposuresMs(), names, e, off.values(), off.source());
+        return of(
+                refs.values(),
+                refs.componentExposuresMs(),
+                refs.componentExposureFree(),
+                names,
+                e,
+                off.values(),
+                off.source());
     }
 
     /**
@@ -351,8 +404,10 @@ public final class InputCorrection {
         for (int j = 0; j < factors.length; j++) {
             double lo = Arrays.stream(factors[j]).min().orElse(1);
             double hi = Arrays.stream(factors[j]).max().orElse(1);
+            String freeMark = exposureFree.contains(names.get(j)) ? " (exposure-free)" : "";
             parts.add(
-                    lo == hi ? names.get(j) + " x" + num(lo, 4) : names.get(j) + " x" + num(lo, 4) + "-x" + num(hi, 4));
+                    (lo == hi ? names.get(j) + " x" + num(lo, 4) : names.get(j) + " x" + num(lo, 4) + "-x" + num(hi, 4))
+                            + freeMark);
         }
         return String.join(", ", parts);
     }
@@ -371,6 +426,7 @@ public final class InputCorrection {
         }
         r.offset = offset();
         r.offsetSource = offsetSource;
+        r.exposureFree = exposureFree.isEmpty() ? null : exposureFree;
         return r;
     }
 

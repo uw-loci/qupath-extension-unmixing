@@ -21,8 +21,8 @@ import qupath.ext.unmixing.spectra.ReferenceSet;
  * Data-check rows about exposures, one image at a time:
  *
  * <ul>
- *   <li>W10: the references were measured at other exposures than the image; they are rescaled to
- *       the image's exposures (says by how much).
+ *   <li>I10 (a note): the references were measured at other exposures than the image, or are
+ *       exposure-free library curves; they are rescaled to the image's exposures (says by how much).
  *   <li>W11: one side's exposures are unknown while the channels were acquired with separate
  *       exposures, so nothing can be rescaled and the result is wrong unless they happen to match.
  * </ul>
@@ -31,7 +31,7 @@ import qupath.ext.unmixing.spectra.ReferenceSet;
  */
 public final class ExposureCheck {
 
-    public static final String CODE_RESCALED = "W10";
+    public static final String CODE_RESCALED = "I10";
     public static final String CODE_UNKNOWN = "W11";
 
     private ExposureCheck() {}
@@ -47,11 +47,12 @@ public final class ExposureCheck {
         }
         double[][] refExp = refs.componentExposuresMs();
         List<String> names = names(refs);
-        InputCorrection corr = InputCorrection.of(refs.values(), refExp, names, exposures, null, null);
+        boolean[] free = refs.componentExposureFree();
+        InputCorrection corr = InputCorrection.of(refs.values(), refExp, free, names, exposures, null, null);
         if (corr.rescaled()) {
             out.add(new PreflightReport.Row(
                     image,
-                    PreflightReport.Severity.WARNING,
+                    PreflightReport.Severity.INFO,
                     CODE_RESCALED,
                     String.format(
                             Locale.ROOT,
@@ -67,7 +68,7 @@ public final class ExposureCheck {
         }
         List<String> unknown = new ArrayList<>();
         for (int j = 0; j < refExp.length; j++) {
-            if (refExp[j] == null) {
+            if (refExp[j] == null && !free[j]) {
                 unknown.add(names.get(j));
             }
         }
@@ -88,7 +89,7 @@ public final class ExposureCheck {
                             range(exposures.ms()),
                             exposures.source(),
                             String.join(", ", unknown))));
-        } else if (!exposures.known() && unknown.size() < refExp.length && separate(refExp)) {
+        } else if (!exposures.known() && separate(refExp)) {
             out.add(new PreflightReport.Row(
                     image,
                     PreflightReport.Severity.WARNING,

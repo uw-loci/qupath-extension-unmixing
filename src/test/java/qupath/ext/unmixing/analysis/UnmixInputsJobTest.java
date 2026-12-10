@@ -169,7 +169,11 @@ class UnmixInputsJobTest {
         assertEquals(4.0, in.scaleFactors.get("EGFP")[0]);
         assertEquals(2.0, in.scaleFactors.get("mCherry")[31]);
         assertEquals("script or dialog option", in.exposureSource);
-        assertTrue(rec.preflight.stream().anyMatch(r -> "W10".equals(r.get("code"))), rec.preflight.toString());
+        assertTrue(rec.preflight.stream().anyMatch(r -> "I10".equals(r.get("code"))), rec.preflight.toString());
+        assertTrue(
+                rec.preflight.stream()
+                        .noneMatch(r -> "warning".equals(r.get("severity")) && "I10".equals(r.get("code"))),
+                rec.preflight.toString());
         assertTrue(
                 rec.images.get(0).fingerprintParts.get("settings").contains(" exposureScale="),
                 rec.images.get(0).fingerprintParts.get("settings"));

@@ -394,6 +394,38 @@ public final class ReferenceSet {
         return out;
     }
 
+    /** Row provenance key: true for a component without an exposure (a library curve: signal per unit time). */
+    public static final String KEY_EXPOSURE_FREE = "exposure_free";
+
+    /** Row {@code source} values of library curves, exposure-free when no exposures are recorded. */
+    private static final Set<String> LIBRARY_SOURCES = Set.of("lumic_bundled", "fpbase_download", "user_csv");
+
+    /**
+     * @return per component, true when it is exposure-free: {@link #KEY_EXPOSURE_FREE} is true, or
+     *     it has no recorded exposures and its {@code source} is a library curve (sets saved before
+     *     the flag existed)
+     */
+    public boolean[] componentExposureFree() {
+        double[][] recorded = componentExposuresMs();
+        boolean[] out = new boolean[values.length];
+        for (int i = 0; i < out.length; i++) {
+            JsonObject row = rowProvenance.get(i);
+            JsonElement flag = row.get(KEY_EXPOSURE_FREE);
+            if (flag != null
+                    && flag.isJsonPrimitive()
+                    && flag.getAsJsonPrimitive().isBoolean()) {
+                out[i] = flag.getAsBoolean();
+            } else {
+                JsonElement src = row.get("source");
+                out[i] = recorded[i] == null
+                        && src != null
+                        && src.isJsonPrimitive()
+                        && LIBRARY_SOURCES.contains(src.getAsString());
+            }
+        }
+        return out;
+    }
+
     /** @return the offset subtracted from component {@code i} before it was measured, or null when none is recorded */
     public double[] componentOffset(int i) {
         return rowNumbers(i, KEY_OFFSET);
