@@ -596,6 +596,65 @@ above, every pixel matched the saved output.
 </details>
 
 <details>
+<summary><strong>4b. Linear channels without a file</strong></summary>
+
+**Linear channels...** in Unmix Images adds a project entry whose channels QuPath computes from
+the source image each time they are shown. Nothing is written to disk, so it costs no disk space
+and appears in about a second even for a whole slide. Each channel is a fixed weighted sum of the
+image's channels: the weights are the *pseudo-inverse* of the references (normalized as chosen
+under **Normalize references**), which is ordinary least squares without any constraint.
+
+**What is different from Run.** These are linear, unconstrained results:
+
+- values can be negative wherever the references do not fit a pixel exactly (noise, a missing
+  component, background);
+- they are not the default solver's result, which keeps every abundance at 0 or above; where the
+  solver would set a component to 0, the linear value goes below 0 and moves the light it does not
+  explain into the other components;
+- there is no residual channel.
+
+The entry is named `<image> [linear, unconstrained: <set>]`, every channel name ends in
+`(linear)`, and the entry's metadata values (listed by QuPath's **Edit project metadata...**,
+and read in scripts with `entry.getMetadata()`) hold what it is (**Unmixing linear about**), the weights (**Unmixing linear weights**: one row per
+component, one weight per channel, as JSON), when it was made, the reference set and its SHA-256,
+and the comparison below. The run is listed in **Run history** as **Linear channels**.
+
+**More components than channels is refused.** With fewer channels than components, many
+different mixes fit every pixel exactly, so a linear answer would be one arbitrary choice among
+them. The button is then off, and its tooltip says so; use **Run**, which writes the unmixed image
+to a file with the default solver and whose data check says how well each component can be told
+apart. Two references that are copies of each other, or one that is a weighted sum of the others,
+are refused for the same reason.
+
+**The comparison.** **Add and compare** (the default) also unmixes a sample of up to 20,000 pixels
+with signal (from up to 16 tiles of 256 x 256 spread over the current plane) with the default
+solver, and reports per component the share of linear values below 0 and the Pearson r between
+the linear values and the solver's. **Add only** skips it (it needs the Python environment). The
+numbers go into the entry's metadata (**Unmixing linear check**), the run record and the message
+shown when the entry is added. Two examples:
+
+| Image and set | Below 0 (per component) | Pearson r with the default solver |
+|---|---|---|
+| COS-7 lambda stack, 32 channels, `controls` (DAPI, Oregon Green 488, TMR) | 0.0 %, 0.0 %, 1.3 % | 1.000, 1.000, 1.000 |
+| LuCa slide scan, 5 filter channels, `scan4` (DAPI, CK, CD68, autofluorescence) | 26.2 %, 14.9 %, 31.0 %, 13.5 % (60.7 % of pixels have at least one) | 0.813, 1.000, 0.897, 0.941 |
+
+On the lambda stack, the linear channels are as good as the solver's result for looking at the
+image. On the 5-channel scan with 4 components they are not: use them to look around, and use
+**Run** for anything you measure.
+
+**It keeps working without this extension.** The entry is built only from QuPath's own image
+transforms, so it opens, and gives the same values, after a project is closed and reopened and in
+a QuPath that does not have this extension installed (checked in QuPath 0.7 on Linux by reading
+pixels back and recomputing them by hand from the stored weights). It reads the source image each
+time, so it changes if the source file changes, and it needs the source file to stay where it is
+(QuPath's **Update URIs** repairs moved files as for any entry).
+
+**Several planes.** The weights apply to every z-slice and time point. The comparison uses the
+plane shown in the viewer.
+
+</details>
+
+<details>
 <summary><strong>5. Mean abundances as annotation measurements</strong></summary>
 
 Choose **Output: Mean abundances as annotation measurements** to skip the new image. The region
@@ -1259,6 +1318,7 @@ saved as `detector_coverage` in the reference file.
 | `unmixProject(project, imageNames, references, options)` | Unmixes project images under one run. `imageNames` null = every image that is not an unmixed output. Returns every image's outcome and the run status. |
 | `unmixAnnotation(imageData, annotation, references, options)` | Mean abundances of one area annotation as its measurements; returns them. |
 | `preview(project, imageData, references, options, box, annotation)` | Unmixes one region of at most 1024 x 1024 pixels in memory and returns the bands; writes nothing. |
+| `linearChannels(imageData, references, options)` | Adds a [linear-channels entry](#common-tasks) (task 4b): linear, unconstrained, no file. Options: `normalization`, `name` (default `{image} [linear, unconstrained: {refs}]`), `z`, `t` (the plane the comparison samples), `copyAnnotations`, `referencesSha256`, `compare` (**`true`**; `false` skips the comparison with the default solver). Refused for more components than channels. Returns the entry, the weights and the comparison; `.summary()` gives them in words. |
 | `projectScript(project, imageNames, references, options)` / `saveProjectScript(project, script)` | The Create script text, and saving it to `unmixing/scripts/`. |
 | `referencesFromAnnotations(imageData, annotations, name, options)` | Reference set from annotations. Options: `grouping` (`auto`, `class`, `annotation`; default `auto` = per class when every annotation has one, else per annotation), `brighterHalf` (false), `skipSaturated` (true), `overwrite` (false), `withoutNames` (false; see [Sharing reference sets](#sharing-references)). |
 | `referencesFromImages(project, images, name, options)` | One reference set from annotations on several images, such as single-stain control slides: `images` is a list of project image names (or entries); every area annotation on each image is measured. Give a map instead of a list to choose the annotations per image (`[(entry): annotations, 'other.czi': null]`, null = all). Options as for `referencesFromAnnotations`, plus `grouping: 'image'` (one component per image, all its annotations pooled, named after the image without its extension). |
@@ -1434,7 +1494,8 @@ extension.
 **A matrix you already have.** If vendor software or a calibration gave you an unmixing matrix,
 QuPath can apply it without either tool: `ColorTransforms.createLinearCombinationChannelTransform`
 makes each output channel a weighted sum of the input channels, which is what the last step of
-the Mosaic-PICASSO workflow uses.
+the Mosaic-PICASSO workflow uses. This extension's **Linear channels...** (task 4b) does the same
+with the pseudo-inverse of your references as the matrix.
 
 </details>
 
@@ -1715,9 +1776,11 @@ A methods paragraph to adapt (fill in the bracketed parts from `run.txt` and the
 | **Distance from the nearest mix** | How far a reference is from the closest nonnegative mix of the other references, each scaled to length 1: 0 = some mix reproduces it exactly, 1 = nothing in common. |
 | **Detector channel** | One narrow wavelength band recorded as one image channel. Also called a band. |
 | **Lambda stack** | An image with one channel per detector band, covering the emission range. |
+| **Linear channels** | Channels that are fixed weighted sums of the image's channels, computed by QuPath when shown (task 4b). Unconstrained, so unlike abundances they can be negative. |
 | **MCR-ALS** | A method that improves rough spectra by fitting them to the image's own pixels. |
 | **NaN** | "Not a number": an empty value, used for unresolved pixels when you choose **Leave them empty (NaN)**. |
 | **Marker, stain** | In multiplexed tissue work, a dye attached to an antibody; one component each. |
+| **Pseudo-inverse** | The matrix that turns a pixel's channel values into the least-squares amounts of each reference, with no limit on sign. Used as the weights of linear channels. |
 | **Normalization** | How reference spectra are scaled before unmixing (None, L1, L2). Changes the scale of abundances; with more components than channels it can also change which component gets the light. |
 | **Reference spectrum** | How bright one component is in each detector channel. A **reference set** (one file) holds one reference spectrum per component. |
 | **Re-mix score** | Per component, how well its abundances come back when the run's own result is shuffled, mixed through the references and unmixed again. A ranking of the components, not an accuracy. |

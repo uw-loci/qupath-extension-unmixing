@@ -1152,7 +1152,13 @@ public final class UnmixImagesDialog {
             return "the reference set does not have this image's channels.";
         }
         if (components > imageChannels) {
-            return LinearChannels.refusal(components, imageChannels);
+            return String.format(
+                    java.util.Locale.ROOT,
+                    "the set has %d components and the image %d channels. A linear result needs at least as many "
+                            + "channels as components; with fewer, many mixes fit each pixel equally well. Run "
+                            + "writes the unmixed image to a file with the default solver instead.",
+                    components,
+                    imageChannels);
         }
         return null;
     }
@@ -1163,7 +1169,7 @@ public final class UnmixImagesDialog {
             return;
         }
         ButtonType compareType = new ButtonType("Add and compare", ButtonBar.ButtonData.OK_DONE);
-        ButtonType onlyType = new ButtonType("Add without comparing", ButtonBar.ButtonData.OTHER);
+        ButtonType onlyType = new ButtonType("Add only", ButtonBar.ButtonData.OTHER);
         Alert alert = new Alert(
                 Alert.AlertType.CONFIRMATION,
                 LinearChannels.ABOUT + "\n\nThe set has " + refs.nComponents() + " components and the image "

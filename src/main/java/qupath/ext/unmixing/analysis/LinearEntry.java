@@ -166,8 +166,16 @@ public final class LinearEntry {
         List<String> channelNames = server.getMetadata().getChannels().stream()
                 .map(ImageChannel::getName)
                 .toList();
-        Map<String, Object> recorded = new LinkedHashMap<>(settings.toOptions());
+        Map<String, Object> recorded = new LinkedHashMap<>();
         recorded.put("references", references);
+        recorded.put("normalization", settings.normalization());
+        recorded.put("name", settings.name());
+        recorded.put("z", settings.z());
+        recorded.put("t", settings.t());
+        recorded.put("copyAnnotations", settings.copyAnnotations());
+        if (!settings.referencesSha256().isEmpty()) {
+            recorded.put("referencesSha256", settings.referencesSha256());
+        }
         recorded.put(OPTION_COMPARE, compare);
         return ReferenceRuns.record(project, RunRecord.KIND_LINEAR_CHANNELS, settings.trigger(), recorded, run -> {
             Path copy = paths.runReferencesCopy(run.runId());

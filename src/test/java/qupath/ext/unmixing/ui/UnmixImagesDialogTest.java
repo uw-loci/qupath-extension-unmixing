@@ -34,7 +34,7 @@ class UnmixImagesDialogTest {
     void linearChannelsAreOffForMoreComponentsThanChannelsWithTheReason() {
         assertNull(UnmixImagesDialog.linearBlocker(true, false, true, true, true, null, 5, 5, 5));
         String why = UnmixImagesDialog.linearBlocker(true, false, true, true, true, null, 8, 5, 5);
-        assertTrue(why.contains("8 components") && why.contains("Run"), why);
+        assertTrue(why.contains("8 components") && why.contains("5 channels") && why.contains("Run"), why);
         assertEquals(
                 "open a project first.",
                 UnmixImagesDialog.linearBlocker(false, false, true, true, true, null, 3, 32, 32));

@@ -66,6 +66,14 @@ read back from JSON (only the ones in `ColorTransforms` and `ImageServers` can).
 `ColorTransform` JSON with an adapter that its scripting class `QP` registers when it loads; the
 application loads it at startup, a bare JVM test must load it first.
 
+The constant term (per-channel offsets carried through the weights) is subtracted from the float
+linear channels, after `applyColorTransforms`, never from the source. QuPath's offset normalizer
+writes into the image it is given, and when the wrapped server is tile-cached and the request covers
+one whole tile, that image is the cached tile itself: subtracting from the source that way changed
+the source image's own pixels for the rest of the session (and clipped and rounded them to its
+pixel type). `ChannelTransformFeatureServer` makes a new float image on every read, so the
+normalizer only ever writes to that. `LinearChannelsTest` checks the builder order.
+
 </details>
 
 <details>

@@ -196,6 +196,14 @@ class LinearChannelsTest {
             assertFalse(json.contains("qupath.ext.unmixing"), json);
             assertTrue(json.contains("channelIndicesToCoefficients"), json);
             assertTrue(json.contains("\"offsetAndScale\""), json);
+            // The constant is subtracted from the float linear channels, never from the source: QuPath's
+            // offset normalizer writes into the tile it reads, and on a cached source tile that changes the
+            // source image for the rest of the session (and clips and rounds it to the source's type).
+            com.google.gson.JsonObject top =
+                    com.google.gson.JsonParser.parseString(json).getAsJsonObject();
+            assertEquals("normalized", top.get("builderType").getAsString(), json);
+            assertEquals(
+                    "color", top.getAsJsonObject("builder").get("builderType").getAsString(), json);
 
             // Rebuilt from the JSON, as a project does when it reopens the entry.
             ImageServerBuilder.ServerBuilder<BufferedImage> rebuilt =
