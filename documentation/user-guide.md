@@ -635,8 +635,8 @@ shown when the entry is added. Two examples:
 
 | Image and set | Below 0 (per component) | Pearson r with the default solver |
 |---|---|---|
-| COS-7 lambda stack, 32 channels, `controls` (DAPI, Oregon Green 488, TMR) | 0.0 %, 0.0 %, 1.3 % | 1.000, 1.000, 1.000 |
-| LuCa slide scan, 5 filter channels, `scan4` (DAPI, CK, CD68, autofluorescence) | 26.2 %, 14.9 %, 31.0 %, 13.5 % (60.7 % of pixels have at least one) | 0.813, 1.000, 0.897, 0.941 |
+| COS-7 lambda stack, 32 channels, `controls` (DAPI, Oregon Green 488, TMR) | 0.0 %, 0.0 %, 1.3 % | 1.0000, 0.9999, 0.9999 |
+| LuCa slide scan, 5 filter channels, `scan4` (DAPI, CK, CD68, autofluorescence) | 26.2 %, 14.9 %, 31.0 %, 13.5 % (60.7 % of pixels have at least one) | 0.8134, 0.9996, 0.8970, 0.9408 |
 
 On the lambda stack, the linear channels are as good as the solver's result for looking at the
 image. On the 5-channel scan with 4 components they are not: use them to look around, and use

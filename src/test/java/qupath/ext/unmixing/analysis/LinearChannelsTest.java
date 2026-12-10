@@ -165,6 +165,7 @@ class LinearChannelsTest {
         assertEquals(1.0, check.pearson().get(0), 1e-12);
         assertTrue(check.pearson().get(1) < 1);
         assertTrue(check.text().contains("B 50.0 %"), check.text());
+        assertTrue(check.text().matches("(?s).*Pearson r .*A 1\\.0000, B 0\\.\\d{4}\\..*"), check.text());
     }
 
     @Test

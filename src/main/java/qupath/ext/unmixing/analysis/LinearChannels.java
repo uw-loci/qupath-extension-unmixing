@@ -438,7 +438,7 @@ public final class LinearChannels {
                 r.add(
                         p == null
                                 ? names.get(i) + " n/a (constant in the sample)"
-                                : String.format(Locale.ROOT, "%s %.3f", names.get(i), p));
+                                : String.format(Locale.ROOT, "%s %.4f", names.get(i), p));
             }
             return String.format(
                     Locale.ROOT,
