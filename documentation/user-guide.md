@@ -630,6 +630,11 @@ under **Normalize references**), which is ordinary least squares without any con
   explain into the other components;
 - there is no residual channel.
 
+The offset and exposure settings of **Subtract offset** and **Exposures** (in Unmix Images; details under [Data requirements](#data-requirements))
+apply here as they do to **Run**: the references are rescaled to the image's exposures before the
+weights are computed, and the offset is subtracted with QuPath's own offset step after the
+weighted sums. The run record lists what was applied.
+
 The entry is named `<image> [linear, unconstrained: <set>]`, every channel name ends in
 `(linear)`, and the entry's metadata values (listed by QuPath's **Edit project metadata...**,
 and read in scripts with `entry.getMetadata()`) hold what it is (**Unmixing linear about**), the weights (**Unmixing linear weights**: one row per

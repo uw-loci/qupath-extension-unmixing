@@ -168,6 +168,48 @@ class LinearEntryTest {
     }
 
     @Test
+    void theWeightsUseTheImagesExposuresAndOffset() throws Exception {
+        qupath.ext.unmixing.inputs.RefFixtures.measured(
+                tmp.resolve("project/unmixing/references/exposed.json"), 10.0, 10.0);
+        ReferenceSet exposed = ReferenceSet.read(tmp.resolve("project/unmixing/references/exposed.json"));
+        int c = exposed.nChannels();
+        double[] ms = new double[c];
+        double[] offset = new double[c];
+        for (int j = 0; j < c; j++) {
+            ms[j] = j < c / 2 ? 10.0 : 20.0;
+            offset[j] = 3.0;
+        }
+        LinearEntry.Created made = LinearEntry.create(
+                project,
+                imageData,
+                "exposed",
+                Map.of("normalization", "L1", "exposures", ms, "offset", offset, "compare", false),
+                null,
+                null);
+
+        double[][] scaled = exposed.values();
+        for (double[] row : scaled) {
+            for (int j = c / 2; j < c; j++) {
+                row[j] *= 2.0;
+            }
+        }
+        LinearChannels.Weights want =
+                LinearChannels.compute(made.weights().names(), made.weights().channelNames(), scaled, "L1", offset);
+        for (int k = 0; k < want.weights().length; k++) {
+            for (int j = 0; j < c; j++) {
+                assertEquals(want.weights()[k][j], made.weights().weights()[k][j], 1e-12, "weight " + k + "," + j);
+            }
+        }
+        for (int j = 0; j < c; j++) {
+            assertEquals(3.0, made.weights().offsets()[j], 0.0, "offset " + j);
+        }
+        Path runDir = tmp.resolve("project/unmixing/runs/" + made.runId());
+        JsonObject run = JsonParser.parseString(Files.readString(runDir.resolve("run.json")))
+                .getAsJsonObject();
+        assertTrue(run.getAsJsonObject("build").has("inputs"), "the run record says what was applied");
+    }
+
+    @Test
     void moreComponentsThanChannelsIsRefusedBeforeAnythingIsWritten() throws Exception {
         // 33 components (shifted copies of the two curves) over the image's 32 channels.
         JsonObject set = JsonParser.parseString(

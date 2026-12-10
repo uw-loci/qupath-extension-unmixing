@@ -26,6 +26,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import qupath.ext.unmixing.LumicCredits;
 import qupath.ext.unmixing.check.Identifiability;
+import qupath.ext.unmixing.inputs.InputCorrection;
 import qupath.ext.unmixing.refs.ReferenceRuns;
 import qupath.ext.unmixing.run.RunRecord;
 import qupath.ext.unmixing.run.UnmixingPaths;
@@ -159,6 +160,15 @@ public final class LinearEntry {
         if (why != null) {
             throw new IllegalArgumentException(why);
         }
+        InputCorrection corr = InputCorrection.forImage(
+                imageData,
+                source.getMetadata(),
+                source.getImageName(),
+                refs,
+                settings.exposures(),
+                settings.offsetValues(),
+                settings.offsetClass());
+        double[][] basis = basis(refs, corr);
         List<String> names = new ArrayList<>();
         for (int i = 0; i < refs.nComponents(); i++) {
             names.add(refs.displayName(i));
@@ -190,8 +200,12 @@ public final class LinearEntry {
             run.build().z = settings.z();
             run.build().t = settings.t();
 
-            LinearChannels.Weights weights = LinearChannels.compute(
-                    names, channelNames, basis(refs, server), settings.normalization(), offsets(server));
+            run.build().inputs = corr.toRecord();
+            for (String line : corr.logLines()) {
+                run.event("%s", line);
+            }
+            LinearChannels.Weights weights =
+                    LinearChannels.compute(names, channelNames, basis, settings.normalization(), corr.offset());
             run.event("Weights: %s", weights.toJson());
 
             LinearChannels.Check check = null;
@@ -199,7 +213,7 @@ public final class LinearEntry {
             if (compare) {
                 note(status, "Comparing with the default solver on a sample...");
                 try {
-                    check = compareOnSample(server, refs, weights, settings, engine, run);
+                    check = compareOnSample(server, basis, weights, settings, engine, run);
                     logger.info("Linear channels of {}: {}", source.getImageName(), check.text());
                 } catch (IOException | RuntimeException e) {
                     checkError = e.getMessage() == null ? e.toString() : e.getMessage();
@@ -238,30 +252,22 @@ public final class LinearEntry {
 
     /**
      * The references as the solver receives them for this image: {@code [K][C]}, before
-     * normalization. Both the weights and the comparison's solver use this one array, so exposure
-     * scaling done here folds into the weights. Reference exposures are per component and channel
-     * (row provenance {@code exposures_ms}), so the rescaling is per element:
-     * {@code values[k][c] * imageExposure[c] / referenceExposure[k][c]}. No rescaling yet.
+     * normalization, rescaled to the image's exposures when {@code corr} says so. Both the weights
+     * and the comparison's solver use this one array.
      *
      * @param refs the reference set
-     * @param server the source image, whose exposures the references are rescaled to
+     * @param corr the image's input correction
+     * @return the references to fit with
      */
-    static double[][] basis(ReferenceSet refs, ImageServer<BufferedImage> server) {
-        return refs.values();
-    }
-
-    /**
-     * Per-channel offsets to subtract from the image (camera dark level or background), carried as
-     * a constant through the weights; null for none. No offsets are known yet.
-     */
-    static double[] offsets(ImageServer<BufferedImage> server) {
-        return null;
+    static double[][] basis(ReferenceSet refs, InputCorrection corr) {
+        double[][] r = corr.references();
+        return r != null ? r : refs.values();
     }
 
     /** Reads the sample, solves it with the default solver and compares. */
     private static LinearChannels.Check compareOnSample(
             ImageServer<BufferedImage> server,
-            ReferenceSet refs,
+            double[][] basis,
             LinearChannels.Weights weights,
             UnmixingSettings settings,
             UnmixImageJob.Engine engine,
@@ -288,7 +294,7 @@ public final class LinearEntry {
         solver.start(1);
         TileUnmixer.Result r;
         try {
-            r = solver.unmixer(basis(refs, server), settings).unmix(chw, c, 1, n);
+            r = solver.unmixer(basis, settings).unmix(chw, c, 1, n);
         } finally {
             solver.finish();
         }
