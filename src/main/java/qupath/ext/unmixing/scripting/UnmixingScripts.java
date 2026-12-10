@@ -25,6 +25,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import qupath.ext.unmixing.LumicCredits;
 import qupath.ext.unmixing.analysis.BatchOutcome;
+import qupath.ext.unmixing.analysis.LinearEntry;
 import qupath.ext.unmixing.analysis.PoolEngine;
 import qupath.ext.unmixing.analysis.ProjectScript;
 import qupath.ext.unmixing.analysis.RemixScore;
@@ -66,6 +67,7 @@ import qupath.lib.scripting.QP;
  * import qupath.ext.unmixing.scripting.UnmixingScripts
  * println UnmixingScripts.check(getProject(), null, 'my_refs.json').toText()
  * println UnmixingScripts.unmixImage(getCurrentImageData(), 'my_refs.json', [normalization: 'L1'])
+ * println UnmixingScripts.linearChannels(getCurrentImageData(), 'my_refs.json', [:]).summary()
  * }</pre>
  *
  * <p>Option keys are listed in {@link UnmixingSettings}; an unknown key is an error.
@@ -130,6 +132,44 @@ public final class UnmixingScripts {
                 references,
                 options,
                 selectedAreaAnnotations(imageData));
+    }
+
+    /**
+     * Adds a project entry of linear virtual channels: each component is a fixed weighted sum of
+     * the image's channels (the pseudo-inverse of the references), computed by QuPath's own channel
+     * transforms when the image is shown. No file is written, and the entry keeps working without
+     * this extension. Linear and unconstrained: values can be negative, and they are not the
+     * default solver's result. Refused when the set has more components than the image has
+     * channels. Unless {@code compare: false}, a pixel sample is also unmixed with the default
+     * solver and the fraction of negative values and Pearson r per component are reported.
+     *
+     * @param imageData the spectral image; it must belong to the current project
+     * @param references reference set name or path, as for {@link #unmixImage}
+     * @param options {@code normalization}, {@code name} (default
+     *     {@code "{image} [linear, unconstrained: {refs}]"}), {@code z}, {@code t} (the plane the
+     *     comparison samples), {@code copyAnnotations}, {@code referencesSha256}, {@code compare}
+     *     (true); null for the defaults
+     * @return the entry, the weights and the comparison; {@code summary()} gives it in words
+     */
+    public static LinearEntry.Created linearChannels(
+            ImageData<BufferedImage> imageData, String references, Map<String, ?> options) throws IOException {
+        Project<BufferedImage> project = UnmixingPaths.requireProject(QP.getProject());
+        return LinearEntry.create(project, imageData, references, options, null, null);
+    }
+
+    /**
+     * {@link #linearChannels} in a given project with progress lines (the dialog).
+     *
+     * @param status receives progress lines; may be null
+     */
+    public static LinearEntry.Created linearChannels(
+            Project<BufferedImage> project,
+            ImageData<BufferedImage> imageData,
+            String references,
+            Map<String, ?> options,
+            java.util.function.Consumer<String> status)
+            throws IOException {
+        return LinearEntry.create(UnmixingPaths.requireProject(project), imageData, references, options, null, status);
     }
 
     /**

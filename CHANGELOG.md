@@ -86,6 +86,13 @@ Extensions > Spectral Unmixing > Unmix images...
 - Create script: one script that checks and unmixes the same images with the same settings, and
   stops if the reference set has changed since (`referencesSha256`). Each unmixing also adds a
   runnable step to the source image's Workflow history; replays report SAME or DIFFERENT per image.
+- Linear channels...: a new project entry whose channels QuPath computes from the source image
+  when shown, as fixed weighted sums of its channels (the pseudo-inverse of the references), with
+  no file written. Linear and unconstrained: values can be negative and differ from Run's result;
+  the entry name, channel names and metadata say so. Refused for more components than channels.
+  A pixel sample is also unmixed with the default solver, and the share of negative values and
+  Pearson r per component are reported. The entry uses only QuPath's own transforms, so it opens
+  without this extension. Also `UnmixingScripts.linearChannels`.
 
 ### Optional GPU solver
 

@@ -87,9 +87,13 @@ public final class UnmixedEntry {
             String decision,
             ProjectImageEntry<BufferedImage> earlier) {}
 
-    /** @return true for an entry this extension made */
+    /** @return true for an entry this extension made (abundance file or linear channels) */
     public static boolean isOutput(ProjectImageEntry<?> entry) {
-        return entry != null && VALUE_KIND.equals(entry.getMetadata().get(KEY_KIND));
+        if (entry == null) {
+            return false;
+        }
+        String kind = entry.getMetadata().get(KEY_KIND);
+        return VALUE_KIND.equals(kind) || LinearChannels.VALUE_KIND.equals(kind);
     }
 
     /** @return the output entries made from this source with this reference set name, oldest run first */
@@ -98,7 +102,7 @@ public final class UnmixedEntry {
         List<ProjectImageEntry<BufferedImage>> out = new ArrayList<>();
         for (ProjectImageEntry<BufferedImage> e : project.getImageList()) {
             Map<String, String> m = e.getMetadata();
-            if (isOutput(e)
+            if (VALUE_KIND.equals(m.get(KEY_KIND))
                     && sourceEntryId.equals(m.get(KEY_SOURCE_ID))
                     && referenceSet.equals(m.get(KEY_REFERENCE_SET))) {
                 out.add(e);

@@ -38,7 +38,7 @@ run that one through the driver (`qupath_run_groovy`), not the Script Editor.
 | Package | Role |
 |---|---|
 | `scripting` | `UnmixingScripts`: the public facade. Every window action goes through it, so dialog runs, generated scripts and workflow steps share one code path. |
-| `analysis` | The unmixing job: tile server, single-pass OME-TIFF write (lower pyramid levels staged while the level above is written, `StagedPyramidServer`), the new project entry, Preview, measurements output, settings. |
+| `analysis` | The unmixing job: tile server, single-pass OME-TIFF write (lower pyramid levels staged while the level above is written, `StagedPyramidServer`), the new project entry, Preview, measurements output, settings, and the linear channels without a file (`LinearChannels`: weights and the QuPath-only server; `LinearEntry`: the entry, its record and the comparison with the default solver). |
 | `check` | Image facts, the data check (rules E1-E7, W1-W9, W11, I1-I4, I10; I10/W11 in `ExposureCheck`) and the cone test (`Identifiability`). |
 | `inputs` | What goes in before the fit: each image's exposures (`ImageExposures`; `.im3` records in `Im3Exposures`, OME plane exposure times), the offset (`OffsetSpec`: values, or the median of background annotations) and `InputCorrection`, which rescales the references to the image's exposures and subtracts the offset. Every solver path takes its references from `InputCorrection.references()` and its pixels through `InputCorrection.subtractOffset` (tiles via `wrap`, pixel samples, measurement regions); a new solver must do the same. |
 | `refs`, `spectra` | Reference builders, the reference-file reader, detector descriptions, FPbase client and curve cache. |
@@ -50,6 +50,30 @@ The Python side is in `src/main/resources/qupath/ext/unmixing/scripts/`: one scr
 (`unmix_tile.py`, `unmix_region.py`, `remix_score.py`, `region_spectrum.py`, `library_references.py`,
 `candidate_spectra.py`, `save_references.py`) plus `init_unmixing.py`, which every process runs
 once. Python code writes nothing to stdout.
+
+</details>
+
+<details>
+<summary><strong>Linear channels: what the entry may contain</strong></summary>
+
+A linear-channels entry must open in a QuPath that does not have this extension. Its server is
+built only from QuPath core classes (`TransformedServerBuilder.applyColorTransforms` with
+`ColorTransforms.createLinearCombinationChannelTransform`, then `subtractOffset` for a constant),
+so the project file holds builder types `color` and `normalized` around the source's own builder.
+`LinearChannelsTest` fails if the builder's JSON names a class of this extension, and
+`LinearEntryTest` reloads the project from disk and compares pixels with the weights. Never wrap
+the server in a class of this extension, and never add a transform or normalizer QuPath cannot
+read back from JSON (only the ones in `ColorTransforms` and `ImageServers` can). QuPath reads the
+`ColorTransform` JSON with an adapter that its scripting class `QP` registers when it loads; the
+application loads it at startup, a bare JVM test must load it first.
+
+The constant term (per-channel offsets carried through the weights) is subtracted from the float
+linear channels, after `applyColorTransforms`, never from the source. QuPath's offset normalizer
+writes into the image it is given, and when the wrapped server is tile-cached and the request covers
+one whole tile, that image is the cached tile itself: subtracting from the source that way changed
+the source image's own pixels for the rest of the session (and clipped and rounded them to its
+pixel type). `ChannelTransformFeatureServer` makes a new float image on every read, so the
+normalizer only ever writes to that. `LinearChannelsTest` checks the builder order.
 
 </details>
 
