@@ -523,6 +523,41 @@ such as `[OK]   mixed_avg_16.czi -> mixed_avg_16.czi [unmixed: controls]: channe
 Green 488, TMR, Residual (32-bit abundances)`, **Open run record** shows `run.txt`, and after a
 single-image run **Open unmixed image** opens the new image.
 
+<a id="saturation-report"></a>
+**Saturated pixels.** Every run counts, in each input channel, the pixels at the largest value of
+the image's pixel type (255 for 8-bit, 65535 for 16-bit), over every pixel it unmixes or measures:
+the whole image, or only the pixels inside the region annotations, on every plane it covers. The
+values are counted as they come from the file, before any [offset](#exposures-offset) is
+subtracted. When any channel has such pixels, the end of the
+run shows a WARNING for that image with, per channel, the pixel count, the area in um² (pixel
+count x pixel area) and the percentage of the processed pixels, then how many pixels are
+saturated in at least one channel. Saturated pixels hold less than the real light, so the unmixed
+values in them are wrong for every component with light in those channels. An image without a
+pixel size gets pixel counts and percentages only, never a guessed area. Floating-point images
+have no fixed maximum, so the run says saturation could not be measured. The same text is in
+`run.txt`, the run log and Run history, and the numbers are in `run.json` (`saturation`).
+**Linear channels...** (task 4b) computes no pixels ahead, so it reports no count.
+
+For example, a 2048 x 2048 region of the LuCa 5-channel scan (0.498 um pixels) unmixed with four
+references gave:
+
+```
+WARNING: LuCa-7color_Scan1.qptiff has saturated pixels (value 255, the largest UINT8 value) in 5 of 5 channels, as percent of the 4,194,304 pixels (1,040,181.1 um^2) processed:
+  DAPI 137 pixels = 34.0 um^2 = 0.0033 %
+  FITC 551 pixels = 136.6 um^2 = 0.013 %
+  CY3 153 pixels = 37.9 um^2 = 0.0036 %
+  Texas Red 15,239 pixels = 3,779.2 um^2 = 0.36 %
+  CY5 4,650 pixels = 1,153.2 um^2 = 0.11 %
+  In at least one channel: 16,038 pixels = 0.38 %
+  Saturated pixels hold less than the real light, so the unmixed values in them are wrong for every component with light in those channels.
+```
+
+On the whole scan the data check does not warn (W6): only 252,414 of its 862.6 million pixels
+(0.029 %) are saturated, below the 0.1 % limit for the sample. Unmixing the whole scan reports
+them per channel (Texas Red 215,456 pixels = 53,432.8 um² = 0.025 %), which a cell analysis in the
+region above should know about. Unmixing a region without the saturated spots, or measuring cells
+away from them, avoids the problem; acquiring again with less light removes it.
+
 **What you get:** a new project image, by default `<image> [unmixed: <reference set>]`, with one
 32-bit channel per component (named after the components) plus `Residual`, shown in gray. A
 component named like one of the source image's channels (for example `DAPI`) takes that channel's
@@ -606,7 +641,8 @@ unexplained (saturated spots, a missing component), the contrast choice sets the
 under the panel says so. The panel's range label gives the numbers.
 Values under the pointer are shown in image pixel coordinates. The bottom line gives the number of
 unresolved pixels and "Residual / signal over the region" (the [relative residual](#concepts), as
-a percentage). **Preview again** reruns on the current selection; **Close** stops a preview that
+a percentage), then the region's [saturated pixels](#saturation-report) per channel (or that it
+has none), counted over every pixel of the preview. **Preview again** reruns on the current selection; **Close** stops a preview that
 is still running. The Preview uses exactly the same computation as a full run: on the test image
 above, every pixel matched the saved output.
 
@@ -778,8 +814,9 @@ Create script writes a whole-image script and says so.
 lists every run of the project, newest first, with **Started (local)**, **Run** (what the run
 did: **Unmix**, **Preview**, or a reference step such as **Measure annotations**, **Curves to
 references**, **Find candidates**, **MCR-ALS**, **Save reference set**, **FPbase download**),
-**Images** (per-status counts for an unmixing run, "1 read" for a reference step or Preview that
-read one image), **Reference set**, **Components**, **Normalization**, **LUMIC** and **Outcome**.
+**Images** (per-status counts for an unmixing run, plus "1 saturated" for images with
+[saturated pixels](#saturation-report); "1 read" for a reference step or Preview that read one
+image, "1 read, saturated" for a Preview with saturated pixels), **Reference set**, **Components**, **Normalization**, **LUMIC** and **Outcome**.
 **Filter** keeps runs with that text in any column; **Show runs for this image only** keeps runs
 that read or wrote the open image, reference steps and Previews included. Selecting
 a run shows its `run.txt`. The buttons:
@@ -852,7 +889,7 @@ records can be searched.
 | W3 | Warning | Channel names or order differ from most images in the run. |
 | W4 | Warning | No pixel size, or a pixel size more than 2 % away from most images'. Unmixing is per pixel; this matters later for cell sizes. |
 | W5 | Warning | Bit depth differs from most images, or the pixel type differs from the image the reference set was measured on. |
-| W6 | Warning | More than 0.1 % of sampled pixels are at the maximum value of the pixel type (65535 for 16-bit). "Saturated pixels do not follow the linear model, so their abundances are wrong. Try: acquire again with lower laser power or gain, or unmix a region without them." |
+| W6 | Warning | More than 0.1 % of sampled pixels are at the maximum value of the pixel type (65535 for 16-bit) in at least one channel. Gives the sampled percentage per channel, labeled as an estimate from a sample: "Saturated pixels do not follow the linear model, so their abundances are wrong; the run counts every pixel it processes and reports the exact numbers. Try: acquire again with lower laser power or gain, or unmix a region without them." |
 | W7 | Warning | Floating-point pixels and no channel wavelengths. This is what most exported unmixing results look like; unmix the raw detector channels instead. |
 | W8 | Warning (every image) | More components than channels. Many sets of abundances can then fit a pixel equally well, so the answer is not unique in general; nonnegative abundances still separate a component that no mix of the others reproduces. Lists each component's distance from the nearest nonnegative mix of the other references (0 = reproduced exactly, 1 = nothing in common; see *Can these references be told apart?* below). Also says that the normalization changes which component gets the light, not only the scale. |
 | W9 | Warning (every image) | A component is close to a nonnegative mix of the other references (distance below 0.25), with any number of components; the line names the mix. Below 0.02 the pixel values alone cannot tell that component's light from the mix: the solver still gives an answer, preferring the fewest components, which is right where those stains do not overlap and wrong where they do. The component's entry in the run record is flagged. To measure it, record more channels (a lambda stack) or image that stain on its own slide. |
@@ -916,9 +953,20 @@ gives none, since it says nothing about the detector band. Otherwise the image g
 point to stay fast: up to about 4 million full-resolution pixels as 512-pixel tiles spread across
 the image (the whole image when it is smaller). It never reads a reduced pyramid level, where
 averaging hides small saturated spots. Saturation concentrated in a small area (one bright cell)
-can still fall between the sampled tiles. "Saturated"
-means the maximum of the pixel type, so data from a 12-bit detector saved as 16-bit (saturating at
-4095) is not detected; check such images yourself. The record names what was sampled.
+can still fall between the sampled tiles. The percentages are estimates from that sample, per
+channel; every run then counts every pixel it processes and reports the exact numbers (see
+[Saturated pixels](#saturation-report)). The record names what was sampled.
+
+"Saturated" means the maximum of the pixel type. A camera whose own maximum is lower than its
+file's (12-bit data saved as 16-bit saturates at 4095) is not detected, and the extension does not
+guess one. We looked for such a ceiling in our test data and found none that could be stated as a
+fact. The ZEISS CZI and Vectra `.im3` files report 16 significant bits, the same as their container.
+In the four COS-7 high-SNR files, the follicular lymphoma core with three of its library `.im3`
+files, and the two Guo images, no channel piles up at a value below the type maximum: each
+channel's highest value occurs once or twice, and the `.im3` values reach above 5,000, so they are
+not raw 12-bit counts. The LuCa scan, whose metadata names a 12-bit camera stored as 8-bit, piles
+up at 255, the type maximum (215,456 Texas Red pixels at 255, 4,910 at 254), which the count does
+see. Check images from such detectors yourself.
 
 The dialog adds `[NOTE]` lines of its own, for example when an image already has an unmixed
 image that will be updated or added to.
@@ -949,7 +997,7 @@ image that will be updated or added to.
   (note I10); when only one side records them while the channels used different exposures, the check
   warns (W11). See [Exposures and offset](#exposures-offset).
 - **No saturated pixels** where it matters. LUMIC does not check for saturation; the data check
-  warns on a sample.
+  warns on a sample, and every run reports the exact count per channel at the end.
 - **No detector offset, or one you give.** Unmixing assumes a pixel with no light reads 0 in every
   channel. An offset (dark level, or a background glow on glass) adds to every abundance and to
   the residual, and annotation references measured on dim regions include it. Acquire with the
@@ -1249,7 +1297,9 @@ warnings were passed); the Python, numpy, scipy and scikit-learn versions of the
 every data-check line; and for each image its size, channels, pixel size, outcome, output file
 and entry, tile count, time, the solver that ran, counts of solved, all-zero and unresolved pixels, the relative
 residual, a SHA-256 of the computed pixel values, the fingerprint and its parts (including a
-SHA-256 of the source pixels that were unmixed), what the saturation sample read, and the re-mix
+SHA-256 of the source pixels that were unmixed), what the saturation sample read, the saturated
+pixels counted over everything processed (`saturation`: the value counted, processed pixels and
+um², and per channel the pixels, um² and percent, or why it could not be measured), and the re-mix
 score (`remix_score`: the score per component, the components below 0.90, how it was made with
 its noise model, the pixel sample and the seed, or why it was not computed), and what went in
 before the fit (`inputs`: the image's exposures and where they came from, whether and by which
@@ -1613,9 +1663,10 @@ with the pseudo-inverse of your references as the matrix.
 - **Candidate search** is capped at 8 dimensions and 200,000 sampled pixels.
 - **Mean abundances as measurements** reads each annotation in one piece (limit 1 GiB of 32-bit
   values for its bounding box x channels).
-- **Saturation** is checked on a sample of full-resolution tiles of the first plane, so a small
-  saturated spot between the sampled tiles can be missed, and only at the pixel type's maximum (a
-  12-bit detector saved as 16-bit is not checked).
+- **Saturation** is checked before the run on a sample of full-resolution tiles of the first
+  plane, so the data check can miss a small saturated spot between the sampled tiles; the count
+  at the end of the run covers every processed pixel. Both count only the pixel type's maximum (a
+  12-bit detector saved as 16-bit is not checked), and neither applies to floating-point images.
 - **Annotation references on multiplexed tissue** carry the other components under the marker;
   see task 1. **Found spectra** of strongly overlapping dyes can be merged while the residual
   stays flat; see task 3. **Some FPbase curves are cut off** inside the detector range; see task 2.
@@ -1799,7 +1850,8 @@ full-resolution level. The message gives both.
 **A run is slow.** Unmix only the annotations you need, raise **Python processes** under Advanced
 (most useful above six components), and look at the [Limitations](#limitations).
 
-**Abundance looks wrong in bright areas.** Check the data check for W6 (saturation) and the
+**Abundance looks wrong in bright areas.** Check the run's [saturation warning](#saturation-report)
+and the data check for W6 (saturation) and the
 `Residual` channel: high residual marks pixels the references cannot explain (a low residual does
 not prove the references are complete; see Concepts).
 

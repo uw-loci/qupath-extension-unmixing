@@ -771,6 +771,12 @@ public final class UnmixingScripts {
                     "relative residual %s, %d unresolved pixels",
                     Double.isFinite(rel) ? String.format(java.util.Locale.ROOT, "%.4g", rel) : "n/a",
                     r.stats().nanPixels());
+            if (r.saturation() != null) {
+                run.build().saturation = r.saturation().toRecord(name);
+                if (run.build().saturation.warning != null) {
+                    logger.warn("Preview of {}: {}", name, run.build().saturation.warning);
+                }
+            }
             if (canceled != null && canceled.getAsBoolean()) {
                 throw new java.util.concurrent.CancellationException("Preview stopped.");
             }

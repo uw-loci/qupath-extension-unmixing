@@ -50,7 +50,12 @@ Extensions > Spectral Unmixing > Unmix images...
 - A live data check (Refused / Warning / Note, rules E1-E7, W1-W9, W11, I1-I4, I10): refused images are
   skipped with the reason, warnings need an acknowledgment, already-unmixed images (inForm
   component files, this extension's outputs) are refused, and saturation is checked on up to
-  about 4 million full-resolution pixels.
+  about 4 million full-resolution pixels (an estimate per channel).
+- Saturated pixels: every run, measurement and Preview counts the pixels at the pixel type's
+  maximum in each input channel over everything it processes, and warns at the end with the pixel
+  count, the area in um² (when the image has a pixel size) and the percentage per channel, in the
+  progress window, `run.txt`, the run log, Run history and `run.json`. Floating-point images are
+  reported as not measurable.
 - More components than channels are allowed, with a warning (W8) that lists how far each
   reference is from the nearest nonnegative mix of the others; a component close to such a mix
   gets its own warning (W9) naming the mix, with any number of components. Runs and Preview report

@@ -289,6 +289,58 @@ public final class RunRecord {
         public String notes;
     }
 
+    /** Saturated pixels per input channel over every pixel the run processed (raw values). */
+    public static final class Saturation {
+        /** The value counted as saturated, in words, or null when not measured. */
+        public String value;
+        /** Why saturation could not be measured (floating-point pixels), or null. */
+        public String notMeasured;
+        /** Pixels processed, summed over {@link #planes}. */
+        public long processedPixels;
+
+        public int planes;
+        /** One pixel's area in um^2, or null when the image has no pixel size. */
+        public Double pixelAreaUm2;
+
+        public Double processedAreaUm2;
+        /** Pixels saturated in at least one channel. */
+        public long anyChannelPixels;
+
+        public double anyChannelPercent;
+        /** One entry per input channel, saturated or not. */
+        public List<SaturatedChannel> channels;
+        /** The warning shown, or null when no pixel was saturated. */
+        public String warning;
+        /** What the count cannot see (a camera maximum below the file's). */
+        public String note;
+
+        /** @return the warning, "none" or why it was not measured, for run.txt */
+        public String toText() {
+            if (warning != null) {
+                return warning;
+            }
+            if (notMeasured != null) {
+                return "Saturation: could not be measured: " + notMeasured + ".";
+            }
+            return String.format(
+                    Locale.ROOT,
+                    "Saturation: no saturated pixels (value %s) in any channel of the %,d pixels processed.",
+                    value,
+                    processedPixels);
+        }
+    }
+
+    /** One input channel's saturated pixels. */
+    public static final class SaturatedChannel {
+        public int channel;
+        public String name;
+        public long pixels;
+        /** pixels x the pixel area, or null without a pixel size. */
+        public Double areaUm2;
+        /** Of the processed pixels. */
+        public double percent;
+    }
+
     /** One region annotation. */
     public static final class Shape {
         public String id;
@@ -330,6 +382,8 @@ public final class RunRecord {
         public String pixelSha256;
         /** What the data check's saturation sample read, or null. */
         public String saturationSample;
+        /** Saturated pixels counted over everything unmixed or measured, or null when nothing ran. */
+        public Saturation saturation;
         /** The region unmixed or measured. */
         public Region region;
         /** SHA-256 of the source values unmixed (see UnmixedImageServer.inputHash), or null. */
@@ -419,6 +473,8 @@ public final class RunRecord {
         public RemixScore remixScore;
         /** Linear channels: the entry, weights and comparison with the default solver, or null. */
         public Map<String, Object> linear;
+        /** Preview: saturated pixels in the preview's region, or null. */
+        public Saturation saturation;
     }
 
     /** One component a build made. */
@@ -702,6 +758,9 @@ public final class RunRecord {
                 if (im.remixScore != null) {
                     line(sb, "    %s", im.remixScore.toText());
                 }
+                if (im.saturation != null) {
+                    line(sb, "    %s", im.saturation.toText().replace("\n", "\n    "));
+                }
             }
         }
         if (options != null && !options.isEmpty()) {
@@ -740,6 +799,9 @@ public final class RunRecord {
             }
             if (build.remixScore != null) {
                 line(sb, "%s", build.remixScore.toText());
+            }
+            if (build.saturation != null) {
+                line(sb, "%s", build.saturation.toText());
             }
             if (build.linear != null) {
                 line(

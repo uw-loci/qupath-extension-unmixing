@@ -715,6 +715,7 @@ public final class UnmixImageJob {
             throw new IOException(computed.tilesFailed() + " of " + computed.tileCount() + " tiles failed: "
                     + computed.firstFailure());
         }
+        recordSaturation(t.name(), computed.saturationReport(), result, log);
         scoreRemix(t.name(), source, bounds, regionShape(region), result, log, corr);
         deleteQuietly(temp);
 
@@ -838,8 +839,10 @@ public final class UnmixImageJob {
         ImageServer<BufferedImage> source = data.getServer();
         result.region = regionRecord(region, bounds(source, true, region), true);
         int done = 0;
+        SaturationCount saturation = SaturationCount.forServer(source);
         for (PathObject a : region) {
             checkCanceled();
+            countSaturation(saturation, source, a);
             UnmixResult r = engine.measure(data, a, refs, settings.normalization(), corr);
             // The measurements' names say nothing about the run; the annotation's metadata does.
             a.getMetadata().put(UnmixedEntry.KEY_RUN, runId);
@@ -851,10 +854,60 @@ public final class UnmixImageJob {
             result.nanPixels += r.unresolvedPixels();
             done++;
         }
+        List<String> channelNames = new ArrayList<>();
+        source.getMetadata().getChannels().forEach(c -> channelNames.add(c.getName()));
+        recordSaturation(imageName, saturation.report(channelNames, source.getPixelCalibration(), 1), result, log);
         scoreRemix(imageName, source, bounds(source, true, region), regionShape(region), result, log, corr);
         addWorkflowStep(data, region);
         result.status = RunRecord.STATUS_COMPLETE;
         result.message = "Mean abundances written to " + done + " annotation(s)" + lowRemix(result);
+    }
+
+    /**
+     * Counts the saturated pixels of one region annotation, read tile by tile at full resolution
+     * (the solver's own read of the same region then comes from QuPath's tile cache). Overlapping
+     * annotations are each counted, as each is unmixed.
+     */
+    private static void countSaturation(SaturationCount count, ImageServer<BufferedImage> source, PathObject a)
+            throws IOException {
+        if (!count.measurable() || a.getROI() == null || !a.getROI().isArea()) {
+            return;
+        }
+        var roi = a.getROI();
+        RegionPlan plan = RegionPlan.of(roi, source.getWidth(), source.getHeight(), source.nChannels());
+        if (plan.problem() != null) {
+            return;
+        }
+        count.countRegion(
+                a.getID().toString(),
+                source,
+                plan.x(),
+                plan.y(),
+                plan.width(),
+                plan.height(),
+                roi.getZ(),
+                roi.getT(),
+                roi);
+    }
+
+    /**
+     * Writes an image's saturated-pixel counts to its record and log; a WARNING (log, run warnings,
+     * summary) when any channel has saturated pixels.
+     */
+    private void recordSaturation(
+            String name, SaturationCount.Report report, RunRecord.ImageResult result, RunLog log) {
+        result.saturation = report.toRecord(name);
+        String text = report.text(name);
+        log.event("%s", text);
+        log.event(
+                "%s: saturation counted over every processed pixel in %.2f s (summed over threads)",
+                name, report.seconds());
+        if (result.saturation.warning != null) {
+            warnings.add(result.saturation.warning);
+            logger.warn("{}", text);
+        } else {
+            logger.info("{}", text);
+        }
     }
 
     /** The region's annotations for this image, or null for the whole image. */
@@ -1000,15 +1053,28 @@ public final class UnmixImageJob {
                     record.images.size());
         }
         if (RunRecord.STATUS_CANCELED.equals(record.status)) {
-            return String.format(Locale.ROOT, "Stopped by you after %d of %d images.", ok, record.images.size());
+            return String.format(Locale.ROOT, "Stopped by you after %d of %d images.", ok, record.images.size())
+                    + saturationWarnings(record);
         }
         return String.format(
-                Locale.ROOT,
-                "Unmixed %d of %d images (%d failed, %d skipped).",
-                ok,
-                record.images.size(),
-                failed,
-                skipped);
+                        Locale.ROOT,
+                        "Unmixed %d of %d images (%d failed, %d skipped).",
+                        ok,
+                        record.images.size(),
+                        failed,
+                        skipped)
+                + saturationWarnings(record);
+    }
+
+    /** @return each image's saturation warning on its own line, or "" */
+    static String saturationWarnings(RunRecord record) {
+        StringBuilder sb = new StringBuilder();
+        for (RunRecord.ImageResult r : record.images) {
+            if (r.saturation != null && r.saturation.warning != null) {
+                sb.append('\n').append(r.saturation.warning);
+            }
+        }
+        return sb.toString();
     }
 
     /**

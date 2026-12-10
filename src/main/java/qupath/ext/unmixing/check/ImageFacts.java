@@ -48,6 +48,8 @@ import qupath.lib.regions.RegionRequest;
  * @param saturationSample what the saturation check read (level and downsample, or tiles), or null
  * @param unmixedBy what says the image is already unmixed (e.g. inForm's IsUnmixedComponent flag),
  *     or null when nothing does
+ * @param saturatedChannelFractions per channel, the fraction of sampled pixels at the type maximum
+ *     (an estimate from the sample), or null when not measured
  */
 public record ImageFacts(
         String name,
@@ -68,7 +70,8 @@ public record ImageFacts(
         List<String> saturatedChannels,
         String readError,
         String saturationSample,
-        String unmixedBy) {
+        String unmixedBy,
+        double[] saturatedChannelFractions) {
 
     private static final Logger logger = LoggerFactory.getLogger(ImageFacts.class);
 
@@ -81,6 +84,12 @@ public record ImageFacts(
         channelNames = channelNames == null ? List.of() : List.copyOf(channelNames);
         saturatedChannels = saturatedChannels == null ? List.of() : List.copyOf(saturatedChannels);
         wavelengthsNm = wavelengthsNm == null ? null : wavelengthsNm.clone();
+        saturatedChannelFractions = saturatedChannelFractions == null ? null : saturatedChannelFractions.clone();
+    }
+
+    @Override
+    public double[] saturatedChannelFractions() {
+        return saturatedChannelFractions == null ? null : saturatedChannelFractions.clone();
     }
 
     @Override
@@ -102,7 +111,7 @@ public record ImageFacts(
     public static ImageFacts unreadable(String name, String entryId, String error) {
         return new ImageFacts(
                 name, entryId, 0, 0, 0, List.of(), null, null, null, 0, null, 1, 1, false, null, List.of(), error, null,
-                null);
+                null, null);
     }
 
     /** @return a copy whose {@link #unmixedBy} is {@code why} */
@@ -126,7 +135,8 @@ public record ImageFacts(
                 saturatedChannels,
                 readError,
                 saturationSample,
-                why);
+                why,
+                saturatedChannelFractions);
     }
 
     /**
@@ -181,6 +191,7 @@ public record ImageFacts(
             PixelType type = server.getPixelType();
             Double satFraction = null;
             List<String> satChannels = List.of();
+            double[] satPerChannel = null;
             String sampleText = null;
             if (measureSaturation && !server.isRGB() && !type.isFloatingPoint()) {
                 Sample sample = sampleRegions(server);
@@ -188,6 +199,7 @@ public record ImageFacts(
                 double max = type.getUpperBound().doubleValue();
                 long hits = 0;
                 long total = 0;
+                long[] perChannel = new long[server.nChannels()];
                 java.util.TreeSet<Integer> hitChannels = new java.util.TreeSet<>();
                 for (RegionRequest rr : sample.requests()) {
                     BufferedImage img = server.readRegion(rr);
@@ -199,8 +211,15 @@ public record ImageFacts(
                     hits += Math.round(s.fraction() * n);
                     total += n;
                     hitChannels.addAll(s.channels());
+                    for (int c = 0; c < Math.min(perChannel.length, s.perChannel().length); c++) {
+                        perChannel[c] += s.perChannel()[c];
+                    }
                 }
                 satFraction = total == 0 ? 0.0 : hits / (double) total;
+                satPerChannel = new double[perChannel.length];
+                for (int c = 0; c < perChannel.length; c++) {
+                    satPerChannel[c] = total == 0 ? 0.0 : perChannel[c] / (double) total;
+                }
                 List<String> sc = new ArrayList<>();
                 for (int c : hitChannels) {
                     sc.add(c < names.size() ? names.get(c) : "channel " + (c + 1));
@@ -226,7 +245,8 @@ public record ImageFacts(
                     satChannels,
                     null,
                     sampleText,
-                    alreadyUnmixed(server, names));
+                    alreadyUnmixed(server, names),
+                    satPerChannel);
         } catch (Exception | LinkageError e) {
             logger.warn("Could not read image facts of {}: {}", name, e.toString());
             return unreadable(name, entryId, e.getMessage() == null ? e.toString() : e.getMessage());
@@ -291,8 +311,9 @@ public record ImageFacts(
     /**
      * @param fraction pixels with any channel at {@code max}, over all pixels
      * @param channels indices of channels with any pixel at {@code max}
+     * @param perChannel pixels at {@code max}, per channel
      */
-    record Saturation(double fraction, List<Integer> channels) {}
+    record Saturation(double fraction, List<Integer> channels, long[] perChannel) {}
 
     /** Counts pixels with any band at {@code max}. */
     static Saturation saturation(BufferedImage img, double max) {
@@ -302,6 +323,7 @@ public record ImageFacts(
         int bands = r.getNumBands();
         boolean[] pixelHit = new boolean[w * h];
         boolean[] bandHit = new boolean[bands];
+        long[] perBand = new long[bands];
         double[] row = new double[w];
         for (int b = 0; b < bands; b++) {
             for (int y = 0; y < h; y++) {
@@ -310,6 +332,7 @@ public record ImageFacts(
                     if (row[x] >= max) {
                         pixelHit[y * w + x] = true;
                         bandHit[b] = true;
+                        perBand[b]++;
                     }
                 }
             }
@@ -326,7 +349,7 @@ public record ImageFacts(
                 channels.add(b);
             }
         }
-        return new Saturation(w * h == 0 ? 0 : n / (double) (w * h), channels);
+        return new Saturation(w * h == 0 ? 0 : n / (double) (w * h), channels, perBand);
     }
 
     /**

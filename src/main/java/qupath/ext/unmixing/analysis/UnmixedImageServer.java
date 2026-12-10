@@ -73,6 +73,7 @@ public final class UnmixedImageServer extends AbstractTileableImageServer {
             new java.util.concurrent.ConcurrentSkipListMap<>();
     private final java.util.concurrent.ConcurrentSkipListMap<String, byte[]> inputHashes =
             new java.util.concurrent.ConcurrentSkipListMap<>();
+    private final SaturationCount saturation;
 
     /**
      * The output's channels: one per component, then {@code Residual}. A component named like a
@@ -159,6 +160,7 @@ public final class UnmixedImageServer extends AbstractTileableImageServer {
         }
         this.metadata = builder.build();
         this.colorModel = ColorModelFactory.createColorModel(PixelType.FLOAT32, channels);
+        this.saturation = SaturationCount.forServer(source);
     }
 
     @Override
@@ -190,6 +192,7 @@ public final class UnmixedImageServer extends AbstractTileableImageServer {
             tilesSkipped.incrementAndGet();
             float[][] zeros = new float[bandsOut][w * h];
             inputHashes.put(tileKey(request), new byte[0]);
+            saturation.put(tileKey(request), 0, new long[source.nChannels()], null);
             remember(request, zeros);
             return image(zeros, w, h);
         }
@@ -198,8 +201,12 @@ public final class UnmixedImageServer extends AbstractTileableImageServer {
         int c = source.nChannels();
         float[] chw = new float[c * w * h];
         Raster raster = img.getRaster();
+        long[] saturated = new long[c];
+        boolean[] anySaturated = saturation.measurable() ? new boolean[w * h] : null;
         for (int b = 0; b < c; b++) {
             float[] band = raster.getSamples(0, 0, w, h, b, (float[]) null);
+            // Raw values, before the region mask or anything else changes them.
+            saturated[b] = saturation.countBand(band, mask, anySaturated);
             if (mask != null) {
                 for (int i = 0; i < band.length; i++) {
                     if (mask[i] == 0) {
@@ -209,6 +216,8 @@ public final class UnmixedImageServer extends AbstractTileableImageServer {
             }
             System.arraycopy(band, 0, chw, b * w * h, w * h);
         }
+        saturation.put(
+                tileKey(request), mask == null ? (long) w * h : SaturationCount.ones(mask), saturated, anySaturated);
         rememberInput(request, chw);
         TileUnmixer.Result result = unmixer.unmix(chw, c, h, w);
         if (result.bands().length != components + 1) {
@@ -346,6 +355,20 @@ public final class UnmixedImageServer extends AbstractTileableImageServer {
     /** @return the first tile failure's message, or null */
     public String firstFailure() {
         return firstFailure;
+    }
+
+    /** @return the saturated-pixel counts over every tile computed so far (raw source values) */
+    public SaturationCount saturation() {
+        return saturation;
+    }
+
+    /** @return {@link #saturation()} as a report, with the source's channel names and pixel size */
+    public SaturationCount.Report saturationReport() {
+        List<String> names = new ArrayList<>();
+        for (ImageChannel ch : source.getMetadata().getChannels()) {
+            names.add(ch.getName());
+        }
+        return saturation.report(names, source.getPixelCalibration(), metadata.getSizeZ() * metadata.getSizeT());
     }
 
     /** @return the counts summed over every tile so far */

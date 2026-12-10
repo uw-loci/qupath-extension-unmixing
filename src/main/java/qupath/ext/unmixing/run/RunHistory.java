@@ -202,7 +202,12 @@ public final class RunHistory {
                 id,
                 rec.kind == null ? kind : rec.kind,
                 started.isEmpty() ? startedFromId(id) : started,
-                readOne ? "1 read" : imagesSummary(rec.images),
+                readOne
+                        ? "1 read"
+                                + (rec.build.saturation != null && rec.build.saturation.warning != null
+                                        ? ", saturated"
+                                        : "")
+                        : imagesSummary(rec.images),
                 refs == null ? indexRefs : setName(refs),
                 refs == null ? "" : Integer.toString(refs.nComponents),
                 rec.settings == null || rec.settings.normalization == null ? "" : rec.settings.normalization,
@@ -217,7 +222,7 @@ public final class RunHistory {
                 outputNames);
     }
 
-    /** @return e.g. "2 ok, 1 skipped" */
+    /** @return e.g. "2 ok, 1 skipped, 1 saturated" (images with saturated pixels) */
     static String imagesSummary(List<RunRecord.ImageResult> images) {
         Map<String, Integer> counts = new LinkedHashMap<>();
         for (String word : List.of("ok", "skipped", "failed", "stopped", "not finished")) {
@@ -240,6 +245,12 @@ public final class RunHistory {
                 parts.add(n + " " + word);
             }
         });
+        long saturated = images.stream()
+                .filter(im -> im.saturation != null && im.saturation.warning != null)
+                .count();
+        if (saturated > 0) {
+            parts.add(saturated + " saturated");
+        }
         return String.join(", ", parts);
     }
 
