@@ -52,6 +52,9 @@ public final class LinearEntry {
     /** Option (besides the unmixing options): compare with the default solver on a sample (default true). */
     public static final String OPTION_COMPARE = "compare";
 
+    /** Entry metadata: saturated pixels in the comparison's pixel sample (an estimate). */
+    public static final String KEY_SATURATION = "Unmixing linear saturation (sample)";
+
     private LinearEntry() {}
 
     /**
@@ -62,13 +65,15 @@ public final class LinearEntry {
      * @param check the comparison with the default solver, or null when it was not made
      * @param checkError why there is no comparison, or null
      * @param runId the run record's ID
+     * @param saturation saturated pixels in the pixel sample, an estimate
      */
     public record Created(
             ProjectImageEntry<BufferedImage> entry,
             LinearChannels.Weights weights,
             LinearChannels.Check check,
             String checkError,
-            String runId) {
+            String runId,
+            SaturationCount.Report saturation) {
 
         /** @return a few lines for the log, the dialog and scripts */
         public String summary() {
@@ -84,7 +89,14 @@ public final class LinearEntry {
             sb.append(' ');
             sb.append(check != null ? check.text() : "Not compared with the default solver: " + checkError);
             sb.append(" Run ").append(runId).append('.');
+            sb.append('\n').append(saturationText());
             return sb.toString();
+        }
+
+        /** @return the saturation estimate in words, named after the source image */
+        public String saturationText() {
+            String source = entry.getMetadata().get(UnmixedEntry.KEY_SOURCE_IMAGE);
+            return saturation.text(source == null ? "The source image" : source);
         }
     }
 
@@ -208,12 +220,42 @@ public final class LinearEntry {
                     LinearChannels.compute(names, channelNames, basis, settings.normalization(), corr.offset());
             run.event("Weights: %s", weights.toJson());
 
+            // One pixel sample for the saturation estimate and the comparison; reading it starts no Python.
+            ImageRegion plane =
+                    ImageRegion.createInstance(0, 0, server.getWidth(), server.getHeight(), settings.z(), settings.t());
+            RemixScore.Sample sample = null;
+            String sampleError = null;
+            try {
+                sample = RemixScore.samplePixels(server, plane, null);
+                run.build().sample = sample.description();
+            } catch (IOException | RuntimeException e) {
+                sampleError = e.getMessage() == null ? e.toString() : e.getMessage();
+            }
+            SaturationCount count = sample != null
+                    ? SaturationCount.forServer(server)
+                    : SaturationCount.notMeasured(
+                            server.nChannels(), "the pixel sample could not be read (" + sampleError + ")");
+            if (sample != null) {
+                count.countSample(sample.pixels());
+            }
+            SaturationCount.Report saturation =
+                    count.reportSample(channelNames, sample == null ? null : sample.description());
+            run.build().saturation = saturation.toRecord(source.getImageName());
+            String saturationText = saturation.text(source.getImageName());
+            run.event("%s", saturationText);
+            if (saturation.anySaturated() && saturation.notMeasured() == null) {
+                logger.warn("Linear channels: {}", saturationText);
+            }
+
             LinearChannels.Check check = null;
             String checkError = null;
             if (compare) {
                 note(status, "Comparing with the default solver on a sample...");
                 try {
-                    check = compareOnSample(server, basis, weights, settings, engine, run);
+                    if (sample == null) {
+                        throw new IOException("the pixel sample could not be read: " + sampleError);
+                    }
+                    check = compareOnSample(sample, basis, weights, settings, engine);
                     logger.info("Linear channels of {}: {}", source.getImageName(), check.text());
                 } catch (IOException | RuntimeException e) {
                     checkError = e.getMessage() == null ? e.toString() : e.getMessage();
@@ -232,10 +274,11 @@ public final class LinearEntry {
             ImageServer<BufferedImage> virtual = LinearChannels.buildServer(server, weights, name);
             Map<String, String> meta =
                     metadata(source, refs, paths, copy, run.runId(), settings, weights, check, checkError);
+            meta.put(KEY_SATURATION, saturationText.replace("\n  ", " | "));
             ProjectImageEntry<BufferedImage> entry =
                     addEntry(project, source, imageData, virtual, name, meta, settings);
 
-            Created created = new Created(entry, weights, check, checkError, run.runId());
+            Created created = new Created(entry, weights, check, checkError, run.runId(), saturation);
             Map<String, Object> linear = new LinkedHashMap<>();
             linear.put("about", LinearChannels.ABOUT);
             linear.put("entryId", entry.getID());
@@ -264,19 +307,14 @@ public final class LinearEntry {
         return r != null ? r : refs.values();
     }
 
-    /** Reads the sample, solves it with the default solver and compares. */
+    /** Solves the sample with the default solver and compares. */
     private static LinearChannels.Check compareOnSample(
-            ImageServer<BufferedImage> server,
+            RemixScore.Sample sample,
             double[][] basis,
             LinearChannels.Weights weights,
             UnmixingSettings settings,
-            UnmixImageJob.Engine engine,
-            ReferenceRuns.Run run)
+            UnmixImageJob.Engine engine)
             throws IOException {
-        ImageRegion plane =
-                ImageRegion.createInstance(0, 0, server.getWidth(), server.getHeight(), settings.z(), settings.t());
-        RemixScore.Sample sample = RemixScore.samplePixels(server, plane, null);
-        run.build().sample = sample.description();
         double[][] px = sample.pixels();
         if (px.length < 2) {
             throw new IOException("fewer than two sampled pixels have signal");

@@ -306,13 +306,102 @@ class SaturationRunTest {
         assertTrue(r.saturationText().contains("Ch1 5,000 pixels = 1,250.0 um^2 = 25.0 %"), r.saturationText());
     }
 
+    private JsonObject buildSaturationOf(String runId) throws Exception {
+        UnmixingPaths paths = UnmixingPaths.forProject(project);
+        JsonObject rec =
+                JsonParser.parseString(Files.readString(paths.runJson(runId))).getAsJsonObject();
+        JsonObject build = rec.getAsJsonObject("build");
+        assertTrue(build.has("saturation") && build.get("saturation").isJsonObject(), "no saturation in " + build);
+        return build.getAsJsonObject("saturation");
+    }
+
+    @Test
+    void linearChannelsEstimateSaturationFromTheComparisonSample() throws Exception {
+        setUp(0.5);
+
+        LinearEntry.Created made = LinearEntry.create(
+                project, imageData, refsName, Map.of(), new UnmixImageJobTest.FakeEngine(refs.values()), null);
+
+        String summary = made.summary();
+        assertTrue(summary.contains("an estimate from a sample"), summary);
+        assertTrue(summary.contains("saturated pixels (value 65535, the largest UINT16 value)"), summary);
+        assertTrue(summary.contains("\n  Ch1 "), summary);
+        String meta = made.entry().getMetadata().values().stream()
+                .filter(v -> v.contains("an estimate from a sample"))
+                .findFirst()
+                .orElse(null);
+        assertTrue(
+                meta != null && meta.contains("Ch1"),
+                String.valueOf(made.entry().getMetadata()));
+        JsonObject sat = buildSaturationOf(made.runId());
+        long sampled = sat.get("processed_pixels").getAsLong();
+        // Ch1 is saturated in x < 50 of 600, about 8.3 % of the image.
+        double percent = channel(sat, 1).get("percent").getAsDouble();
+        assertTrue(sampled > 1000, "sampled " + sampled);
+        assertEquals(100.0 * 50 / 600, percent, 3.0);
+        assertTrue(sat.get("sample").getAsString().contains("pixels with signal"), sat.toString());
+    }
+
+    @Test
+    void linearChannelsWithoutTheComparisonStillCountTheSample() throws Exception {
+        setUp(0.5);
+
+        LinearEntry.Created made =
+                LinearEntry.create(project, imageData, refsName, Map.of("compare", false), null, null);
+
+        assertTrue(made.summary().contains("an estimate from a sample"), made.summary());
+        assertTrue(buildSaturationOf(made.runId()).get("processed_pixels").getAsLong() > 1000);
+    }
+
+    @Test
+    void aSampleWithoutSaturatedPixelsSaysNoneInTheSampleNotNone() throws Exception {
+        setUp(0.5);
+        // The same image without its saturated areas, as a second project entry.
+        Path clean = tmp.resolve("images/clean_32ch.ome.tif");
+        try (var server = new SaturatedServer(refs.values(), 0.5, false)) {
+            new OMEPyramidWriter.Builder(server)
+                    .downsamples(1.0)
+                    .tileSize(256)
+                    .channelsInterleaved()
+                    .uncompressed()
+                    .build()
+                    .writeSeries(clean.toString());
+        }
+        ImageServer<BufferedImage> cs = ImageServers.buildServer(clean.toUri());
+        ProjectImageEntry<BufferedImage> ce = project.addImage(cs.getBuilder());
+        ce.setImageName("clean_32ch.ome.tif");
+        ImageData<BufferedImage> cd = new ImageData<>(cs);
+        ce.saveImageData(cd);
+        project.syncChanges();
+        try {
+            LinearEntry.Created made = LinearEntry.create(project, cd, refsName, Map.of("compare", false), null, null);
+
+            String summary = made.summary();
+            assertTrue(summary.contains("none in the sample"), summary);
+            assertFalse(
+                    summary.contains(
+                            "no saturated pixels (value 65535, the largest UINT16 value) in any" + " channel of the"),
+                    summary);
+        } finally {
+            cs.close();
+        }
+    }
+
     /** 32-channel uint16: the two harness abundances, plus the saturated areas in the class comment. */
     static final class SaturatedServer extends AbstractTileableImageServer {
         private final double[][] refs;
         private final ImageServerMetadata metadata;
 
+        private final boolean saturate;
+
         SaturatedServer(double[][] refs, Double pixelSize) {
+            this(refs, pixelSize, true);
+        }
+
+        /** @param saturate false for the same image without the saturated areas */
+        SaturatedServer(double[][] refs, Double pixelSize, boolean saturate) {
             this.refs = refs;
+            this.saturate = saturate;
             List<ImageChannel> channels = new ArrayList<>();
             for (int c = 0; c < refs[0].length; c++) {
                 channels.add(ImageChannel.getInstance("Ch" + c, ImageChannel.getDefaultChannelColor(c)));
@@ -341,7 +430,9 @@ class SaturationRunTest {
                     int iy = t.getImageY() + y;
                     for (int ch = 0; ch < c; ch++) {
                         int v = (int) Math.round(500 * refs[0][ch] + 700 * refs[1][ch]);
-                        if (ch == 1 && ix < 50) {
+                        if (!saturate) {
+                            // keep v
+                        } else if (ch == 1 && ix < 50) {
                             v = 65535;
                         } else if (ch == 3 && ix >= 300 && ix < 310 && iy >= 300 && iy < 310) {
                             v = 65535;
@@ -367,7 +458,7 @@ class SaturationRunTest {
 
         @Override
         protected String createID() {
-            return "saturated-test-" + System.identityHashCode(this);
+            return "saturated-test-" + saturate + "-" + System.identityHashCode(this);
         }
 
         @Override
