@@ -190,8 +190,8 @@ public final class LinearEntry {
             run.build().z = settings.z();
             run.build().t = settings.t();
 
-            LinearChannels.Weights weights =
-                    LinearChannels.compute(names, channelNames, basis(refs), settings.normalization(), offsets(server));
+            LinearChannels.Weights weights = LinearChannels.compute(
+                    names, channelNames, basis(refs, server), settings.normalization(), offsets(server));
             run.event("Weights: %s", weights.toJson());
 
             LinearChannels.Check check = null;
@@ -237,11 +237,16 @@ public final class LinearEntry {
     }
 
     /**
-     * The references as the solver receives them. Exposure scaling, once the image and references
-     * carry exposures, is applied here (rescaled per channel before normalization), so the weights
-     * fold it in.
+     * The references as the solver receives them for this image: {@code [K][C]}, before
+     * normalization. Both the weights and the comparison's solver use this one array, so exposure
+     * scaling done here folds into the weights. Reference exposures are per component and channel
+     * (row provenance {@code exposures_ms}), so the rescaling is per element:
+     * {@code values[k][c] * imageExposure[c] / referenceExposure[k][c]}. No rescaling yet.
+     *
+     * @param refs the reference set
+     * @param server the source image, whose exposures the references are rescaled to
      */
-    static double[][] basis(ReferenceSet refs) {
+    static double[][] basis(ReferenceSet refs, ImageServer<BufferedImage> server) {
         return refs.values();
     }
 
@@ -283,7 +288,7 @@ public final class LinearEntry {
         solver.start(1);
         TileUnmixer.Result r;
         try {
-            r = solver.unmixer(basis(refs), settings).unmix(chw, c, 1, n);
+            r = solver.unmixer(basis(refs, server), settings).unmix(chw, c, 1, n);
         } finally {
             solver.finish();
         }
