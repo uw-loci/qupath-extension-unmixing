@@ -68,4 +68,15 @@ class UnmixImagesDialogInputsTest {
                 UnmixImagesDialog.offsetProblem(UnmixImagesDialog.OFFSET_TYPED, "10, 20", null, -1, false),
                 "project mode: the count is checked per image when the run starts");
     }
+
+    @Test
+    void theOffsetChoiceBecomesTheSameOptionsForRunAndLinearChannels() {
+        assertEquals(
+                java.util.Map.of("offsetClass", "Glass"),
+                UnmixImagesDialog.inputOptions(UnmixImagesDialog.OFFSET_CLASS, "Glass", ""));
+        assertEquals(
+                java.util.Map.of("offset", "10, 20"),
+                UnmixImagesDialog.inputOptions(UnmixImagesDialog.OFFSET_TYPED, null, "10, 20"));
+        assertTrue(UnmixImagesDialog.inputOptions("None", null, "10").isEmpty());
+    }
 }

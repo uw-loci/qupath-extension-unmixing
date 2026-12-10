@@ -1181,12 +1181,26 @@ public final class UnmixImagesDialog {
         o.put("copyAnnotations", copyBox.isSelected());
         o.put("existing", existingCombo.getSelectionModel().getSelectedIndex() == 1 ? "add" : "update");
         o.put("workers", workersAuto ? 0 : workersSpinner.getValue());
-        if (OFFSET_CLASS.equals(offsetCombo.getValue()) && offsetClassCombo.getValue() != null) {
-            o.put("offsetClass", offsetClassCombo.getValue());
-        } else if (OFFSET_TYPED.equals(offsetCombo.getValue())) {
-            o.put("offset", offsetField.getText());
-        }
+        o.putAll(inputOptions(offsetCombo.getValue(), offsetClassCombo.getValue(), offsetField.getText()));
         o.put("trigger", RunRecord.TRIGGER_DIALOG);
+        return o;
+    }
+
+    /**
+     * The offset options for the choice in the dialog, shared by Run and Linear channels.
+     *
+     * @param choice the Subtract offset choice
+     * @param offsetClass the background class, or null
+     * @param typed the typed offset values
+     * @return {@code offsetClass} or {@code offset}, or nothing for None
+     */
+    static Map<String, Object> inputOptions(String choice, String offsetClass, String typed) {
+        Map<String, Object> o = new LinkedHashMap<>();
+        if (OFFSET_CLASS.equals(choice) && offsetClass != null) {
+            o.put("offsetClass", offsetClass);
+        } else if (OFFSET_TYPED.equals(choice)) {
+            o.put("offset", typed);
+        }
         return o;
     }
 
@@ -1392,6 +1406,7 @@ public final class UnmixImagesDialog {
         options.put("z", viewer == null ? 0 : Math.max(0, viewer.getZPosition()));
         options.put("t", viewer == null ? 0 : Math.max(0, viewer.getTPosition()));
         options.put("copyAnnotations", copyBox.isSelected());
+        options.putAll(inputOptions(offsetCombo.getValue(), offsetClassCombo.getValue(), offsetField.getText()));
         options.put("trigger", RunRecord.TRIGGER_DIALOG);
         options.put(LinearEntry.OPTION_COMPARE, compare);
         linearBusy = true;
