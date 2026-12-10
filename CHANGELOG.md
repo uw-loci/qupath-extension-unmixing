@@ -130,7 +130,7 @@ NVIDIA cards, Linux and Windows; off by default.
   Used for unmixing to an image, Measurements, Preview and the re-mix score. On the processor it
   is about as fast as least squares with 5 channels and 10 times slower with 32 (1.5 s against
   2.5 s, 23 s against 2.3 s per tile); on the card 0.1-1.6 s per tile.
-- Run records, the fingerprint (`solver=rl(iterations=...,tolerance=...)`), the data check (I5,
+- Run records, the fingerprint (`solver=rl(iterations=...,tolerance=...)`), the data check (I20,
   and W8's text) and the image metadata say when it ran.
 
 ### Records and tools

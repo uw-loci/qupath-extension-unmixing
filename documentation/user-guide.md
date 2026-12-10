@@ -911,9 +911,9 @@ records can be searched.
 | I1 | Note | Wavelengths unknown for the image or the set; only the channel count was checked. |
 | I2 | Note | The image has z-slices or time points; says whether only the current plane or every plane is unmixed. |
 | I3 | Note | More than six components: they are fit pixel by pixel (LUMIC's nnls method), several times slower than up to six. More Python processes help, and so does the optional [GPU solver](#gpu-solver) (NVIDIA cards). |
-| I5 | Note | The [Poisson solver](#richardson-lucy) is chosen. Names it, says it expects pixel values with any camera offset or background already subtracted (values below 0 are set to 0 and counted in the run record), and that it is slower than NNLS on the processor. Replaces I3. |
 | I4 | Note | At most eight integer channels with no wavelengths, or with wavelengths more than 20 nm apart (median gap). If these are filter channels rather than a lambda stack, unmixing corrects crosstalk between them. Every dye on the slide, autofluorescence included, needs a reference, and with more components than channels the result depends on how different their signatures are (W8). Measure references on single-stain control slides scanned with the same filters; emission curves need detector bands. |
 | I10 | Note | The references were measured at other exposures than this image, or are exposure-free curves; each is rescaled, channel by channel, to the image's exposures before the fit. Gives the range of factors (image / reference exposure) per component and names the exposure-free ones. Rescaling assumes counts proportional to exposure once the offset is removed. A note, not a warning: it needs no acknowledgment and `failOnWarnings` does not skip the image. |
+| I20 | Note | The [Poisson solver](#richardson-lucy) is chosen. Names it, says it expects pixel values with any camera offset or background already subtracted (values below 0 are set to 0 and counted in the run record), and that it is slower than NNLS on the processor. Replaces I3. Numbered in the 20s, which are kept for the Poisson solver. |
 
 W3, W4 and W5 compare an image with the other images of the same run (only those with the
 reference set's channel count), so the same image can get them in one run and not in another.
@@ -1436,7 +1436,7 @@ saved as `detector_coverage` in the reference file.
 
 | Method | What it does |
 |---|---|
-| `check(project, imageNames, references)` | The data check, no unmixing. `imageNames` null = every image that is not an unmixed output. Returns a report; `.toText()` gives the readable form. Add a fourth argument `'rl'` to check for the [Poisson solver](#richardson-lucy) (its W8 text and the I5 note differ). |
+| `check(project, imageNames, references)` | The data check, no unmixing. `imageNames` null = every image that is not an unmixed output. Returns a report; `.toText()` gives the readable form. Add a fourth argument `'rl'` to check for the [Poisson solver](#richardson-lucy) (its W8 text and the I20 note differ). |
 | `checkImage(project, entry, imageData, references, planes)` | The data check for one open image, as the dialog shows it; a sixth argument `'rl'` as for `check`. |
 | `unmixImage(imageData, references, options)` | Unmixes one image of the current project into a new entry. With `region: 'annotations'`, the selected area annotations set the region. Returns the outcome; a failed run throws. |
 | `unmixEntry(project, entry, imageData, references, options, regionAnnotations)` | The same for a given project entry (used by `rerun.groovy`). |

@@ -299,7 +299,7 @@ class UnmixImageJobTest {
                 im.fingerprintParts.get("settings"));
         String text = Files.readString(paths.runText(outcome.runId()));
         assertTrue(text.contains("Richardson-Lucy: Poisson maximum likelihood"), text);
-        assertTrue(text.contains("[NOTE]") && text.contains("(I5)"), text);
+        assertTrue(text.contains("[NOTE]") && text.contains("(I20)"), text);
         assertTrue(byId(outcome.outputEntryId())
                 .getMetadata()
                 .get(UnmixedEntry.KEY_UNMIXED_WITH)

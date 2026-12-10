@@ -320,7 +320,7 @@ class PreflightTest {
                         + "Richardson-Lucy solver, which depends much less on the normalization. For a unique "
                         + "answer, record more channels than components (a lambda stack).",
                 only(r, "W8").message());
-        assertTrue(r.rows("I5").isEmpty(), "no solver note for the default solver");
+        assertTrue(r.rows("I20").isEmpty(), "no solver note for the default solver");
         assertEquals(Severity.WARNING, only(r, "W8").severity());
         assertFalse(r.isRefused("a"), r.toText());
         assertEquals(List.of("a"), r.imagesToRun());
@@ -348,13 +348,13 @@ class PreflightTest {
     }
 
     @Test
-    void i5NamesTheRichardsonLucySolverAndWhatItNeeds() throws IOException {
+    void i20NamesTheRichardsonLucySolverAndWhatItNeeds() throws IOException {
         PreflightReport r = check(refs4(), new Preflight.Options("all", -1, null).withSolver("rl"), image("a"));
-        PreflightReport.Row row = only(r, "I5");
+        PreflightReport.Row row = only(r, "I20");
         assertEquals(Severity.INFO, row.severity());
         assertTrue(row.message().startsWith("Solver: Richardson-Lucy (Poisson maximum likelihood"), row.message());
         assertTrue(row.message().contains("offset or background already subtracted"), row.message());
-        assertTrue(check(refs4(), image("a")).rows("I5").isEmpty());
+        assertTrue(check(refs4(), image("a")).rows("I20").isEmpty());
     }
 
     @Test
