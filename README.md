@@ -101,12 +101,16 @@ that does not depend on the microscope maker's software.
   regions held 42-60 % of their marker's light and the unmixed markers came out 1.5-2 times too
   bright. Use single-stain control slides (one dye each, plus an unstained slide), or, for lambda
   stacks, fluorophore curves.
-- **References and image must be in the same units**: recorded with the same exposure and gain in
-  every channel, or rescaled to the image's exposures before use. The extension cannot rescale, and
-  the data check cannot see exposures. On a follicular lymphoma Vectra core, references measured
-  on single-stain library slides at other exposures gave a CD8 channel that was 98.7 % zeros (r
-  -0.02 against inForm); rescaled to the core's exposures, the seven stains agreed with inForm at r
-  0.98-1.00. The only sign of the problem was a higher relative residual (0.20 against 0.08).
+- **References and image must be in the same units**: recorded with the same gain, and with the
+  same exposure in every channel unless both record their exposures. When they do (Vectra/Nuance
+  `.im3` files and OME files with exposure times are read; other files need the exposures
+  entered), the references are rescaled to each image's exposures before the fit and the data
+  check says so; when only one side is known it warns. On a follicular lymphoma Vectra core with
+  references from single-stain library slides scanned at other exposures, the default (rescaled)
+  run agreed with inForm at r 0.98-1.00 for the seven stains; with rescaling turned off, CD8 was
+  98.7 % zeros (r -0.02) and only a higher relative residual (0.20 against 0.08) showed it.
+- **A detector offset is subtracted only when you give it** (per channel, or measured on
+  background annotations, in scripts); otherwise it adds to every abundance.
 - **Images that are already unmixed** are refused (rule E7): PerkinElmer inForm component files and
   this extension's own outputs. A floating-point image without channel wavelengths gets a warning
   (W7). An unmixed export saved as 8- or 16-bit without such a flag is not recognized, so check

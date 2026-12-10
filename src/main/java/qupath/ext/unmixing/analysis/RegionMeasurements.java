@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import org.apposed.appose.NDArray;
 import org.apposed.appose.Service.Task;
+import qupath.ext.unmixing.inputs.InputCorrection;
 import qupath.ext.unmixing.service.ApposeArrays;
 import qupath.ext.unmixing.service.ApposeUnmixingService;
 import qupath.ext.unmixing.spectra.ReferenceSet;
@@ -46,6 +47,21 @@ public final class RegionMeasurements {
             ReferenceSet refs,
             String normalization)
             throws IOException {
+        return measure(service, imageData, annotation, refs, normalization, InputCorrection.NONE);
+    }
+
+    /**
+     * As {@link #measure(ApposeUnmixingService, ImageData, PathObject, ReferenceSet, String)}, with
+     * the image's offset subtracted and the references rescaled as {@code corr} says.
+     */
+    public static UnmixResult measure(
+            ApposeUnmixingService service,
+            ImageData<BufferedImage> imageData,
+            PathObject annotation,
+            ReferenceSet refs,
+            String normalization,
+            InputCorrection corr)
+            throws IOException {
         ROI roi = annotation == null ? null : annotation.getROI();
         if (roi == null || !roi.isArea()) {
             throw new IllegalArgumentException("An area annotation is required");
@@ -68,8 +84,11 @@ public final class RegionMeasurements {
                 bands[i] = i;
             }
             image = ApposeArrays.bandsFloat32CHW(img, bands);
+            InputCorrection.subtractOffset(
+                    ApposeArrays.bytes(image), bands.length, plan.width() * plan.height(), corr.offset());
             mask = ApposeArrays.roiMaskUint8HW(roi, plan.x(), plan.y(), plan.width(), plan.height());
-            basis = ApposeArrays.float64Matrix(refs.values(), refs.nComponents(), refs.nChannels());
+            double[][] values = corr.references() != null ? corr.references() : refs.values();
+            basis = ApposeArrays.float64Matrix(values, refs.nComponents(), refs.nChannels());
             Map<String, Object> inputs = new LinkedHashMap<>();
             inputs.put("image", image);
             inputs.put("mask", mask);

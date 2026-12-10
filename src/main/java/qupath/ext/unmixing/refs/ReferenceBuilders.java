@@ -25,6 +25,7 @@ import java.util.TreeSet;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import qupath.ext.unmixing.check.ImageFacts;
+import qupath.ext.unmixing.inputs.OffsetSpec;
 import qupath.ext.unmixing.run.RunRecord;
 import qupath.ext.unmixing.run.UnmixingPaths;
 import qupath.ext.unmixing.spectra.DetectorSpec;
@@ -51,12 +52,21 @@ public final class ReferenceBuilders {
             Map<String, ?> options)
             throws IOException {
         UnmixingPaths.requireProject(project);
-        Opts o = new Opts(options, "grouping", "brighterHalf", "skipSaturated", "overwrite", "withoutNames");
+        Opts o = new Opts(
+                options,
+                "grouping",
+                "brighterHalf",
+                "skipSaturated",
+                "overwrite",
+                "withoutNames",
+                "offset",
+                "offsetClass");
         Path target = target(project, name);
         AnnotationReferences.Options ao = new AnnotationReferences.Options(
                 o.string("grouping", AnnotationReferences.GROUP_AUTO),
                 o.bool("brighterHalf", false),
-                o.bool("skipSaturated", true));
+                o.bool("skipSaturated", true),
+                OffsetSpec.of(o.map().get("offset"), o.string("offsetClass", "")));
         ProjectImageEntry<BufferedImage> entry = project.getEntry(imageData);
         String imageName = imageName(entry, imageData);
         String entryId = entry == null ? null : entry.getID();
@@ -69,7 +79,15 @@ public final class ReferenceBuilders {
                     ReferenceRuns.image(run, imageData, imageName, entryId);
                     ReferenceRuns.regions(run, annotations);
                     AnnotationReferences.Result r = AnnotationReferences.measure(
-                            runner, imageData, imageName, entryId, annotations, ao, null, null);
+                            runner,
+                            imageData,
+                            imageName,
+                            entryId,
+                            entry == null ? null : entry.getMetadata(),
+                            annotations,
+                            ao,
+                            null,
+                            null);
                     for (ReferenceDraft.Component c : r.components()) {
                         c.putProvenance("skip_saturated", ao.skipSaturated());
                         c.putProvenance("brighter_half", ao.brighterHalf());
@@ -107,7 +125,15 @@ public final class ReferenceBuilders {
             ImageData<BufferedImage> current)
             throws IOException {
         UnmixingPaths.requireProject(project);
-        Opts o = new Opts(options, "grouping", "brighterHalf", "skipSaturated", "overwrite", "withoutNames");
+        Opts o = new Opts(
+                options,
+                "grouping",
+                "brighterHalf",
+                "skipSaturated",
+                "overwrite",
+                "withoutNames",
+                "offset",
+                "offsetClass");
         Path target = target(project, name);
         boolean overwrite = o.bool("overwrite", false);
         if (Files.exists(target) && !overwrite) {
@@ -123,7 +149,8 @@ public final class ReferenceBuilders {
         AnnotationReferences.Options ao = new AnnotationReferences.Options(
                 o.string("grouping", AnnotationReferences.GROUP_AUTO),
                 o.bool("brighterHalf", false),
-                o.bool("skipSaturated", true));
+                o.bool("skipSaturated", true),
+                OffsetSpec.of(o.map().get("offset"), o.string("offsetClass", "")));
         // An unknown grouping is refused before any image is opened or measured.
         AnnotationReferences.resolveGrouping(ao.grouping(), List.of());
         List<ImageData<BufferedImage>> opened = new ArrayList<>();

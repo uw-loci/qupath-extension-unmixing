@@ -39,7 +39,8 @@ run that one through the driver (`qupath_run_groovy`), not the Script Editor.
 |---|---|
 | `scripting` | `UnmixingScripts`: the public facade. Every window action goes through it, so dialog runs, generated scripts and workflow steps share one code path. |
 | `analysis` | The unmixing job: tile server, single-pass OME-TIFF write (lower pyramid levels staged while the level above is written, `StagedPyramidServer`), the new project entry, Preview, measurements output, settings. |
-| `check` | Image facts, the data check (rules E1-E7, W1-W9, I1-I4) and the cone test (`Identifiability`). |
+| `check` | Image facts, the data check (rules E1-E7, W1-W11, I1-I4; W10/W11 in `ExposureCheck`) and the cone test (`Identifiability`). |
+| `inputs` | What goes in before the fit: each image's exposures (`ImageExposures`; `.im3` records in `Im3Exposures`, OME plane exposure times), the offset (`OffsetSpec`: values, or the median of background annotations) and `InputCorrection`, which rescales the references to the image's exposures and subtracts the offset. Every solver path takes its references from `InputCorrection.references()` and its pixels through `InputCorrection.subtractOffset` (tiles via `wrap`, pixel samples, measurement regions); a new solver must do the same. |
 | `refs`, `spectra` | Reference builders, the reference-file reader, detector descriptions, FPbase client and curve cache. |
 | `run` | Project paths, run records, run log, run history, script templates, the output pyramid's levels and disk need (`OutputPyramid`). |
 | `service` | The Python processes. `ApposeEnvLocation`, `ApposeSupport`, `ApposeTaskRunner`, `ApposeArrays` and `ApposeGpu` (and their tests) are copies shared with the other Appose-based extensions in the QPSC monorepo; change them together with `tools/check_appose_copies.py --sync --from qupath-extension-unmixing`. `ApposeUnmixingService`, `WorkerPool`, `WorkerSlot` and `WorkerSizing` belong to this extension. |

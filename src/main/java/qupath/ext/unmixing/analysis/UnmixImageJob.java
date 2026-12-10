@@ -34,6 +34,8 @@ import qupath.ext.unmixing.check.Identifiability;
 import qupath.ext.unmixing.check.ImageFacts;
 import qupath.ext.unmixing.check.Preflight;
 import qupath.ext.unmixing.check.PreflightReport;
+import qupath.ext.unmixing.inputs.ImageExposures;
+import qupath.ext.unmixing.inputs.InputCorrection;
 import qupath.ext.unmixing.preferences.UnmixingPreferences;
 import qupath.ext.unmixing.run.OutputPyramid;
 import qupath.ext.unmixing.run.RunLog;
@@ -90,6 +92,23 @@ public final class UnmixImageJob {
         /** Region means for the measurements output. */
         UnmixResult measure(ImageData<BufferedImage> imageData, PathObject annotation, ReferenceSet refs, String norm)
                 throws IOException;
+
+        /**
+         * Region means with the image's offset subtracted and the references rescaled ({@code
+         * corr}); an engine that cannot apply them refuses anything but {@link InputCorrection#identity()}.
+         */
+        default UnmixResult measure(
+                ImageData<BufferedImage> imageData,
+                PathObject annotation,
+                ReferenceSet refs,
+                String norm,
+                InputCorrection corr)
+                throws IOException {
+            if (corr != null && !corr.identity()) {
+                throw new IOException("This solver cannot subtract an offset or rescale references.");
+            }
+            return measure(imageData, annotation, refs, norm);
+        }
 
         /** Stops the tasks in flight (restarts their processes). */
         void cancelRunning();
@@ -414,6 +433,7 @@ public final class UnmixImageJob {
             // Data check over every image at once (W3-W5 compare an image with the others).
             List<RunRecord.ImageResult> results = new ArrayList<>();
             List<ImageFacts> facts = new ArrayList<>();
+            Map<String, ImageExposures> exposures = new java.util.LinkedHashMap<>();
             List<Boolean> isOutput = new ArrayList<>();
             long[] tiles = new long[targets.size()];
             for (Target t : targets) {
@@ -425,7 +445,7 @@ public final class UnmixImageJob {
                 boolean output = UnmixedEntry.isOutput(t.entry());
                 isOutput.add(output);
                 if (!output) {
-                    ImageFacts f = readFacts(t);
+                    ImageFacts f = readFacts(t, exposures);
                     fillImage(r, f, t);
                     facts.add(f);
                     long across = (f.width() + UnmixingSettings.TILE_SIZE - 1) / UnmixingSettings.TILE_SIZE;
@@ -433,7 +453,8 @@ public final class UnmixImageJob {
                     tiles[results.size() - 1] = across * down * f.planes(settings.planes());
                 }
             }
-            report = Preflight.check(facts, refs, new Preflight.Options(settings.planes(), paths.freeBytes(), paths));
+            report = Preflight.check(
+                    facts, refs, new Preflight.Options(settings.planes(), paths.freeBytes(), paths, exposures));
             record.setPreflight(report);
             report.rows().forEach(row -> {
                 if (row.severity() == PreflightReport.Severity.WARNING) {
@@ -550,10 +571,11 @@ public final class UnmixImageJob {
                 opened = true;
             }
             List<PathObject> region = regionFor(t, data);
+            InputCorrection corr = correctionFor(t, data, r, log);
             if ("measurements".equals(settings.output())) {
-                measure(data, region, r, log);
+                measure(data, region, r, log, corr);
             } else {
-                unmixToImage(t, data, region, r, record, temp, log);
+                unmixToImage(t, data, region, r, record, temp, log, corr);
             }
             if (opened) {
                 t.entry().saveImageData(data);
@@ -603,7 +625,8 @@ public final class UnmixImageJob {
             RunRecord.ImageResult result,
             RunRecord record,
             Path temp,
-            RunLog log)
+            RunLog log,
+            InputCorrection corr)
             throws IOException {
         ImageServer<BufferedImage> source = data.getServer();
         boolean single = "current".equals(settings.planes()) || (source.nZSlices() == 1 && source.nTimepoints() == 1);
@@ -613,7 +636,7 @@ public final class UnmixImageJob {
                 source,
                 RegionMeasurements.displayNames(refs),
                 settings.hasResidual(),
-                engine.unmixer(refs.values(), settings),
+                corr.wrap(engine.unmixer(corr.references(), settings)),
                 bounds,
                 regionShape(region),
                 single,
@@ -692,11 +715,11 @@ public final class UnmixImageJob {
             throw new IOException(computed.tilesFailed() + " of " + computed.tileCount() + " tiles failed: "
                     + computed.firstFailure());
         }
-        scoreRemix(t.name(), source, bounds, regionShape(region), result, log);
+        scoreRemix(t.name(), source, bounds, regionShape(region), result, log, corr);
         deleteQuietly(temp);
 
         RunFingerprint fp =
-                fingerprint(source, computed, result.region, stats.gpu().gpuTiles() > 0);
+                fingerprint(source, computed, result.region, stats.gpu().gpuTiles() > 0, corr);
         result.inputSha256 = computed.inputHash();
         result.fingerprint = fp.sha256();
         result.fingerprintParts = fp.orderedParts();
@@ -762,12 +785,16 @@ public final class UnmixImageJob {
             ImageRegion bounds,
             java.awt.Shape shape,
             RunRecord.ImageResult result,
-            RunLog log) {
+            RunLog log,
+            InputCorrection corr) {
         checkCanceled();
         try {
             RemixScore.Sample sample = RemixScore.samplePixels(source, bounds, shape);
-            RemixScore score =
-                    engine.remixScore(sample.pixels(), refs.values(), RegionMeasurements.displayNames(refs), settings);
+            RemixScore score = engine.remixScore(
+                    corr.subtractOffset(sample.pixels()),
+                    corr.references(),
+                    RegionMeasurements.displayNames(refs),
+                    settings);
             if (score == null) {
                 result.remixScore = RemixScore.notComputed("this solver does not compute it");
                 return;
@@ -801,7 +828,11 @@ public final class UnmixImageJob {
     }
 
     private void measure(
-            ImageData<BufferedImage> data, List<PathObject> region, RunRecord.ImageResult result, RunLog log)
+            ImageData<BufferedImage> data,
+            List<PathObject> region,
+            RunRecord.ImageResult result,
+            RunLog log,
+            InputCorrection corr)
             throws IOException {
         step = Step.MEASURING;
         ImageServer<BufferedImage> source = data.getServer();
@@ -809,7 +840,7 @@ public final class UnmixImageJob {
         int done = 0;
         for (PathObject a : region) {
             checkCanceled();
-            UnmixResult r = engine.measure(data, a, refs, settings.normalization());
+            UnmixResult r = engine.measure(data, a, refs, settings.normalization(), corr);
             // The measurements' names say nothing about the run; the annotation's metadata does.
             a.getMetadata().put(UnmixedEntry.KEY_RUN, runId);
             a.getMetadata().put(UnmixedEntry.KEY_REFERENCE_SET, refsName);
@@ -820,7 +851,7 @@ public final class UnmixImageJob {
             result.nanPixels += r.unresolvedPixels();
             done++;
         }
-        scoreRemix(imageName, source, bounds(source, true, region), regionShape(region), result, log);
+        scoreRemix(imageName, source, bounds(source, true, region), regionShape(region), result, log, corr);
         addWorkflowStep(data, region);
         result.status = RunRecord.STATUS_COMPLETE;
         result.message = "Mean abundances written to " + done + " annotation(s)" + lowRemix(result);
@@ -1058,21 +1089,58 @@ public final class UnmixImageJob {
         s.name = settings.name();
         s.copyAnnotations = settings.copyAnnotations();
         s.failOnWarnings = settings.failOnWarnings();
+        s.exposures = settings.exposures();
+        s.offset = settings.offsetValues();
+        s.offsetClass = settings.offsetClass().isEmpty() ? null : settings.offsetClass();
         s.referencesSha256Required = settings.referencesSha256().isEmpty() ? null : settings.referencesSha256();
         record.settings = s;
     }
 
     /** Facts for the data check; an image that cannot be opened becomes an E5 row. */
-    private static ImageFacts readFacts(Target t) {
+    private ImageFacts readFacts(Target t, Map<String, ImageExposures> exposures) {
         String id = t.entry().getID();
         if (t.imageData() != null) {
+            exposures.put(t.name(), readExposures(t, t.imageData().getServer()));
             return ImageFacts.read(t.name(), id, t.imageData().getServer(), true);
         }
         try (ImageServer<BufferedImage> s = t.entry().getServerBuilder().build()) {
+            exposures.put(t.name(), readExposures(t, s));
             return ImageFacts.read(t.name(), id, s, true);
         } catch (Exception e) {
             return ImageFacts.unreadable(t.name(), id, e.getMessage() == null ? e.toString() : e.getMessage());
         }
+    }
+
+    /** @return the image's exposures for the data check; a malformed option reads as unknown here and fails the image later */
+    private ImageExposures readExposures(Target t, ImageServer<BufferedImage> server) {
+        try {
+            return ImageExposures.resolve(server, t.entry().getMetadata(), settings.exposures());
+        } catch (RuntimeException e) {
+            return ImageExposures.unknown(e.getMessage());
+        }
+    }
+
+    /**
+     * The offset and exposure rescaling for one image, recorded on its result and logged.
+     *
+     * @throws IllegalArgumentException for an exposures or offset option that does not fit the image,
+     *     or no background annotation of the offset class
+     */
+    private InputCorrection correctionFor(Target t, ImageData<BufferedImage> data, RunRecord.ImageResult r, RunLog log)
+            throws IOException {
+        InputCorrection corr = InputCorrection.forImage(
+                data,
+                t.entry().getMetadata(),
+                t.name(),
+                refs,
+                settings.exposures(),
+                settings.offsetValues(),
+                settings.offsetClass());
+        r.inputs = corr.toRecord();
+        for (String line : corr.logLines()) {
+            log.event("%s: %s", t.name(), line);
+        }
+        return corr;
     }
 
     private static void fillImage(RunRecord.ImageResult r, ImageFacts f, Target t) {
@@ -1138,7 +1206,11 @@ public final class UnmixImageJob {
     }
 
     private RunFingerprint fingerprint(
-            ImageServer<BufferedImage> source, UnmixedImageServer computed, RunRecord.Region region, boolean gpu) {
+            ImageServer<BufferedImage> source,
+            UnmixedImageServer computed,
+            RunRecord.Region region,
+            boolean gpu,
+            InputCorrection corr) {
         var cal = source.getPixelCalibration();
         String shape = String.format(
                 Locale.ROOT,
@@ -1154,7 +1226,7 @@ public final class UnmixImageJob {
                 shape,
                 region.sha256,
                 refs.sha256(),
-                RunFingerprint.settingsText(settings, refs.nComponents(), gpu),
+                RunFingerprint.settingsText(settings, refs.nComponents(), gpu) + corr.fingerprintText(),
                 engine.lumicVersion(),
                 extensionVersion());
     }

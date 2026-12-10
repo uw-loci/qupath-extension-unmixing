@@ -214,11 +214,20 @@ public final class ReferenceRuns {
         o.put("grouping", options.grouping());
         o.put("brighterHalf", options.brighterHalf());
         o.put("skipSaturated", options.skipSaturated());
+        if (options.offset().values() != null) {
+            o.put(
+                    "offset",
+                    java.util.Arrays.stream(options.offset().values()).boxed().toList());
+        }
+        if (!options.offset().backgroundClass().isEmpty()) {
+            o.put("offsetClass", options.offset().backgroundClass());
+        }
+        Map<String, String> metadata = entryMetadata(project, entryId);
         return record(project, RunRecord.KIND_REFERENCES_FROM_ANNOTATIONS, trigger, o, run -> {
             image(run, imageData, imageName, entryId);
             regions(run, annotations);
             AnnotationReferences.Result r = AnnotationReferences.measure(
-                    runner, imageData, imageName, entryId, annotations, options, progress, canceled);
+                    runner, imageData, imageName, entryId, metadata, annotations, options, progress, canceled);
             for (ReferenceDraft.Component c : r.components()) {
                 c.putProvenance("skip_saturated", options.skipSaturated());
                 c.putProvenance("brighter_half", options.brighterHalf());
@@ -226,6 +235,19 @@ public final class ReferenceRuns {
             run.made(r.components());
             return r;
         });
+    }
+
+    /** @return the metadata of the project entry with this ID, or null */
+    static Map<String, String> entryMetadata(Project<?> project, String entryId) {
+        if (project == null || entryId == null) {
+            return null;
+        }
+        for (var e : project.getImageList()) {
+            if (entryId.equals(e.getID())) {
+                return e.getMetadata();
+            }
+        }
+        return null;
     }
 
     /** Samples emission curves through a detector (window and script). */

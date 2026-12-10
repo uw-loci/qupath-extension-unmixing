@@ -27,7 +27,10 @@ import java.util.function.BooleanSupplier;
 import org.apposed.appose.NDArray;
 import qupath.ext.unmixing.analysis.RegionPlan;
 import qupath.ext.unmixing.check.ImageFacts;
+import qupath.ext.unmixing.inputs.ImageExposures;
+import qupath.ext.unmixing.inputs.OffsetSpec;
 import qupath.ext.unmixing.service.ApposeArrays;
+import qupath.ext.unmixing.spectra.ReferenceSet;
 import qupath.lib.images.ImageData;
 import qupath.lib.images.servers.ImageServer;
 import qupath.lib.images.servers.PixelType;
@@ -52,8 +55,19 @@ public final class AnnotationReferences {
      *     {@link #GROUP_IMAGE}
      * @param brighterHalf keep only the brighter half of each annotation's pixels
      * @param skipSaturated leave out pixels at the pixel type's maximum
+     * @param offset subtracted from every measured spectrum (values, or the median of background
+     *     annotations of a class, which are then not measured as components); never null
      */
-    public record Options(String grouping, boolean brighterHalf, boolean skipSaturated) {
+    public record Options(String grouping, boolean brighterHalf, boolean skipSaturated, OffsetSpec offset) {
+        public Options {
+            offset = offset == null ? OffsetSpec.NONE : offset;
+        }
+
+        /** Options without an offset. */
+        public Options(String grouping, boolean brighterHalf, boolean skipSaturated) {
+            this(grouping, brighterHalf, skipSaturated, OffsetSpec.NONE);
+        }
+
         public static Options defaults() {
             return new Options(GROUP_AUTO, false, true);
         }
@@ -88,10 +102,38 @@ public final class AnnotationReferences {
             BiConsumer<Integer, Integer> progress,
             BooleanSupplier canceled)
             throws IOException {
+        return measure(runner, imageData, imageName, entryId, null, annotations, options, progress, canceled);
+    }
+
+    /**
+     * As {@link #measure(ScriptRunner, ImageData, String, String, Collection, Options, BiConsumer,
+     * BooleanSupplier)}; each component also records the image's exposures (from {@code
+     * entryMetadata} or the file, when known) and the offset subtracted.
+     *
+     * @param entryMetadata the project entry's metadata, or null
+     */
+    public static Result measure(
+            ScriptRunner runner,
+            ImageData<BufferedImage> imageData,
+            String imageName,
+            String entryId,
+            Map<String, String> entryMetadata,
+            Collection<PathObject> annotations,
+            Options options,
+            BiConsumer<Integer, Integer> progress,
+            BooleanSupplier canceled)
+            throws IOException {
         List<PathObject> list = new ArrayList<>(annotations == null ? List.of() : annotations);
+        list.removeIf(options.offset()::isBackground);
         if (list.isEmpty()) {
-            throw new IllegalArgumentException("Select at least one area annotation.");
+            throw new IllegalArgumentException(
+                    options.offset().backgroundClass().isEmpty()
+                            ? "Select at least one area annotation."
+                            : "Select at least one area annotation that is not of the background class "
+                                    + options.offset().backgroundClass() + ".");
         }
+        OffsetSpec.Resolved offset = options.offset().resolve(imageData, imageName);
+        ImageExposures exposures = ImageExposures.resolve(imageData.getServer(), entryMetadata, null);
         String grouping = resolveGrouping(options.grouping(), list);
         ImageServer<BufferedImage> server = imageData.getServer();
         double typeMax = typeMax(server.getPixelType());
@@ -147,7 +189,16 @@ public final class AnnotationReferences {
                     progress.accept(done, list.size());
                 }
             }
-            out.add(g.component());
+            ReferenceDraft.Component comp = g.component(offset.values());
+            if (offset.values() != null) {
+                comp.putProvenance(ReferenceSet.KEY_OFFSET, boxed(offset.values()));
+                comp.putProvenance("offset_source", offset.source());
+            }
+            if (exposures.known()) {
+                comp.putProvenance(ReferenceSet.KEY_EXPOSURES, boxed(exposures.ms()));
+                comp.putProvenance("exposure_source", exposures.source());
+            }
+            out.add(comp);
         }
         ImageFacts facts = ImageFacts.read(imageName, entryId, server, false);
         PathObject first = list.get(0);
@@ -233,6 +284,10 @@ public final class AnnotationReferences {
         }
     }
 
+    private static List<Double> boxed(double[] v) {
+        return java.util.Arrays.stream(v).boxed().toList();
+    }
+
     private static void uniqueNames(List<Group> groups) {
         Set<String> seen = new HashSet<>();
         for (Group g : groups) {
@@ -284,12 +339,16 @@ public final class AnnotationReferences {
             zt.add(a.getROI().getT());
         }
 
-        ReferenceDraft.Component component() {
+        /** @param offset subtracted from the mean (the std does not change), or null */
+        ReferenceDraft.Component component(double[] offset) {
             double[] mean = new double[sum.length];
             List<Double> std = new ArrayList<>();
             for (int i = 0; i < sum.length; i++) {
                 mean[i] = sum[i] / n;
                 std.add(Math.sqrt(Math.max(0, sumSq[i] / n - mean[i] * mean[i])));
+                if (offset != null) {
+                    mean[i] -= offset[i];
+                }
             }
             Map<String, Object> p = new LinkedHashMap<>();
             p.put("source", "annotation");
