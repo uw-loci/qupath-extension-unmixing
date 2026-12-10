@@ -55,8 +55,9 @@ abundance in a 60:40 ratio, and a residual near zero.
   the project folder, and without one they stop with "Open a project first: ...". An image that is
   open but not in the project gets "Add the image to the project first".
 - **One reference spectrum for every dye, fluorescent protein and autofluorescence in the
-  sample**, measured with the same detector channels in the same order and in the same exposure
-  units as the image. Light from anything without a reference ends up in the other components or
+  sample**, measured with the same detector channels in the same order, and at the same exposures
+  as the image or with their exposures recorded so the extension can rescale them
+  ([Exposures and offset](#exposures-offset)). Light from anything without a reference ends up in the other components or
   in the `Residual` channel. On tissue stained with many dyes, measure references on single-stain
   control slides, or, for lambda stacks, use fluorophore curves (task 1 explains why). You can make
   references in QuPath (see [Build reference spectra](#common-tasks)) or load a LUMIC reference
@@ -327,7 +328,8 @@ many dyes such regions rarely exist: read *Multiplexed tissue* below before you 
 **Pitfalls:** a region that mixes two dyes gives a mixed reference; background inside the outline
 dilutes it; saturated pixels have clipped spectra (they are skipped unless you clear the box). A
 detector offset (a nonzero reading where there is no light) ends up inside the reference, most of
-all in dim regions; see [Data requirements](#data-requirements).
+all in dim regions, unless you give it when you measure (scripts: `offset` or `offsetClass`; see
+[Exposures and offset](#exposures-offset)).
 
 **Multiplexed tissue.** On a section stained with many dyes, a region that holds only one marker
 may not exist: autofluorescence is everywhere, and nuclear markers sit on DAPI. A reference drawn
@@ -349,9 +351,11 @@ switch images, so one set collects a component from each slide (the [worked exam
 builds a set from three images this way). Save once at the end: the saved set lists every source
 image, and each component names the image it was measured on. In a script,
 `referencesFromImages` does the same in one call ([Scripting](#scripting)); `grouping: 'image'`
-makes one component per image, named after it. The slides must be scanned with the same channels,
-gain and exposure as the sample, or the references must be rescaled to the sample's exposures
-before you use them; see [Data requirements](#data-requirements).
+makes one component per image, named after it. The slides must be scanned with the same channels
+and gain as the sample. Exposures may differ: each component records the exposures of its slide
+when the file has them (Vectra `.im3`, OME exposure times) or when you entered them, and a run
+rescales the references to each sample image's exposures (data-check note I10); see
+[Exposures and offset](#exposures-offset).
 
 </details>
 
@@ -470,6 +474,19 @@ brackets (see [Scripting](#scripting)).
    means; see [Concepts](#concepts). With more components than channels it also changes which
    component gets the light: run **Preview...** with each normalization and keep the one with the
    highest mean re-mix score ([why](#identifiability)). (`normalization`)
+
+   **Subtract offset:** **None** (the default), **Median of background annotations of class**
+   (pick the class of annotations you drew on background; the list also holds the classes of the
+   open image's annotations; measured on each image when it runs), or **Typed per channel** (one
+   value per channel, separated by commas). Run stays off, with the reason, until the class is
+   chosen and the open image has such an annotation, or until there is one number per channel.
+   (`offsetClass`, `offset`)
+
+   **Exposures:** a read-only line saying what was found for the open image (for example "2.977-15.68
+   ms per channel (from the .im3 file)") and for the reference set ("recorded for all 8
+   components", "2 exposure-free curves", "none for mCherry"). When the file does not record them,
+   **Enter image exposures...** saves the image's exposure per channel with its project entry
+   (empty removes them); runs and scripts use them. See [Exposures and offset](#exposures-offset).
 4. **Unmix:** **Current image**.
 5. **Region:** **Whole image**, or **Inside selected annotations** (the bounding box of the
    selected area annotations; pixels outside every annotation are written as 0). Unmixing only the
@@ -775,10 +792,12 @@ records can be searched.
 | W7 | Warning | Floating-point pixels and no channel wavelengths. This is what most exported unmixing results look like; unmix the raw detector channels instead. |
 | W8 | Warning (every image) | More components than channels. Many sets of abundances can then fit a pixel equally well, so the answer is not unique in general; nonnegative abundances still separate a component that no mix of the others reproduces. Lists each component's distance from the nearest nonnegative mix of the other references (0 = reproduced exactly, 1 = nothing in common; see *Can these references be told apart?* below). Also says that the normalization changes which component gets the light, not only the scale. |
 | W9 | Warning (every image) | A component is close to a nonnegative mix of the other references (distance below 0.25), with any number of components; the line names the mix. Below 0.02 the pixel values alone cannot tell that component's light from the mix: the solver still gives an answer, preferring the fewest components, which is right where those stains do not overlap and wrong where they do. The component's entry in the run record is flagged. To measure it, record more channels (a lambda stack) or image that stain on its own slide. |
+| W11 | Warning | The image's channels were acquired at different exposures but some references have no recorded exposures, or the references were measured at separate exposures but the image's are unknown. Nothing can be rescaled, so unless the exposures happen to match, the unmixed values are wrong. "Record the references' exposures (`UnmixingScripts.setReferenceExposures`)" or "Enter the image's exposures". |
 | I1 | Note | Wavelengths unknown for the image or the set; only the channel count was checked. |
 | I2 | Note | The image has z-slices or time points; says whether only the current plane or every plane is unmixed. |
 | I3 | Note | More than six components: they are fit pixel by pixel (LUMIC's nnls method), several times slower than up to six. More Python processes help, and so does the optional [GPU solver](#gpu-solver) (NVIDIA cards). |
 | I4 | Note | At most eight integer channels with no wavelengths, or with wavelengths more than 20 nm apart (median gap). If these are filter channels rather than a lambda stack, unmixing corrects crosstalk between them. Every dye on the slide, autofluorescence included, needs a reference, and with more components than channels the result depends on how different their signatures are (W8). Measure references on single-stain control slides scanned with the same filters; emission curves need detector bands. |
+| I10 | Note | The references were measured at other exposures than this image, or are exposure-free curves; each is rescaled, channel by channel, to the image's exposures before the fit. Gives the range of factors (image / reference exposure) per component and names the exposure-free ones. Rescaling assumes counts proportional to exposure once the offset is removed. A note, not a warning: it needs no acknowledgment and `failOnWarnings` does not skip the image. |
 
 W3, W4 and W5 compare an image with the other images of the same run (only those with the
 reference set's channel count), so the same image can get them in one run and not in another.
@@ -859,21 +878,53 @@ image that will be updated or added to.
   they have at most eight integer channels and either no wavelengths or wavelengths more than
   20 nm apart; with more components than channels W8 applies too.
 - **References with the same channels, in the same order** as the image, recorded with the same
-  detector settings (gain, laser power, pinhole) and **the same exposure in each channel**. QuPath
-  does not see those settings, so the check cannot compare them, and the extension cannot rescale
-  references. When the control slides were scanned at other exposures, multiply each reference's
-  value in each channel by sample exposure / control exposure for that channel before you use it.
-  On a follicular lymphoma Vectra core (35 bands; library slides scanned at exposures up to 94
-  times different from the core's, cube by cube), references as measured gave a CD8 channel that
-  was 98.7 % zeros (r -0.02 against inForm's unmixing), and nothing warned except a higher
-  relative residual (0.20 against 0.08); rescaled to the core's exposures, the seven stains agreed
-  with inForm at r 0.98-1.00.
+  detector settings (gain, laser power, pinhole) and **either the same exposure in each channel or
+  recorded exposures**. QuPath does not see gain, laser power or pinhole, so the check cannot
+  compare them. Exposures it can use: when the references and the image both record theirs, each
+  reference is rescaled to the image's exposures before the fit, and the data check says so
+  (note I10); when only one side records them while the channels used different exposures, the check
+  warns (W11). See [Exposures and offset](#exposures-offset).
 - **No saturated pixels** where it matters. LUMIC does not check for saturation; the data check
   warns on a sample.
-- **No detector offset.** Unmixing assumes a pixel with no light reads 0 in every channel. The
-  extension does not subtract a dark level or offset. An offset adds to every abundance and to the
-  residual, and annotation references measured on dim regions include it. Acquire with the offset
-  at zero, or subtract it before unmixing.
+- **No detector offset, or one you give.** Unmixing assumes a pixel with no light reads 0 in every
+  channel. An offset (dark level, or a background glow on glass) adds to every abundance and to
+  the residual, and annotation references measured on dim regions include it. Acquire with the
+  offset at zero, or give it to the run (values per channel, or a background annotation class whose
+  median is measured on each image); see [Exposures and offset](#exposures-offset).
+
+<a id="exposures-offset"></a>
+**Exposures and offset.** Both are applied before the fit and written to the run record (each
+image's `inputs` entry) and the run log.
+
+- *Where exposures come from.* For an image: the `exposures` option of a script, if given; else
+  the project entry's metadata `unmixing.exposures_ms` (enter it with
+  `UnmixingScripts.setImageExposures`); else the file: the per-band exposure records of a Vectra or
+  Nuance `.im3` file (Bio-Formats does not pass them on, so the extension reads them itself), or
+  the OME plane exposure times of a file Bio-Formats reads. Otherwise they are unknown. For a
+  reference built from annotations: the exposures of the image it was measured on, the same way,
+  stored with that component in the set. Fluorophore curves are **exposure-free** (signal per unit
+  time): the set marks them so (`exposure_free`), and curves in sets saved before that are
+  recognized by their source; nothing to enter. Older annotation sets and found spectra have no
+  exposures; record them with `UnmixingScripts.setReferenceExposures`.
+- *What a run does with them.* Each reference is multiplied, channel by channel, by image exposure
+  / reference exposure, so the output stays in the image's counts; an exposure-free curve is
+  multiplied by image exposure / the image's longest exposure (a curve has no absolute unit, so
+  only the ratios between channels matter). This needs the image's exposures and, for every
+  component that is not exposure-free, its own; otherwise nothing is rescaled. Equal exposures change nothing (the
+  numbers and the fingerprint are the same as without exposures). Rescaling assumes counts
+  proportional to exposure once the offset is removed, so give the offset too when there is one.
+  `exposures: 'ignore'` turns rescaling off.
+- *Offset.* `offset: [..]` (one value per channel) or `offsetClass: 'Background'` (the median of
+  each channel over the pixels in that image's area annotations of the class, measured on every
+  image of the run; an image without one fails with the reason). It is subtracted from every pixel
+  of the image except all-zero pixels (outside the region, or no data), which stay 0. Values can go
+  below 0; the fit takes them as they are. Give the same options to `referencesFromAnnotations` or
+  `referencesFromImages` and the measured references have the offset removed too (the background
+  annotations are then not measured as components); each component records the offset it had
+  removed.
+- *In the dialog:* **Subtract offset** sets the offset, the **Exposures** line shows what was found
+  for the image and the set, and **Enter image exposures...** records an image's exposures when its
+  file has none. Rescaling needs no setting; the data check shows I10 or W11.
 - **Z-stacks and time series:** the dialog offers the current plane or every plane; scripts unmix
   every plane unless `planes: 'current'` is set.
 - **File formats:** anything QuPath opens. A CZI file is read by QuPath (through Bio-Formats), not
@@ -1136,7 +1187,9 @@ and entry, tile count, time, the solver that ran, counts of solved, all-zero and
 residual, a SHA-256 of the computed pixel values, the fingerprint and its parts (including a
 SHA-256 of the source pixels that were unmixed), what the saturation sample read, and the re-mix
 score (`remix_score`: the score per component, the components below 0.90, how it was made with
-its noise model, the pixel sample and the seed, or why it was not computed). For each output
+its noise model, the pixel sample and the seed, or why it was not computed), and what went in
+before the fit (`inputs`: the image's exposures and where they came from, whether and by which
+factors the references were rescaled, and the offset subtracted and how it was obtained). For each output
 component, `components` gives its distance from the nearest mix of the other references, that
 mix, and a verdict (`separable`, `close to a mix of the others`, `matches a mix of the others`);
 `run.txt` marks a component that matches a mix as FLAGGED, and the unmixed image's metadata names
@@ -1153,7 +1206,8 @@ step all gave the same hash as the original run in our tests, on the same comput
 computer or operating system the last bits of the values, and so the hash, may differ; compare
 the images within a tolerance there.
 
-**Not recorded:** detector gain, laser power, pinhole and offset, which QuPath does not see. The
+**Not recorded:** detector gain, laser power and pinhole, which QuPath does not see, and an offset
+you did not give. The
 full list of Python package versions is fixed by the lockfile of the extension release named in
 the record (a development build, `-SNAPSHOT`, names no fixed release).
 
@@ -1260,8 +1314,12 @@ saved as `detector_coverage` in the reference file.
 | `unmixAnnotation(imageData, annotation, references, options)` | Mean abundances of one area annotation as its measurements; returns them. |
 | `preview(project, imageData, references, options, box, annotation)` | Unmixes one region of at most 1024 x 1024 pixels in memory and returns the bands; writes nothing. |
 | `projectScript(project, imageNames, references, options)` / `saveProjectScript(project, script)` | The Create script text, and saving it to `unmixing/scripts/`. |
-| `referencesFromAnnotations(imageData, annotations, name, options)` | Reference set from annotations. Options: `grouping` (`auto`, `class`, `annotation`; default `auto` = per class when every annotation has one, else per annotation), `brighterHalf` (false), `skipSaturated` (true), `overwrite` (false), `withoutNames` (false; see [Sharing reference sets](#sharing-references)). |
+| `referencesFromAnnotations(imageData, annotations, name, options)` | Reference set from annotations. Options: `grouping` (`auto`, `class`, `annotation`; default `auto` = per class when every annotation has one, else per annotation), `brighterHalf` (false), `skipSaturated` (true), `offset` (one value per channel) or `offsetClass` (background annotation class; those annotations are not measured as components), `overwrite` (false), `withoutNames` (false; see [Sharing reference sets](#sharing-references)). Each component records the image's exposures when known. |
 | `referencesFromImages(project, images, name, options)` | One reference set from annotations on several images, such as single-stain control slides: `images` is a list of project image names (or entries); every area annotation on each image is measured. Give a map instead of a list to choose the annotations per image (`[(entry): annotations, 'other.czi': null]`, null = all). Options as for `referencesFromAnnotations`, plus `grouping: 'image'` (one component per image, all its annotations pooled, named after the image without its extension). |
+| `imageExposures(project, imageData)` | The image's exposure per channel as a run reads it (entry metadata, then the file); `.ms()` is null when unknown and `.source()` says why. |
+| `setImageExposures(project, entry, exposuresMs)` | Records an image's exposures (ms per channel) in its project entry, for files that do not record them; null removes them. |
+| `measureOffset(imageData, backgroundClass)` | The per-channel median over the image's area annotations of that class, as `offsetClass` measures it. |
+| `setReferenceExposures(project, references, exposuresMs, name, options)` | Saves a copy of a set with the exposures its components were measured at: one list for every component, or a map from component name to list. Options: `overwrite` (false). |
 | `referencesFromLibrary(curves, detector, name, imageForDetector, options)` | Reference set from curves. `curves`: `bundled:<name>` (EBFP2, EGFP, mCherry, mNeptune), `fpbase:<id>` (already downloaded; the id is the "spectrum N" shown in the Download from FPbase list, for example `fpbase:223` for DAPI; scripts never download) or `csv:<path>`. `detector`: `profile:980_32ch`, `image` (needs `imageForDetector`) or `centers:<nm>,<nm>,...`. Options: `overwrite`, `withoutNames`. |
 | `referencesFromCandidates(imageData, regions, components, options)` | Candidates + MCR-ALS. `regions` empty or null = whole image. Options: `name`, `names` (list), `samplePixels` (50000, at most 200000), `npc` (4, from 2 to 8), `noisePercent` (1.0), `maxIterations` (50), `tolPercent` (0.1), `mcrNorm` (L1), `seed` (0), `refine` (true), `z`, `t` (0), `overwrite` (false), `withoutNames` (false). |
 
@@ -1286,6 +1344,9 @@ silently). Defaults in bold.
 | `workers` | Python processes; **`0`** = the preference (a number you give is used as given, without the free-memory check) |
 | `failOnWarnings` | **`false`**, `true` (skip the images that have data-check warnings; the rest run) |
 | `referencesSha256` | the SHA-256 the reference file must have; **empty** = not checked. Generated scripts set it |
+| `exposures` | **`file`** (the project entry's metadata, else the file's records), `ignore` (unknown: never rescale), or a list of milliseconds per channel for every image of the run. See [Exposures and offset](#exposures-offset) |
+| `offset` | a list of values per channel subtracted from the image before the fit; **empty** = none |
+| `offsetClass` | a class name: the offset is the median of each channel over that image's area annotations of the class; **empty** = none. Not together with `offset` |
 | `trigger`, `rerunOf`, `regionIds` | set by the extension in generated scripts, replays and workflow steps: what started the run, the run being replayed, and the annotation IDs of the region |
 
 Note the one difference from the dialog: scripts default to every plane, the dialog to the
@@ -1456,9 +1517,11 @@ the Mosaic-PICASSO workflow uses.
   (Opal 570) had a cosine similarity of 0.82 across the five channels, and PD-1 (Opal 650) and CK
   (Opal 690) 0.91 (1 = identical shape). For per-stain results from such panels, acquire a lambda
   (multispectral) image with more bands than the panel has components.
-- **References and image must share exposure units.** Control slides scanned at other exposures
-  give wrong components without any warning except a higher residual; see
-  [Data requirements](#data-requirements).
+- **Exposures are rescaled only when both sides record them.** Control slides scanned at other
+  exposures than the sample give wrong components when neither side's exposures are known (the
+  data check cannot see it; only a higher residual shows it) or when you turn rescaling off. Files
+  other than Vectra/Nuance `.im3` and OME files with exposure times need the exposures entered; see
+  [Exposures and offset](#exposures-offset).
 - **LUMIC 0.1.0 is Alpha** by its authors' own label. Results and its interface may change between
   versions. The extension pins one exact version; a new LUMIC means a new extension release and a
   new citation record.
@@ -1490,7 +1553,8 @@ the Mosaic-PICASSO workflow uses.
 - **Annotation references on multiplexed tissue** carry the other components under the marker;
   see task 1. **Found spectra** of strongly overlapping dyes can be merged while the residual
   stays flat; see task 3. **Some FPbase curves are cut off** inside the detector range; see task 2.
-- **No offset subtraction.** A detector offset biases every abundance; see Data requirements.
+- **Offset only when given.** A detector offset you do not give biases every abundance; the
+  extension does not guess one. See [Exposures and offset](#exposures-offset).
 - **Disk:** outputs are 32-bit; see the README for sizes.
 - **Not recorded:** detector settings QuPath cannot see.
 - **Research use only.** Not validated for clinical or diagnostic use.
@@ -1508,13 +1572,17 @@ Linux, in QuPath 0.7:
 - **Guo et al. 2024 Pdot images** (Zenodo, MIT license): 8 stains in 8 emission channels, and 3
   stains under 3 lasers, against a SciPy reproduction of the authors' unmixing (the same
   nonnegative least-squares method as their MATLAB script): 0 of 33,554,432 and 0 of 12,582,912
-  values differ. The authors subtract a background of 101-130 counts per channel first; the
-  extension cannot, so it was subtracted outside QuPath. Without it, dim stains came out up to
-  90 % too bright with the same pattern (r 0.99 or more).
+  values differ. The authors subtract a background of 101-130 counts per channel first. Giving
+  those values as the `offset` option on the raw files gives the same pixel values as unmixing
+  copies with the background subtracted outside QuPath (same SHA-256 of the output values).
+  Without it, dim stains came out up to 90 % too bright with the same pattern (r 0.99 or more).
 - **A follicular lymphoma Vectra core** (Tsakiroglou, Mendeley Data, CC BY 4.0): 35 bands, 7
   stains plus autofluorescence, references from the single-stain library slides, against inForm's
-  unmixing of the same core. The seven stains agreed at r 0.98-1.00 once the references were
-  rescaled to the core's exposures outside QuPath; as measured, CD8 was lost (r -0.02).
+  unmixing of the same core. The library slides were scanned at exposures up to 94 times
+  different from the core's, filter cube by cube. With the exposures read from the `.im3` files
+  and the references rescaled to the core's (the default), the seven stains agreed at r 0.98-1.00
+  (CD8 0.983) and the relative residual was 0.081; with rescaling turned off
+  (`exposures: 'ignore'`), CD8 was lost (r -0.02, 98.7 % zeros) and the residual was 0.203.
   Autofluorescence did not match inForm's with any reference tried (r 0.22).
 - **PerkinElmer's 7-color lung cancer (LuCa) Vectra sample** ((c) PerkinElmer, CC-BY 4.0, from
   https://downloads.openmicroscopy.org/images/Vectra-QPTIFF/perkinelmer/):
@@ -1629,11 +1697,14 @@ ID>" when you select one of this extension's outputs.
   mixture in the result (task 1, *Multiplexed tissue*).
 
 **A stain comes out empty, or follows another stain, with references from control slides.** Check
-that the control slides and the sample were scanned with the same exposure in every channel (Data
-requirements). On a Vectra core, references at the library slides' exposures turned CD8 into a
-channel of zeros and made CD21 follow CD8; rescaled to the core's exposures, both agreed with
-inForm (r 0.98 and 0.99). The data check cannot see exposures; a relative residual well above
-that of a good set is the only sign.
+the data check for I10 and W11. With I10 the references were rescaled to the image's exposures;
+with W11, or with neither when the slides were scanned at other exposures than the sample, they
+were not, and the unmixed values are wrong: record the missing exposures
+([Exposures and offset](#exposures-offset)). On a Vectra core, references used at the library
+slides' exposures turned CD8 into a channel of zeros and made CD21 follow CD8; rescaled to the
+core's exposures (read from the `.im3` files), both agreed with inForm (r 0.98 and 0.99). When
+neither side's exposures are known, the data check cannot see the problem; a relative residual
+well above that of a good set is the only sign (0.20 against 0.08 there).
 
 **"Not enough disk space for ..."** Free space in the project folder or unmix a region. The check
 asks for the new image uncompressed (every pyramid level; lossless compression usually makes the
@@ -1696,7 +1767,10 @@ A methods paragraph to adapt (fill in the bracketed parts from `run.txt` and the
 > retrieved [date]) / found in the image with essential spectral pixels and SIMPLISMA (Ghaffari
 > et al. 2019; Windig and Guilment 1991) and refined by MCR-ALS (Tauler 1995)], with [L1]
 > normalization, over [the whole image / annotations of class X]; [no offset was subtracted / an
-> offset of N was subtracted]. The run record ([run ID]) reports a relative residual of [value].
+> offset of N was subtracted / the median of background annotations was subtracted per channel];
+> [the references were used as measured / the references were rescaled channel by channel to each
+> image's exposure times (read from the image files)]. The run record ([run ID]) reports a
+> relative residual of [value].
 
 </details>
 

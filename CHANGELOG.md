@@ -9,8 +9,9 @@ project.
 
 Every dye and the autofluorescence need a reference. More components than channels run with
 warnings, and their answer is not unique in general. Images with a few filter channels get
-crosstalk correction between those channels, and references must be in the same exposure units as
-the image.
+crosstalk correction between those channels. References measured at other exposures than the
+image are rescaled to the image's exposures when both record them; otherwise they must be in the
+same exposure units as the image.
 
 ### Reference spectra
 
@@ -46,7 +47,7 @@ Extensions > Spectral Unmixing > Unmix images...
 - L1 normalization by default (None and L2 available); region: whole image, selected
   annotations, or annotations of a class; current plane or every plane; several Python processes
   side by side.
-- A live data check (Refused / Warning / Note, rules E1-E7, W1-W9, I1-I4): refused images are
+- A live data check (Refused / Warning / Note, rules E1-E7, W1-W9, W11, I1-I4, I10): refused images are
   skipped with the reason, warnings need an acknowledgment, already-unmixed images (inForm
   component files, this extension's outputs) are refused, and saturation is checked on up to
   about 4 million full-resolution pixels.
@@ -54,6 +55,21 @@ Extensions > Spectral Unmixing > Unmix images...
   reference is from the nearest nonnegative mix of the others; a component close to such a mix
   gets its own warning (W9) naming the mix, with any number of components. Runs and Preview report
   a re-mix score per component, a ranking of how well each component is separated on that image.
+- Exposures: each image's per-channel exposures are read from Vectra/Nuance `.im3` records (which
+  Bio-Formats does not pass on) or OME plane exposure times, or from the project entry's metadata
+  (`UnmixingScripts.setImageExposures`); references built from annotations record the exposures of
+  the image they were measured on. When both sides are known and differ, the references are
+  rescaled channel by channel to the image's exposures before the fit (note I10, with the factors);
+  fluorophore curves are exposure-free and follow the image's per-channel exposures;
+  when one side is unknown while the channels used different exposures, W11 warns. Equal or
+  unknown exposures change nothing. Script option `exposures` (`file`, `ignore`, or ms per channel).
+- Unmix images dialog: **Subtract offset** (none, median of background annotations of a class,
+  or typed per channel) and an **Exposures** line for the image and the set, with **Enter image
+  exposures...** for files that record none.
+- Offset: script options `offset` (per channel) or `offsetClass` (the median of each channel over
+  each image's background annotations of that class), subtracted before the fit; the same options
+  on `referencesFromAnnotations`/`referencesFromImages` remove it from measured references. Both
+  are written to the run record (`inputs`) and the fingerprint.
 - Running again: an earlier unmixed image is refreshed only when the run's fingerprint (source
   pixels, region, reference values, result-changing settings, versions) is the same; otherwise a
   new image is added and the earlier one is left alone.

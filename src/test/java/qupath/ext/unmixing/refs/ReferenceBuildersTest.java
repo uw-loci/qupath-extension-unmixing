@@ -101,6 +101,10 @@ class ReferenceBuildersTest {
                 rec.build.components.stream().map(c -> c.name).toList());
         assertTrue(Files.isRegularFile(paths.runReferencesCopy(runId)), "no copy of the saved set");
         assertTrue(Files.readString(paths.runText(runId)).contains("Saved: unmixing/references/lib_set.json"));
+        // Curves are exposure-free, and the saved rows say so.
+        assertTrue(
+                runner.save.calls.get(0).toString().contains("\"exposure_free\":true"),
+                runner.save.calls.get(0).toString());
         // Each saved row names the run that made it.
         assertTrue(
                 runner.save.calls.get(0).toString().contains("\"run_id\":\"" + runId + "\""),

@@ -370,6 +370,87 @@ public final class ReferenceSet {
         return rowProvenance.get(i).deepCopy();
     }
 
+    /** Row provenance key: the exposure of each channel in ms when the component was measured. */
+    public static final String KEY_EXPOSURES = "exposures_ms";
+
+    /** Row provenance key: the offset subtracted from each channel before the component was measured. */
+    public static final String KEY_OFFSET = "offset";
+
+    /**
+     * @return K rows of C exposures in ms ({@link #KEY_EXPOSURES}); a row is null when that
+     *     component's exposures are not recorded, or not one positive number per channel (sets
+     *     saved before exposures were recorded load with every row null)
+     */
+    public double[][] componentExposuresMs() {
+        double[][] out = new double[values.length][];
+        for (int i = 0; i < out.length; i++) {
+            double[] v = rowNumbers(i, KEY_EXPOSURES);
+            boolean ok = v != null;
+            for (int c = 0; ok && c < v.length; c++) {
+                ok = v[c] > 0;
+            }
+            out[i] = ok ? v : null;
+        }
+        return out;
+    }
+
+    /** Row provenance key: true for a component without an exposure (a library curve: signal per unit time). */
+    public static final String KEY_EXPOSURE_FREE = "exposure_free";
+
+    /** Row {@code source} values of library curves, exposure-free when no exposures are recorded. */
+    private static final Set<String> LIBRARY_SOURCES = Set.of("lumic_bundled", "fpbase_download", "user_csv");
+
+    /**
+     * @return per component, true when it is exposure-free: {@link #KEY_EXPOSURE_FREE} is true, or
+     *     it has no recorded exposures and its {@code source} is a library curve (sets saved before
+     *     the flag existed)
+     */
+    public boolean[] componentExposureFree() {
+        double[][] recorded = componentExposuresMs();
+        boolean[] out = new boolean[values.length];
+        for (int i = 0; i < out.length; i++) {
+            JsonObject row = rowProvenance.get(i);
+            JsonElement flag = row.get(KEY_EXPOSURE_FREE);
+            if (flag != null
+                    && flag.isJsonPrimitive()
+                    && flag.getAsJsonPrimitive().isBoolean()) {
+                out[i] = flag.getAsBoolean();
+            } else {
+                JsonElement src = row.get("source");
+                out[i] = recorded[i] == null
+                        && src != null
+                        && src.isJsonPrimitive()
+                        && LIBRARY_SOURCES.contains(src.getAsString());
+            }
+        }
+        return out;
+    }
+
+    /** @return the offset subtracted from component {@code i} before it was measured, or null when none is recorded */
+    public double[] componentOffset(int i) {
+        return rowNumbers(i, KEY_OFFSET);
+    }
+
+    /** @return C finite numbers under {@code key} in row {@code i}'s provenance, or null */
+    private double[] rowNumbers(int i, String key) {
+        JsonElement e = rowProvenance.get(i).get(key);
+        if (e == null || !e.isJsonArray() || e.getAsJsonArray().size() != nChannels()) {
+            return null;
+        }
+        double[] v = new double[nChannels()];
+        for (int c = 0; c < v.length; c++) {
+            JsonElement x = e.getAsJsonArray().get(c);
+            if (!x.isJsonPrimitive() || !x.getAsJsonPrimitive().isNumber()) {
+                return null;
+            }
+            v[c] = x.getAsDouble();
+            if (!Double.isFinite(v[c])) {
+                return null;
+            }
+        }
+        return v;
+    }
+
     /** @return channel names recorded in {@code provenance.image.channel_names}, or null */
     public List<String> recordedChannelNames() {
         JsonObject image = recordedImage();

@@ -63,6 +63,8 @@ import qupath.ext.unmixing.UnmixingExtension;
 import qupath.ext.unmixing.analysis.UnmixImageJob;
 import qupath.ext.unmixing.analysis.UnmixedEntry;
 import qupath.ext.unmixing.check.PreflightReport;
+import qupath.ext.unmixing.inputs.ImageExposures;
+import qupath.ext.unmixing.inputs.InputCorrection;
 import qupath.ext.unmixing.preferences.UnmixingPreferences;
 import qupath.ext.unmixing.run.RunRecord;
 import qupath.ext.unmixing.run.UnmixingPaths;
@@ -127,6 +129,11 @@ public final class UnmixImagesDialog {
     private boolean workersAuto;
 
     private final ComboBox<String> unfitCombo = new ComboBox<>();
+    private final ComboBox<String> offsetCombo = new ComboBox<>();
+    private final ComboBox<String> offsetClassCombo = new ComboBox<>();
+    private final TextField offsetField = new TextField();
+    private final Label exposuresLine = new Label();
+    private final Button exposuresButton = new Button("Enter image exposures...");
     private final VBox checkRows = new VBox(3);
     private final CheckBox acknowledge = new CheckBox();
     private final Label runOff = new Label();
@@ -214,6 +221,37 @@ public final class UnmixImagesDialog {
                 new Tooltip("Scale each reference before the fit. This sets what an abundance value means."));
         normCombo.valueProperty().addListener((v, o, n) -> normHelp.setText(NORM_HELP.get(normKey())));
         normHelp.setWrapText(true);
+
+        // Offset and exposures
+        offsetCombo.getItems().addAll(OFFSET_NONE, OFFSET_CLASS, OFFSET_TYPED);
+        offsetCombo.setValue(OFFSET_NONE);
+        offsetCombo.setTooltip(new Tooltip("A value every pixel reads with no light (camera dark level, background "
+                + "glow on glass) is subtracted from each channel before the fit."));
+        offsetClassCombo.setPromptText("class");
+        offsetClassCombo.setTooltip(
+                new Tooltip("Draw annotations of this class on background; the median of each channel inside them "
+                        + "is the offset, measured on each image."));
+        offsetField.setPromptText("e.g. 100, 100, 102");
+        offsetField.setTooltip(new Tooltip("One value per channel, in channel order, separated by commas."));
+        offsetField.setPrefColumnCount(18);
+        offsetClassCombo.managedProperty().bind(offsetClassCombo.visibleProperty());
+        offsetField.managedProperty().bind(offsetField.visibleProperty());
+        Runnable offsetShown = () -> {
+            offsetClassCombo.setVisible(OFFSET_CLASS.equals(offsetCombo.getValue()));
+            offsetField.setVisible(OFFSET_TYPED.equals(offsetCombo.getValue()));
+        };
+        offsetShown.run();
+        offsetCombo.valueProperty().addListener((v, o, n) -> {
+            offsetShown.run();
+            validate();
+        });
+        offsetClassCombo.valueProperty().addListener((v, o, n) -> validate());
+        offsetField.textProperty().addListener((v, o, n) -> validate());
+        exposuresLine.setWrapText(true);
+        exposuresButton.setMinWidth(Region.USE_PREF_SIZE);
+        exposuresButton.setTooltip(new Tooltip("Type this image's exposure per channel when its file does not "
+                + "record them. Saved with the project image and used by runs and scripts."));
+        exposuresButton.setOnAction(e -> enterExposures());
 
         // Scope
         ToggleGroup scopeGroup = new ToggleGroup();
@@ -338,6 +376,10 @@ public final class UnmixImagesDialog {
         form.add(refsSummary, 1, r++);
         form.addRow(r++, labelFor("Normalize references:", normCombo), normCombo);
         form.add(normHelp, 1, r++);
+        HBox offsetRow = new HBox(8, offsetCombo, offsetClassCombo, offsetField);
+        offsetRow.setAlignment(Pos.CENTER_LEFT);
+        form.addRow(r++, labelFor("Subtract offset:", offsetCombo), offsetRow);
+        form.addRow(r++, new Label("Exposures:"), new VBox(4, exposuresLine, exposuresButton));
         form.addRow(r++, new Label("Unmix:"), new HBox(12, scopeCurrent, scopeProject));
         form.add(selectorBox, 1, r++);
         form.addRow(
@@ -707,6 +749,125 @@ public final class UnmixImagesDialog {
         return String.format(Locale.ROOT, "%s The new image gets %d channels, one per component.", set, names.size());
     }
 
+    static final String OFFSET_NONE = "None";
+    static final String OFFSET_CLASS = "Median of background annotations of class";
+    static final String OFFSET_TYPED = "Typed per channel";
+
+    /**
+     * @param image the image's exposures, or null when not read (no image)
+     * @param refs the reference set, or null
+     * @return the read-only Exposures line: what was found for the image and for the set
+     */
+    static String exposureLine(ImageExposures image, ReferenceSet refs) {
+        StringBuilder sb = new StringBuilder();
+        if (image != null) {
+            sb.append("Image: ");
+            if (image.known()) {
+                double[] ms = image.ms();
+                double lo = java.util.Arrays.stream(ms).min().orElse(0);
+                double hi = java.util.Arrays.stream(ms).max().orElse(0);
+                sb.append(
+                                lo == hi
+                                        ? InputCorrection.num(lo, 4) + " ms in every channel"
+                                        : InputCorrection.num(lo, 4) + "-" + InputCorrection.num(hi, 4)
+                                                + " ms per channel")
+                        .append(" (")
+                        .append(sourceText(image.source()))
+                        .append("). ");
+            } else {
+                String why = image.source().startsWith("unknown: ")
+                        ? image.source().substring("unknown: ".length())
+                        : image.source();
+                sb.append("not known (").append(why).append("). ");
+            }
+        }
+        if (refs != null) {
+            double[][] recorded = refs.componentExposuresMs();
+            boolean[] free = refs.componentExposureFree();
+            int known = 0;
+            int nFree = 0;
+            List<String> none = new ArrayList<>();
+            for (int i = 0; i < free.length; i++) {
+                if (free[i]) {
+                    nFree++;
+                } else if (recorded[i] != null) {
+                    known++;
+                } else {
+                    none.add(refs.displayName(i));
+                }
+            }
+            int k = refs.nComponents();
+            sb.append("Reference set: ");
+            if (nFree == k) {
+                sb.append(k)
+                        .append(" exposure-free curve")
+                        .append(k == 1 ? "" : "s")
+                        .append('.');
+            } else {
+                sb.append(
+                        known == k
+                                ? "recorded for all " + k + " components"
+                                : "recorded for " + known + " of " + k + " components");
+                if (nFree > 0) {
+                    sb.append("; ").append(nFree).append(" exposure-free curve").append(nFree == 1 ? "" : "s");
+                }
+                if (!none.isEmpty()) {
+                    sb.append("; none for ").append(String.join(", ", none));
+                }
+                sb.append('.');
+            }
+        }
+        return sb.toString().strip();
+    }
+
+    private static String sourceText(String source) {
+        if (ImageExposures.SOURCE_IM3.equals(source)) {
+            return "from the .im3 file";
+        }
+        if (ImageExposures.SOURCE_OME.equals(source)) {
+            return "from the file's OME metadata";
+        }
+        if (ImageExposures.SOURCE_METADATA.equals(source)) {
+            return "entered for this image";
+        }
+        return source;
+    }
+
+    /**
+     * @param choice {@link #OFFSET_NONE}, {@link #OFFSET_CLASS} or {@link #OFFSET_TYPED}
+     * @param typed the typed values
+     * @param cls the chosen background class, or null
+     * @param nChannels the open image's channel count, or -1 when several images are run
+     * @param hasClass whether the open image has an area annotation of {@code cls}
+     * @return why Run is off because of the offset, or null
+     */
+    static String offsetProblem(String choice, String typed, String cls, int nChannels, boolean hasClass) {
+        if (OFFSET_CLASS.equals(choice)) {
+            if (cls == null || cls.isBlank()) {
+                return "choose the class of the background annotations for the offset.";
+            }
+            if (nChannels > 0 && !hasClass) {
+                return "this image has no area annotation of class " + cls + " for the offset; draw one on background.";
+            }
+            return null;
+        }
+        if (OFFSET_TYPED.equals(choice)) {
+            double[] v;
+            try {
+                v = InputCorrection.numbers(typed, "offset");
+            } catch (IllegalArgumentException e) {
+                return typed == null || typed.isBlank()
+                        ? "type the offset, one value per channel."
+                        : "the offset must be numbers separated by commas.";
+            }
+            if (nChannels > 0 && v.length != nChannels) {
+                return String.format(
+                        Locale.ROOT, "type one offset value per channel (%d channels; %d given).", nChannels, v.length);
+            }
+        }
+        return null;
+    }
+
     /**
      * @param key {@code L1}, {@code L2} or {@code none}
      * @return the line shown under the normalization choice
@@ -736,6 +897,9 @@ public final class UnmixImagesDialog {
                 return;
             }
             showRows(List.of("Checking " + names.size() + " images..."));
+            exposuresLine.setText(exposureLine(null, refs)
+                    + " Each image's exposures are read when it runs; the data check names any that differ.");
+            exposuresButton.setDisable(true);
             validate();
             Project<BufferedImage> proj = project();
             Thread t = new Thread(
@@ -759,8 +923,11 @@ public final class UnmixImagesDialog {
             t.start();
             return;
         }
+        exposuresButton.setDisable(data == null || entry(data) == null);
         if (data == null || refsValue == null || refsValue.isBlank()) {
             showRows(List.of(data == null ? "Open an image or a project first." : "Choose a reference set."));
+            exposuresLine.setText(
+                    data == null ? "" : exposureLine(UnmixingScripts.imageExposures(project(), data), null));
             validate();
             return;
         }
@@ -769,10 +936,17 @@ public final class UnmixImagesDialog {
         Project<BufferedImage> p = project();
         ProjectImageEntry<BufferedImage> e = entry(data);
         String planes = planesAll.isSelected() ? "all" : "current";
+        ReferenceSet set = refs;
         Thread t = new Thread(
                 () -> {
                     PreflightReport r;
                     try {
+                        String line = exposureLine(UnmixingScripts.imageExposures(p, data), set);
+                        Platform.runLater(() -> {
+                            if (gen == checkGeneration.get()) {
+                                exposuresLine.setText(line);
+                            }
+                        });
                         r = UnmixingScripts.checkImage(p, e, data, refsValue, planes);
                     } catch (RuntimeException ex) {
                         logger.error("Data check failed: {}", ex.getMessage(), ex);
@@ -925,7 +1099,7 @@ public final class UnmixImagesDialog {
             if (report.hasWarnings() && !acknowledge.isSelected()) {
                 return "check the box to confirm you have read the warnings.";
             }
-            return null;
+            return offsetProblem(offsetCombo.getValue(), offsetField.getText(), offsetClassCombo.getValue(), -1, false);
         }
         if (imageData == null) {
             return "open an image first.";
@@ -960,7 +1134,19 @@ public final class UnmixImagesDialog {
                 && (nameField.getText() == null || nameField.getText().isBlank())) {
             return "enter a name for the new image.";
         }
-        return null;
+        String cls = offsetClassCombo.getValue();
+        boolean hasClass = cls != null
+                && imageData.getHierarchy().getAnnotationObjects().stream()
+                        .anyMatch(a -> a.getROI() != null
+                                && a.getROI().isArea()
+                                && a.getPathClass() != null
+                                && cls.equals(a.getPathClass().toString()));
+        return offsetProblem(
+                offsetCombo.getValue(),
+                offsetField.getText(),
+                cls,
+                imageData.getServer().nChannels(),
+                hasClass);
     }
 
     private Map<String, Object> options() {
@@ -979,6 +1165,11 @@ public final class UnmixImagesDialog {
         o.put("copyAnnotations", copyBox.isSelected());
         o.put("existing", existingCombo.getSelectionModel().getSelectedIndex() == 1 ? "add" : "update");
         o.put("workers", workersAuto ? 0 : workersSpinner.getValue());
+        if (OFFSET_CLASS.equals(offsetCombo.getValue()) && offsetClassCombo.getValue() != null) {
+            o.put("offsetClass", offsetClassCombo.getValue());
+        } else if (OFFSET_TYPED.equals(offsetCombo.getValue())) {
+            o.put("offset", offsetField.getText());
+        }
         o.put("trigger", RunRecord.TRIGGER_DIALOG);
         return o;
     }
@@ -1190,6 +1381,19 @@ public final class UnmixImagesDialog {
         });
         classCombo.getItems().setAll(classes);
         classCombo.setValue(keep);
+        String keepOffset = offsetClassCombo.getValue();
+        List<String> offsetClasses = new ArrayList<>(classes);
+        if (imageData != null) {
+            imageData.getHierarchy().getAnnotationObjects().stream()
+                    .filter(a -> a.getROI() != null && a.getROI().isArea() && a.getPathClass() != null)
+                    .map(a -> a.getPathClass().toString())
+                    .distinct()
+                    .sorted()
+                    .filter(c -> !offsetClasses.contains(c))
+                    .forEach(offsetClasses::add);
+        }
+        offsetClassCombo.getItems().setAll(offsetClasses);
+        offsetClassCombo.setValue(keepOffset);
         applyScope();
     }
 
@@ -1218,6 +1422,36 @@ public final class UnmixImagesDialog {
     }
 
     /** Logs at ERROR, then shows the message, owned by this dialog. */
+    /** Asks for the open image's exposures and saves them with its project entry (empty removes them). */
+    private void enterExposures() {
+        ImageData<BufferedImage> data = imageData;
+        ProjectImageEntry<BufferedImage> e = entry(data);
+        if (data == null || e == null) {
+            return;
+        }
+        int c = data.getServer().nChannels();
+        String current = e.getMetadata().getOrDefault(ImageExposures.KEY_METADATA, "");
+        javafx.scene.control.TextInputDialog d = new javafx.scene.control.TextInputDialog(current.replace(",", ", "));
+        d.initOwner(stage);
+        d.setTitle(TITLE + " - Image exposures");
+        d.setHeaderText("Exposure of each of the " + c + " channels of " + e.getImageName()
+                + ", in milliseconds, separated by commas.\nLeave empty to use what the file records.");
+        d.getEditor().setPrefColumnCount(40);
+        d.showAndWait().ifPresent(text -> {
+            try {
+                List<Double> ms = text.isBlank()
+                        ? null
+                        : java.util.Arrays.stream(InputCorrection.numbers(text, "exposures"))
+                                .boxed()
+                                .toList();
+                UnmixingScripts.setImageExposures(project(), e, ms);
+                runCheck();
+            } catch (IOException | RuntimeException ex) {
+                showError(ex);
+            }
+        });
+    }
+
     private void showError(Exception e) {
         String msg = e.getMessage() == null ? e.toString() : e.getMessage();
         logger.error("{}: {}", TITLE, msg, e);

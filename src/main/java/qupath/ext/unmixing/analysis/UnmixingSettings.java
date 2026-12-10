@@ -19,6 +19,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import qupath.ext.unmixing.inputs.InputCorrection;
 import qupath.ext.unmixing.run.OutputPyramid;
 import qupath.ext.unmixing.run.RunRecord;
 
@@ -48,6 +49,13 @@ import qupath.ext.unmixing.run.RunRecord;
  *     scripts set it, so a set edited later stops the script instead of changing its result)
  * @param regionIds with {@code region = "annotations"}: IDs of the region annotations, found on
  *     the image at run time instead of the selection (workflow steps and reruns); empty = selection
+ * @param exposures the images' exposures: "file" (read from the file or the project entry's
+ *     metadata), "ignore" (treat as unknown), or milliseconds per channel, comma separated; the
+ *     references are rescaled to them when the references record theirs
+ * @param offset subtracted from every channel of the image before the fit (and recorded); empty =
+ *     none
+ * @param offsetClass class of background annotations whose per-channel median is the offset, measured
+ *     on each image; empty = none
  */
 public record UnmixingSettings(
         String normalization,
@@ -67,7 +75,10 @@ public record UnmixingSettings(
         String trigger,
         String rerunOf,
         String referencesSha256,
-        List<String> regionIds) {
+        List<String> regionIds,
+        String exposures,
+        List<Double> offset,
+        String offsetClass) {
 
     /** Tile edge in pixels; QuPath's preferred size. */
     public static final int TILE_SIZE = OutputPyramid.TILE_SIZE;
@@ -107,7 +118,10 @@ public record UnmixingSettings(
             "trigger",
             "rerunOf",
             "referencesSha256",
-            "regionIds");
+            "regionIds",
+            "exposures",
+            "offset",
+            "offsetClass");
 
     /** Validates every field. */
     public UnmixingSettings {
@@ -154,6 +168,28 @@ public record UnmixingSettings(
         if (!regionIds.isEmpty() && (!"annotations".equals(region) || !regionClass.isEmpty())) {
             throw new IllegalArgumentException("regionIds needs region 'annotations' without regionClass");
         }
+        exposures = exposures == null || exposures.isBlank() ? "file" : exposures.strip();
+        if (!"file".equalsIgnoreCase(exposures) && !"ignore".equalsIgnoreCase(exposures)) {
+            double[] ms = InputCorrection.numbers(exposures, "exposures");
+            for (double d : ms) {
+                if (!(d > 0)) {
+                    throw new IllegalArgumentException(
+                            "exposures must be 'file', 'ignore' or positive milliseconds per " + "channel, not " + d);
+                }
+            }
+            exposures = InputCorrection.joinExact(ms);
+        } else {
+            exposures = exposures.toLowerCase(Locale.ROOT);
+        }
+        offset = offset == null ? List.of() : List.copyOf(offset);
+        if (offset.stream().allMatch(d -> d == 0)) {
+            offset = List.of();
+        }
+        offsetClass = offsetClass == null ? "" : offsetClass.strip();
+        if (!offset.isEmpty() && !offsetClass.isEmpty()) {
+            throw new IllegalArgumentException(
+                    "Give either offset (values) or offsetClass (background annotations), not both");
+        }
     }
 
     /** The defaults: L1, RMS residual, unfit pixels 0, every plane, whole image, new image. */
@@ -192,12 +228,16 @@ public record UnmixingSettings(
                 str(o, "trigger", RunRecord.TRIGGER_SCRIPT),
                 str(o, "rerunOf", ""),
                 str(o, "referencesSha256", ""),
-                stringList(o, "regionIds"));
+                stringList(o, "regionIds"),
+                exposuresOption(o.get("exposures")),
+                offsetOption(o.get("offset")),
+                str(o, "offsetClass", ""));
     }
 
     /**
      * @return these settings as an option map in {@link #KEYS} order; every key is present except
-     *     {@code rerunOf}, {@code referencesSha256} and {@code regionIds} when empty
+     *     {@code rerunOf}, {@code referencesSha256}, {@code regionIds}, {@code offset} and {@code
+     *     offsetClass} when empty and {@code exposures} when "file"
      */
     public Map<String, Object> toOptions() {
         Map<String, Object> m = new LinkedHashMap<>();
@@ -224,6 +264,15 @@ public record UnmixingSettings(
         }
         if (!regionIds.isEmpty()) {
             m.put("regionIds", regionIds);
+        }
+        if (!"file".equals(exposures)) {
+            m.put("exposures", exposures);
+        }
+        if (!offset.isEmpty()) {
+            m.put("offset", offset);
+        }
+        if (!offsetClass.isEmpty()) {
+            m.put("offsetClass", offsetClass);
         }
         return m;
     }
@@ -325,9 +374,37 @@ public record UnmixingSettings(
                 String up = s.toUpperCase(Locale.ROOT);
                 yield "NONE".equals(up) ? "none" : up;
             }
-            case "name", "regionClass", "rerunOf", "referencesSha256" -> s;
+            case "name", "regionClass", "rerunOf", "referencesSha256", "offsetClass" -> s;
             default -> s.toLowerCase(Locale.ROOT);
         };
+    }
+
+    /** @return the exposures option as text: "file", "ignore", or numbers joined by commas */
+    private static String exposuresOption(Object v) {
+        if (v == null) {
+            return "file";
+        }
+        if (v instanceof CharSequence cs) {
+            return cs.toString();
+        }
+        return InputCorrection.joinExact(InputCorrection.numbers(v, "exposures"));
+    }
+
+    /** @return the offset option as numbers; empty for none */
+    private static List<Double> offsetOption(Object v) {
+        if (v == null || (v instanceof CharSequence cs && cs.toString().isBlank())) {
+            return List.of();
+        }
+        return java.util.Arrays.stream(InputCorrection.numbers(v, "offset"))
+                .boxed()
+                .toList();
+    }
+
+    /** @return the offset as an array, or null for none */
+    public double[] offsetValues() {
+        return offset.isEmpty()
+                ? null
+                : offset.stream().mapToDouble(Double::doubleValue).toArray();
     }
 
     private static List<String> stringList(Map<String, ?> o, String key) {

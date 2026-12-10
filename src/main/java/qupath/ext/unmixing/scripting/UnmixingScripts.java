@@ -38,7 +38,11 @@ import qupath.ext.unmixing.check.Identifiability;
 import qupath.ext.unmixing.check.ImageFacts;
 import qupath.ext.unmixing.check.Preflight;
 import qupath.ext.unmixing.check.PreflightReport;
+import qupath.ext.unmixing.inputs.ImageExposures;
+import qupath.ext.unmixing.inputs.InputCorrection;
+import qupath.ext.unmixing.inputs.OffsetSpec;
 import qupath.ext.unmixing.refs.ReferenceBuilders;
+import qupath.ext.unmixing.refs.ReferenceDraft;
 import qupath.ext.unmixing.refs.ReferenceRuns;
 import qupath.ext.unmixing.refs.ScriptRunner;
 import qupath.ext.unmixing.run.RunRecord;
@@ -86,10 +90,11 @@ public final class UnmixingScripts {
         UnmixingPaths paths = UnmixingPaths.forProject(project);
         List<ProjectImageEntry<BufferedImage>> entries = selectEntries(project, imageNames);
         List<ImageFacts> facts = new ArrayList<>();
+        Map<String, ImageExposures> exposures = new LinkedHashMap<>();
         for (ProjectImageEntry<BufferedImage> entry : entries) {
-            facts.add(readFacts(entry));
+            facts.add(readFacts(entry, exposures));
         }
-        Preflight.Options opts = new Preflight.Options("all", paths.freeBytes(), paths);
+        Preflight.Options opts = new Preflight.Options("all", paths.freeBytes(), paths, exposures);
         Path refsPath = paths.resolveReferences(references);
         PreflightReport report;
         try {
@@ -309,7 +314,10 @@ public final class UnmixingScripts {
             facts = ImageFacts.unreadable(name, entry == null ? null : entry.getID(), String.valueOf(e.getMessage()));
         }
         UnmixingPaths paths = project != null ? UnmixingPaths.forProject(project) : null;
-        Preflight.Options opts = new Preflight.Options(planes, paths == null ? -1 : paths.freeBytes(), paths);
+        ImageExposures exposures =
+                ImageExposures.resolve(imageData.getServer(), entry == null ? null : entry.getMetadata(), null);
+        Preflight.Options opts =
+                new Preflight.Options(planes, paths == null ? -1 : paths.freeBytes(), paths, Map.of(name, exposures));
         Path refsPath = paths != null
                 ? paths.resolveReferences(references)
                 : Path.of(references).toAbsolutePath();
@@ -451,6 +459,138 @@ public final class UnmixingScripts {
                 .toString();
     }
 
+    /**
+     * The exposure of each channel of an image, as a run would read it: the project entry's metadata
+     * ({@link ImageExposures#KEY_METADATA}, entered with {@link #setImageExposures}) first, then the
+     * file (Vectra/Nuance {@code .im3} records, or OME plane exposure times).
+     *
+     * <pre>{@code
+     * def e = UnmixingScripts.imageExposures(getProject(), getCurrentImageData())
+     * println e.ms() + ' from ' + e.source()
+     * }</pre>
+     *
+     * @param project the project, or null for an image opened alone (then the entry's metadata is
+     *     not read)
+     * @return the exposures; {@code ms()} is null when unknown and {@code source()} says why
+     */
+    public static ImageExposures imageExposures(Project<BufferedImage> project, ImageData<BufferedImage> imageData) {
+        ProjectImageEntry<BufferedImage> entry = project == null ? null : project.getEntry(imageData);
+        return ImageExposures.resolve(imageData.getServer(), entry == null ? null : entry.getMetadata(), null);
+    }
+
+    /**
+     * Records the exposure of each channel of a project image, for files that do not record them.
+     * Runs and reference builds use these values ahead of the file's. The project is saved.
+     *
+     * <pre>{@code
+     * UnmixingScripts.setImageExposures(getProject(), getProjectEntry(), [10, 10, 25, 25, 100])
+     * }</pre>
+     *
+     * @param exposuresMs milliseconds per channel, in channel order; null removes the entry's values
+     */
+    public static void setImageExposures(
+            Project<BufferedImage> project, ProjectImageEntry<BufferedImage> entry, List<? extends Number> exposuresMs)
+            throws IOException {
+        if (exposuresMs == null) {
+            entry.getMetadata().remove(ImageExposures.KEY_METADATA);
+        } else {
+            int channels;
+            try (ImageServer<BufferedImage> server = entry.getServerBuilder().build()) {
+                channels = server.nChannels();
+            } catch (IOException e) {
+                throw e;
+            } catch (Exception e) {
+                throw new IOException("Cannot open " + entry.getImageName() + ": " + e.getMessage(), e);
+            }
+            double[] ms = ImageExposures.parseList(exposuresMs, channels, "exposures");
+            entry.getMetadata().put(ImageExposures.KEY_METADATA, InputCorrection.joinExact(ms));
+        }
+        project.syncChanges();
+        logger.info(
+                "Exposures of {}: {}", entry.getImageName(), entry.getMetadata().get(ImageExposures.KEY_METADATA));
+    }
+
+    /**
+     * The per-channel offset measured on an image: the median of each channel over the pixels inside
+     * its area annotations of {@code backgroundClass}, as the {@code offsetClass} option measures it.
+     *
+     * <pre>{@code
+     * println UnmixingScripts.measureOffset(getCurrentImageData(), 'Background')
+     * }</pre>
+     *
+     * @return one value per channel
+     * @throws IllegalArgumentException when the image has no area annotation of that class
+     */
+    public static double[] measureOffset(ImageData<BufferedImage> imageData, String backgroundClass)
+            throws IOException {
+        String name = imageData.getServer().getMetadata().getName();
+        OffsetSpec.Resolved r = new OffsetSpec(null, backgroundClass).resolve(imageData, name);
+        logger.info("Offset of {}: {} ({})", name, InputCorrection.join(r.values()), r.source());
+        return r.values();
+    }
+
+    /**
+     * Saves a copy of a reference set that records the exposures its components were measured at,
+     * so runs can rescale them to each image's exposures. Use it for sets built before exposures
+     * were recorded, or from images whose files do not record them. Fluorophore curves need none:
+     * they are exposure-free and follow each image's per-channel exposures.
+     *
+     * <pre>{@code
+     * UnmixingScripts.setReferenceExposures(getProject(), 'controls', ['CD8': cd8Ms, 'DAPI': dapiMs],
+     *         'controls_with_exposures', null)
+     * }</pre>
+     *
+     * @param references the set, resolved as in {@link #unmixImage}
+     * @param exposuresMs one list of milliseconds per channel for every component, or a map from
+     *     component name to its list; components missing from the map keep what they had
+     * @param name the new set's name, as for {@link #referencesFromAnnotations}
+     * @param options {@code overwrite} (false); null for defaults
+     * @return the path of the file written
+     */
+    public static String setReferenceExposures(
+            Project<BufferedImage> project, String references, Object exposuresMs, String name, Map<String, ?> options)
+            throws IOException {
+        UnmixingPaths paths = UnmixingPaths.forProject(project);
+        ReferenceSet set = ReferenceSet.read(paths.resolveReferences(references));
+        ReferenceDraft draft = ReferenceDraft.from(set);
+        int c = set.nChannels();
+        boolean any = false;
+        for (ReferenceDraft.Component comp : draft.components()) {
+            Object given = exposuresMs instanceof Map<?, ?> m ? m.get(comp.name()) : exposuresMs;
+            if (given == null) {
+                continue;
+            }
+            double[] ms = ImageExposures.parseList(given, c, "exposures for " + comp.name());
+            comp.putProvenance(
+                    ReferenceSet.KEY_EXPOSURES,
+                    java.util.Arrays.stream(ms).boxed().toList());
+            comp.putProvenance("exposure_source", "entered (UnmixingScripts.setReferenceExposures)");
+            any = true;
+        }
+        if (exposuresMs instanceof Map<?, ?> m) {
+            for (Object key : m.keySet()) {
+                if (draft.components().stream().noneMatch(comp -> comp.name().equals(String.valueOf(key)))) {
+                    throw new IllegalArgumentException("The set has no component named " + key + ".");
+                }
+            }
+        }
+        if (!any) {
+            throw new IllegalArgumentException("No exposures given.");
+        }
+        boolean overwrite = options != null && Boolean.TRUE.equals(options.get("overwrite"));
+        return ReferenceRuns.save(
+                        project,
+                        RunRecord.TRIGGER_SCRIPT,
+                        runner(),
+                        draft,
+                        ReferenceBuilders.target(project, name),
+                        overwrite,
+                        false,
+                        java.time.Clock.systemUTC())
+                .path()
+                .toString();
+    }
+
     private static ScriptRunner runner() {
         return ScriptRunner.python(ApposeUnmixingService.getInstance());
     }
@@ -535,7 +675,23 @@ public final class UnmixingScripts {
         recorded.put("residual", settings.residual());
         recorded.put("nanPolicy", settings.nanPolicy());
         recorded.put("references", references);
+        Map<String, Object> given = settings.toOptions();
+        for (String key : List.of("exposures", "offset", "offsetClass")) {
+            if (given.containsKey(key)) {
+                recorded.put(key, given.get(key));
+            }
+        }
         return ReferenceRuns.record(project, RunRecord.KIND_PREVIEW, settings.trigger(), recorded, run -> {
+            InputCorrection corr = InputCorrection.forImage(
+                    imageData,
+                    entry == null ? null : entry.getMetadata(),
+                    name,
+                    refs,
+                    settings.exposures(),
+                    settings.offsetValues(),
+                    settings.offsetClass());
+            run.build().inputs = corr.toRecord();
+            corr.logLines().forEach(line -> logger.info("Preview of {}: {}", name, line));
             run.record().setReferences(refs, UnmixingPaths.forProject(project));
             run.record().setComponentChecks(Identifiability.coneTest(refs));
             run.build().imageName = name;
@@ -566,7 +722,7 @@ public final class UnmixingScripts {
                     area,
                     roi == null ? null : roi.getShape(),
                     regionText,
-                    solver.unmixer(refs.values(), settings),
+                    corr.wrap(solver.unmixer(corr.references(), settings)),
                     canceled,
                     progress);
             double rel = r.stats().relativeResidual();
@@ -581,7 +737,10 @@ public final class UnmixingScripts {
             try {
                 RemixScore.Sample sample = RemixScore.samplePixels(server, area, roi == null ? null : roi.getShape());
                 RemixScore score = solver.remixScore(
-                        sample.pixels(), refs.values(), r.names().subList(0, refs.nComponents()), settings);
+                        corr.subtractOffset(sample.pixels()),
+                        corr.references(),
+                        r.names().subList(0, refs.nComponents()),
+                        settings);
                 if (score == null) {
                     run.build().remixScore = RemixScore.notComputed("this solver does not compute it");
                     return r.withRemix(null, "this solver does not compute it");
@@ -626,10 +785,11 @@ public final class UnmixingScripts {
     }
 
     /** Facts for one entry; an image that cannot be opened becomes an E5 row, not an exception. */
-    static ImageFacts readFacts(ProjectImageEntry<BufferedImage> entry) {
+    static ImageFacts readFacts(ProjectImageEntry<BufferedImage> entry, Map<String, ImageExposures> exposures) {
         String name = entry.getImageName();
         try (ImageServer<BufferedImage> server = entry.getServerBuilder().build()) {
             ImageFacts f = ImageFacts.read(name, entry.getID(), server, true);
+            exposures.put(name, ImageExposures.resolve(server, entry.getMetadata(), null));
             if (UnmixedEntry.isOutput(entry)) {
                 f = f.withUnmixedBy("an unmixed image made by this extension in run "
                         + entry.getMetadata().get(UnmixedEntry.KEY_RUN));

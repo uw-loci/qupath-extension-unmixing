@@ -20,6 +20,7 @@ import org.apposed.appose.Service.Task;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import qupath.ext.unmixing.LumicCredits;
+import qupath.ext.unmixing.inputs.InputCorrection;
 import qupath.ext.unmixing.service.ApposeArrays;
 import qupath.ext.unmixing.service.ApposeUnmixingService;
 import qupath.ext.unmixing.spectra.ReferenceSet;
@@ -66,6 +67,18 @@ public final class PoolEngine implements UnmixImageJob.Engine {
             ImageData<BufferedImage> imageData, PathObject annotation, ReferenceSet refs, String norm)
             throws IOException {
         return RegionMeasurements.measure(service, imageData, annotation, refs, norm);
+    }
+
+    @Override
+    public UnmixResult measure(
+            ImageData<BufferedImage> imageData,
+            PathObject annotation,
+            ReferenceSet refs,
+            String norm,
+            InputCorrection corr)
+            throws IOException {
+        return RegionMeasurements.measure(
+                service, imageData, annotation, refs, norm, corr == null ? InputCorrection.NONE : corr);
     }
 
     @Override

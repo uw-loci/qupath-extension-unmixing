@@ -237,6 +237,12 @@ public final class RunRecord {
 
         public Boolean copyAnnotations;
         public Boolean failOnWarnings;
+        /** The exposures option: "file", "ignore" or ms per channel. */
+        public Object exposures;
+        /** The offset option as entered, or null. */
+        public double[] offset;
+        /** Class of the background annotations the offset is measured on, or null. */
+        public String offsetClass;
         /** How data-check warnings were passed, or null when there were none. */
         public String warningsOverride;
         /** SHA-256 the reference file had to have (generated scripts), or null. */
@@ -340,6 +346,27 @@ public final class RunRecord {
         public String rerunCheck;
         /** The shuffled re-mix score on a sample of this image, or null. */
         public RemixScore remixScore;
+        /** The offset and exposure rescaling applied before the fit, or null when not computed. */
+        public Inputs inputs;
+    }
+
+    /** What one image's pixels and the references went through before the fit. */
+    public static final class Inputs {
+        /** The image's exposure per channel in ms, or null when unknown. */
+        public double[] exposuresMs;
+        /** Where {@link #exposuresMs} came from, or why it is unknown. */
+        public String exposureSource;
+        /** Whether the references were rescaled to the image's exposures, and why. */
+        public String exposureScaling;
+        /** Per component, the factor each channel of its reference was multiplied by; null when not rescaled. */
+        public Map<String, double[]> scaleFactors;
+        /** Subtracted from every channel of the image before the fit, or null for none. */
+        public double[] offset;
+        /** Where {@link #offset} came from (entered, or measured on background annotations). */
+        public String offsetSource;
+
+        /** Components treated as exposure-free (library curves), scaled by the image's exposures alone; null for none. */
+        public List<String> exposureFree;
     }
 
     /** A download from fpbase.org the run used. */
@@ -364,6 +391,9 @@ public final class RunRecord {
 
     /** A reference build or a Preview: its input and what it made. */
     public static final class Build {
+        /** Preview: the offset and exposure rescaling applied, or null. */
+        public Inputs inputs;
+
         public String imageName;
         public String imageEntryId;
         public String imageUri;

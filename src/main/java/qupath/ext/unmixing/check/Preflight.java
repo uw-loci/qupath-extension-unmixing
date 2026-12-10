@@ -20,6 +20,7 @@ import java.util.Objects;
 import java.util.function.Function;
 import qupath.ext.unmixing.check.PreflightReport.Row;
 import qupath.ext.unmixing.check.PreflightReport.Severity;
+import qupath.ext.unmixing.inputs.ImageExposures;
 import qupath.ext.unmixing.run.OutputPyramid;
 import qupath.ext.unmixing.run.UnmixingPaths;
 import qupath.ext.unmixing.spectra.ReferenceSet;
@@ -40,7 +41,9 @@ import qupath.ext.unmixing.spectra.ReferenceSet;
  *       (perhaps unmixed by another program), W8 more components than channels (lists every
  *       component's cone distance, see {@link Identifiability}), W9 a component matches or is
  *       close to a nonnegative mix of the others (cone distance below 0.25; below 0.02 the pixel
- *       values alone cannot tell them apart).
+ *       values alone cannot tell them apart), I10 (a note) the references are rescaled to the image's
+ *       exposures, W11 exposures unknown on one side while the channels used separate exposures
+ *       (see {@link ExposureCheck}; only when the options carry the images' exposures).
  *   <li>Note: I1 wavelengths unknown, I2 several planes, I3 more than six components, I4 at most
  *       eight channels that are not a lambda stack by their wavelengths (none, or more than 20 nm
  *       apart): perhaps filter channels.
@@ -53,7 +56,21 @@ public final class Preflight {
      * @param freeBytes usable bytes where outputs go, or -1 when unknown
      * @param paths where outputs go, or null to skip the path-length rule
      */
-    public record Options(String planes, long freeBytes, UnmixingPaths paths) {
+    public record Options(String planes, long freeBytes, UnmixingPaths paths, Map<String, ImageExposures> exposures) {
+
+        /**
+         * @param exposures each image's exposures by image name, for I10 and W11; an image not in
+         *     the map gets no exposure rows
+         */
+        public Options {
+            exposures = exposures == null ? Map.of() : Map.copyOf(exposures);
+        }
+
+        /** Options without exposures (no I10 or W11 rows). */
+        public Options(String planes, long freeBytes, UnmixingPaths paths) {
+            this(planes, freeBytes, paths, Map.of());
+        }
+
         /** @return every plane, unknown free space, no paths */
         public static Options defaults() {
             return new Options("all", -1, null);
@@ -419,6 +436,13 @@ public final class Preflight {
                         "current".equals(opts.planes())
                                 ? "only the current plane is unmixed"
                                 : "every plane is unmixed"));
+            }
+        }
+        if (refs != null) {
+            for (ImageFacts f : images) {
+                if (f.readable() && f.nChannels() == refs.nChannels()) {
+                    rows.addAll(ExposureCheck.rows(f.name(), opts.exposures().get(f.name()), refs));
+                }
             }
         }
         return new PreflightReport(rows, images.stream().map(ImageFacts::name).toList());

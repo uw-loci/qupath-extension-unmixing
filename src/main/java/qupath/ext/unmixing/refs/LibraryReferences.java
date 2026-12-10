@@ -19,6 +19,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import qupath.ext.unmixing.spectra.DetectorSpec;
+import qupath.ext.unmixing.spectra.ReferenceSet;
 import qupath.ext.unmixing.spectra.SpectrumCache;
 
 /**
@@ -93,6 +94,7 @@ public final class LibraryReferences {
                             ranges.get(i).getAsJsonArray().get(0).getAsDouble(),
                             ranges.get(i).getAsJsonArray().get(1).getAsDouble()));
             p.put("detector_coverage", coverage.get(i).getAsDouble());
+            p.put(ReferenceSet.KEY_EXPOSURE_FREE, true);
             out.add(new ReferenceDraft.Component(
                     c.displayName(), doubles(values.get(i).getAsJsonArray()), p, ReferenceDraft.sourceLabel(p), true));
         }
