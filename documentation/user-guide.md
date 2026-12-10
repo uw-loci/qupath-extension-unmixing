@@ -1491,7 +1491,7 @@ treat them as rough (the whole-slide pair ran while the computer was busier):
 
 | Image | Components, channels | Least squares, processor | Poisson, processor | Least squares, card | Poisson, card |
 |---|---|---|---|---|---|
-| 5-channel scan field, 5604 x 4200 pixels | 8, 5 | 73 s | 89 s | not run | not run |
+| 5-channel scan field, 5604 x 4200 pixels | 8, 5 | 73 s | 89 s | not measured | 113 s (computer busier) |
 | 32-channel image, 5604 x 4200 pixels | 8, 32 | 119 s | 826 s | 99 s | 161 s |
 | Whole-slide scan, 24,960 x 34,560 pixels | 4, 5 | 841 s | 2242 s | 522 s | 484 s |
 
