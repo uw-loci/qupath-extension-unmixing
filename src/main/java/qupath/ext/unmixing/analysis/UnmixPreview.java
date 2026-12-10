@@ -20,6 +20,7 @@ import java.util.Locale;
 import java.util.concurrent.CancellationException;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
+import qupath.ext.unmixing.LumicCredits;
 import qupath.ext.unmixing.spectra.ReferenceSet;
 import qupath.lib.images.servers.ImageServer;
 import qupath.lib.regions.ImageRegion;
@@ -153,7 +154,7 @@ public final class UnmixPreview {
         public String header() {
             return String.format(
                     Locale.ROOT,
-                    "Preview of %s, %s %d x %d at (%d, %d), %s, %s. Not saved.",
+                    "Preview of %s, %s %d x %d at (%d, %d), %s, %s%s. Not saved.",
                     imageName,
                     regionText,
                     width(),
@@ -161,7 +162,16 @@ public final class UnmixPreview {
                     box.getX(),
                     box.getY(),
                     referencesName,
-                    normalization);
+                    normalization,
+                    stats.rl().used() ? ", Poisson solver (Richardson-Lucy)" : "");
+        }
+
+        /** @return who computed the abundances, for the window's credit line */
+        public String credit() {
+            return stats.rl().used()
+                    ? "Computed by the Poisson solver (Richardson-Lucy, Kumar et al. 2025); references normalized by "
+                            + "LUMIC " + LumicCredits.LUMIC_VERSION + "."
+                    : "Computed by LUMIC " + LumicCredits.LUMIC_VERSION + ".";
         }
     }
 

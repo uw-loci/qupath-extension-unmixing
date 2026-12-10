@@ -56,6 +56,12 @@ import qupath.ext.unmixing.run.RunRecord;
  *     none
  * @param offsetClass class of background annotations whose per-channel median is the offset, measured
  *     on each image; empty = none
+ * @param solver "nnls" (nonnegative least squares by LUMIC, the default) or "rl" (Richardson-Lucy,
+ *     the Poisson maximum-likelihood estimate; the extension's own implementation)
+ * @param rlIterations with {@code solver = "rl"}: most iterations per pixel
+ * @param rlTolerance with {@code solver = "rl"}: a pixel stops after the first iteration whose L1
+ *     change of its abundances is at most this fraction of their L1 norm; 0 = always run {@code
+ *     rlIterations}
  */
 public record UnmixingSettings(
         String normalization,
@@ -78,7 +84,29 @@ public record UnmixingSettings(
         List<String> regionIds,
         String exposures,
         List<Double> offset,
-        String offsetClass) {
+        String offsetClass,
+        String solver,
+        int rlIterations,
+        double rlTolerance) {
+
+    /** Solver option value: nonnegative least squares by LUMIC (the default). */
+    public static final String SOLVER_NNLS = "nnls";
+
+    /** Solver option value: Richardson-Lucy (Poisson maximum likelihood). */
+    public static final String SOLVER_RL = "rl";
+
+    /**
+     * Default most Richardson-Lucy iterations per pixel; {@code RL_DEFAULT_ITERATIONS} in {@code
+     * init_unmixing.py}. Measured in 06p_rl.md: with the default tolerance, real 5-channel data stop
+     * after about 70 iterations on average, a 32-band field after about 500.
+     */
+    public static final int RL_DEFAULT_ITERATIONS = 1000;
+
+    /** Default Richardson-Lucy per-pixel stop; {@code RL_DEFAULT_TOLERANCE} in {@code init_unmixing.py}. */
+    public static final double RL_DEFAULT_TOLERANCE = 1e-4;
+
+    /** Most Richardson-Lucy iterations accepted. */
+    public static final int RL_MAX_ITERATIONS = 100_000;
 
     /** Tile edge in pixels; QuPath's preferred size. */
     public static final int TILE_SIZE = OutputPyramid.TILE_SIZE;
@@ -93,6 +121,7 @@ public record UnmixingSettings(
     static final List<String> REGIONS = List.of("image", "annotations");
     static final List<String> OUTPUTS = List.of("image", "measurements");
     static final List<String> EXISTING = List.of("update", "add");
+    static final List<String> SOLVERS = List.of(SOLVER_NNLS, SOLVER_RL);
     static final List<String> TRIGGERS = List.of(
             RunRecord.TRIGGER_SCRIPT,
             RunRecord.TRIGGER_DIALOG,
@@ -121,7 +150,10 @@ public record UnmixingSettings(
             "regionIds",
             "exposures",
             "offset",
-            "offsetClass");
+            "offsetClass",
+            "solver",
+            "rlIterations",
+            "rlTolerance");
 
     /** Validates every field. */
     public UnmixingSettings {
@@ -190,9 +222,17 @@ public record UnmixingSettings(
             throw new IllegalArgumentException(
                     "Give either offset (values) or offsetClass (background annotations), not both");
         }
+        check("solver", solver, SOLVERS);
+        if (rlIterations < 1 || rlIterations > RL_MAX_ITERATIONS) {
+            throw new IllegalArgumentException(
+                    "rlIterations must be from 1 to " + RL_MAX_ITERATIONS + ", not " + rlIterations);
+        }
+        if (!(rlTolerance >= 0 && rlTolerance < 1)) {
+            throw new IllegalArgumentException("rlTolerance must be 0 or more and below 1, not " + rlTolerance);
+        }
     }
 
-    /** The defaults: L1, RMS residual, unfit pixels 0, every plane, whole image, new image. */
+    /** The defaults: L1, RMS residual, unfit pixels 0, every plane, whole image, new image, NNLS. */
     public static UnmixingSettings defaults() {
         return fromOptions(Map.of());
     }
@@ -209,6 +249,10 @@ public record UnmixingSettings(
         if (!unknown.isEmpty()) {
             throw new IllegalArgumentException(
                     "Unknown option(s): " + String.join(", ", unknown) + ". Known: " + String.join(", ", KEYS));
+        }
+        String solver = str(o, "solver", SOLVER_NNLS);
+        if (!SOLVER_RL.equals(solver) && (o.get("rlIterations") != null || o.get("rlTolerance") != null)) {
+            throw new IllegalArgumentException("rlIterations and rlTolerance need solver 'rl'");
         }
         return new UnmixingSettings(
                 str(o, "normalization", "L1"),
@@ -231,13 +275,17 @@ public record UnmixingSettings(
                 stringList(o, "regionIds"),
                 exposuresOption(o.get("exposures")),
                 offsetOption(o.get("offset")),
-                str(o, "offsetClass", ""));
+                str(o, "offsetClass", ""),
+                solver,
+                integer(o, "rlIterations", RL_DEFAULT_ITERATIONS),
+                decimal(o, "rlTolerance", RL_DEFAULT_TOLERANCE));
     }
 
     /**
      * @return these settings as an option map in {@link #KEYS} order; every key is present except
      *     {@code rerunOf}, {@code referencesSha256}, {@code regionIds}, {@code offset} and {@code
-     *     offsetClass} when empty and {@code exposures} when "file"
+     *     offsetClass} when empty, {@code exposures} when "file", and the solver keys with the
+     *     default solver (so NNLS runs read as they did before the solver option)
      */
     public Map<String, Object> toOptions() {
         Map<String, Object> m = new LinkedHashMap<>();
@@ -274,6 +322,11 @@ public record UnmixingSettings(
         if (!offsetClass.isEmpty()) {
             m.put("offsetClass", offsetClass);
         }
+        if (richardsonLucy()) {
+            m.put("solver", solver);
+            m.put("rlIterations", rlIterations);
+            m.put("rlTolerance", rlTolerance);
+        }
         return m;
     }
 
@@ -291,6 +344,35 @@ public record UnmixingSettings(
             m.put(key, value);
         }
         return fromOptions(m);
+    }
+
+    /** @return true when the Richardson-Lucy solver runs */
+    public boolean richardsonLucy() {
+        return SOLVER_RL.equals(solver);
+    }
+
+    /**
+     * @return the Richardson-Lucy stopping rule in words, e.g. "at most 1000 iterations per pixel,
+     *     stopping when the abundances change by at most 0.0001 of their sum"; null for NNLS
+     */
+    public String rlStopText() {
+        if (!richardsonLucy()) {
+            return null;
+        }
+        return rlTolerance > 0
+                ? String.format(
+                        Locale.ROOT,
+                        "at most %d iterations per pixel, stopping when the abundances change by at most %s of "
+                                + "their sum",
+                        rlIterations,
+                        formatTolerance(rlTolerance))
+                : String.format(Locale.ROOT, "%d iterations per pixel (no early stop)", rlIterations);
+    }
+
+    /** @return a tolerance as written in records and scripts, e.g. "0.0001" or "1e-07" */
+    public static String formatTolerance(double t) {
+        String plain = java.math.BigDecimal.valueOf(t).stripTrailingZeros().toPlainString();
+        return plain.length() <= 8 ? plain : String.format(Locale.ROOT, "%.3g", t);
     }
 
     /** @return true when the region is every area annotation of {@link #regionClass} */
@@ -324,6 +406,19 @@ public record UnmixingSettings(
      */
     public static String solverLabel(int k, boolean gpu) {
         return gpu ? solverFor(k) + "+gpu" : solverFor(k);
+    }
+
+    /**
+     * @return the solver as the fingerprint and the run record name it: {@link #solverLabel} for
+     *     NNLS; for Richardson-Lucy {@code rl(iterations=N,tolerance=T)}, with {@code +gpu} when the
+     *     GPU produced any tile
+     */
+    public String runSolverLabel(int k, boolean gpu) {
+        if (!richardsonLucy()) {
+            return solverLabel(k, gpu);
+        }
+        String rl = "rl(iterations=" + rlIterations + ",tolerance=" + formatTolerance(rlTolerance) + ")";
+        return gpu ? rl + "+gpu" : rl;
     }
 
     /** @return the LUMIC solver for {@code k} components, as {@code init_unmixing.solver_for} picks it */
@@ -417,6 +512,21 @@ public record UnmixingSettings(
         }
         String s = v.toString().strip();
         return s.isEmpty() ? List.of() : List.of(s.split("\\s*,\\s*"));
+    }
+
+    private static double decimal(Map<String, ?> o, String key, double dflt) {
+        Object v = o.get(key);
+        if (v == null) {
+            return dflt;
+        }
+        if (v instanceof Number n) {
+            return n.doubleValue();
+        }
+        try {
+            return Double.parseDouble(v.toString().strip());
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("Option " + key + " must be a number, not " + v);
+        }
     }
 
     private static int integer(Map<String, ?> o, String key, int dflt) {

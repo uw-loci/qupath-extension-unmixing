@@ -278,6 +278,48 @@ class UnmixImageJobTest {
     }
 
     @Test
+    void richardsonLucyIsRecordedInTheSettingsTheImageTheFingerprintAndTheEntry() throws Exception {
+        UnmixOutcome outcome = run(
+                opts("solver", "rl", "rlIterations", 200, "rlTolerance", 0.001),
+                new FakeEngine(refs.values()),
+                List.of());
+        UnmixingPaths paths = UnmixingPaths.forProject(project);
+        RunRecord rec = RunRecord.read(paths.runJson(outcome.runId()));
+        assertEquals("rl", rec.settings.solver);
+        assertEquals(200, rec.settings.richardsonLucy.maxIterations);
+        assertEquals(0.001, rec.settings.richardsonLucy.tolerance);
+        assertTrue(rec.settings.richardsonLucy.method.contains("doi:10.1038/s41566-025-01745-7"));
+        RunRecord.ImageResult im = rec.images.get(0);
+        long pixels = (long) im.width * im.height;
+        assertEquals(pixels, im.richardsonLucy.pixels);
+        assertEquals(10.0, im.richardsonLucy.iterationsMean);
+        assertTrue(im.richardsonLucy.summary.contains("reached the limit of 200"), im.richardsonLucy.summary);
+        assertEquals(
+                "normalization=L1 residual=rms unfit=zero planes=all tile=512 solver=rl(iterations=200,tolerance=0.001)",
+                im.fingerprintParts.get("settings"));
+        String text = Files.readString(paths.runText(outcome.runId()));
+        assertTrue(text.contains("Richardson-Lucy: Poisson maximum likelihood"), text);
+        assertTrue(text.contains("[NOTE]") && text.contains("(I5)"), text);
+        assertTrue(byId(outcome.outputEntryId())
+                .getMetadata()
+                .get(UnmixedEntry.KEY_UNMIXED_WITH)
+                .startsWith("Richardson-Lucy"));
+        assertTrue(Files.readString(paths.rerunScript(outcome.runId())).contains("solver: 'rl'"));
+    }
+
+    @Test
+    void nnlsRecordsAndFingerprintsReadAsBeforeTheSolverOption() throws Exception {
+        UnmixOutcome outcome = run(opts(), new FakeEngine(refs.values()), List.of());
+        RunRecord rec = RunRecord.read(UnmixingPaths.forProject(project).runJson(outcome.runId()));
+        assertEquals("auto", rec.settings.solver);
+        assertNull(rec.settings.richardsonLucy);
+        assertNull(rec.images.get(0).richardsonLucy);
+        assertEquals(
+                "normalization=L1 residual=rms unfit=zero planes=all tile=512 solver=auto",
+                rec.images.get(0).fingerprintParts.get("settings"));
+    }
+
+    @Test
     void anEngineWithoutARemixScoreRecordsWhy() throws Exception {
         UnmixOutcome outcome = run(opts(), new FakeEngine(refs.values()), List.of());
         RunRecord rec = RunRecord.read(UnmixingPaths.forProject(project).runJson(outcome.runId()));
@@ -1130,8 +1172,13 @@ class UnmixImageJobTest {
             return (chw, c, h, w) -> {
                 tiles.incrementAndGet();
                 float[][] bands = solve(chw, c, h, w);
+                long n = (long) h * w;
+                TileUnmixer.RlCounts rl = s.richardsonLucy()
+                        ? new TileUnmixer.RlCounts(n, 10 * n, 12, 1, 2, 0, 0, 0, 0, Double.NaN, null)
+                        : TileUnmixer.RlCounts.NONE;
                 return new TileUnmixer.Result(
-                        bands, new TileUnmixer.TileStats((long) h * w, 0, 0, 0, 0, 1, "Java stand-in"));
+                        bands,
+                        new TileUnmixer.TileStats(n, 0, 0, 0, 0, 1, "Java stand-in", TileUnmixer.GpuCheck.NONE, rl));
             };
         }
 

@@ -15,9 +15,12 @@ spectra of annotations, checks the data before a run, computes the residual chan
 each run. It exists because of the LUMIC team's work
 and their announcement of LUMIC 0.1.0 on the image.sc forum. Credit them for the method.
 
-One option is not LUMIC's code: the **GPU solver** (off by default, NVIDIA cards only) runs LUMIC's
-exact method for up to 10 components on the graphics card, with LUMIC checking a sample of every
-tile. The method is still LUMIC's. See the user guide, "Faster on an NVIDIA graphics card".
+Two options are not LUMIC's code, both off by default. The **GPU solver** (NVIDIA cards only) runs
+LUMIC's exact method for up to 10 components on the graphics card, with LUMIC checking a sample of
+every tile; the method is still LUMIC's (user guide, "Faster on an NVIDIA graphics card"). The
+**Poisson solver** fits each pixel by the Richardson-Lucy method of Kumar et al. (Nature Photonics,
+2025, https://doi.org/10.1038/s41566-025-01745-7), the most likely abundances under photon noise,
+written from their paper; cite them when you use it (user guide, "Poisson solver").
 
 Fluorophore emission curves, both those bundled with LUMIC and those you download, come from
 [FPbase](https://www.fpbase.org) (Lambert 2019).

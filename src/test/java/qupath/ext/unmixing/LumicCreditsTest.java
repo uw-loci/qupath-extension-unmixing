@@ -21,7 +21,14 @@ class LumicCreditsTest {
     void aboutNamesWhatTheExtensionComputesItself() {
         String about = LumicCredits.ABOUT_TEXT;
         assertFalse(about.contains("only moves"), about);
-        for (String part : new String[] {"annotation spectra", "data", "residual channel", "GPU solver"}) {
+        for (String part : new String[] {
+            "annotation spectra",
+            "data",
+            "residual channel",
+            "GPU solver",
+            "Richardson-Lucy",
+            "doi:10.1038/s41566-025-01745-7"
+        }) {
             assertTrue(about.contains(part), part + " missing from: " + about);
         }
     }

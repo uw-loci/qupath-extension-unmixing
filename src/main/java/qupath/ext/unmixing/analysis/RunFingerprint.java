@@ -95,7 +95,7 @@ public record RunFingerprint(Map<String, String> parts, String sha256) {
                 s.nanPolicy(),
                 planes,
                 UnmixingSettings.TILE_SIZE,
-                UnmixingSettings.solverLabel(components, gpu));
+                s.runSolverLabel(components, gpu));
     }
 
     /** @return the parts in {@link #KEYS} order */

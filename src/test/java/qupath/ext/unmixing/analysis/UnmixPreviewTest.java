@@ -184,6 +184,24 @@ class UnmixPreviewTest {
     }
 
     @Test
+    void theHeaderAndCreditNameThePoissonSolverWhenItRan() {
+        var rl = new TileUnmixer.RlCounts(2, 20, 12, 0, 0, 0, 0, 0, 0, Double.NaN, null);
+        var p = new UnmixPreview.Result(
+                "img.tif",
+                ImageRegion.createInstance(5, 6, 2, 1, 0, 0),
+                List.of("A", "Residual"),
+                new float[][] {{1f, 3f}, {0f, 0f}},
+                new TileUnmixer.TileStats(2, 0, 0, 0, 0, 1, "RL", TileUnmixer.GpuCheck.NONE, rl),
+                "refs",
+                "L1",
+                "region");
+        assertEquals(
+                "Preview of img.tif, region 2 x 1 at (5, 6), refs, L1, Poisson solver (Richardson-Lucy). Not saved.",
+                p.header());
+        assertTrue(p.credit().startsWith("Computed by the Poisson solver (Richardson-Lucy"), p.credit());
+    }
+
+    @Test
     void percentileRangeIgnoresAFewSaturatedPixels() {
         // 1000 values 0..999 plus 4 saturated pixels (0.4 %) and NaN: the 0.5 % clip skips the
         // saturated ones, so the panel is scaled to the real signal, not to 65535.

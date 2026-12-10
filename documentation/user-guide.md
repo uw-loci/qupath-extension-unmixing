@@ -473,7 +473,9 @@ brackets (see [Scripting](#scripting)).
    stored)** and **L2 (length 1)** are LUMIC's other options. This sets what an abundance value
    means; see [Concepts](#concepts). With more components than channels it also changes which
    component gets the light: run **Preview...** with each normalization and keep the one with the
-   highest mean re-mix score ([why](#identifiability)). (`normalization`)
+   highest mean re-mix score ([why](#identifiability)). (`normalization`) Below it, **Solver:**
+   **Least squares, nonnegative (LUMIC)** is the default; **Poisson, Richardson-Lucy** is the
+   optional [Poisson solver](#richardson-lucy). (`solver`)
 
    **Subtract offset:** **None** (the default), **Median of background annotations of class**
    (pick the class of annotations you drew on background; the list also holds the classes of the
@@ -504,7 +506,9 @@ brackets (see [Scripting](#scripting)).
     tiles side by side, help most above six components, and use about 0.3 GB (5 channels) to 0.65 GB (32 channels) of memory each;
     it shows the automatic count for this computer and stays automatic until you change it) and
     **Pixels that cannot be fit:** **Write 0 and count them** (default) or **Leave them empty
-    (NaN)** (`nanPolicy`).
+    (NaN)** (`nanPolicy`); with the Poisson solver, **Richardson-Lucy iterations (most)** and
+    **Richardson-Lucy tolerance**, which decide when each pixel stops (`rlIterations`,
+    `rlTolerance`).
 11. **Read the Data check box** ([what each line means](#data-checks)). If it lists `[WARNING]`
     lines, read them and check **I have read the N warnings and want to run anyway**.
 12. **Press Run.** The **Unmixing Progress** window opens.
@@ -901,12 +905,13 @@ records can be searched.
 | W5 | Warning | Bit depth differs from most images, or the pixel type differs from the image the reference set was measured on. |
 | W6 | Warning | More than 0.1 % of sampled pixels are at the maximum value of the pixel type (65535 for 16-bit) in at least one channel. Gives the sampled percentage per channel, labeled as an estimate from a sample: "Saturated pixels do not follow the linear model, so their abundances are wrong; the run counts every pixel it processes and reports the exact numbers. Try: acquire again with lower laser power or gain, or unmix a region without them." |
 | W7 | Warning | Floating-point pixels and no channel wavelengths. This is what most exported unmixing results look like; unmix the raw detector channels instead. |
-| W8 | Warning (every image) | More components than channels. Many sets of abundances can then fit a pixel equally well, so the answer is not unique in general; nonnegative abundances still separate a component that no mix of the others reproduces. Lists each component's distance from the nearest nonnegative mix of the other references (0 = reproduced exactly, 1 = nothing in common; see *Can these references be told apart?* below). Also says that the normalization changes which component gets the light, not only the scale. |
+| W8 | Warning (every image) | More components than channels. Many sets of abundances can then fit a pixel equally well, so the answer is not unique in general; nonnegative abundances still separate a component that no mix of the others reproduces. Lists each component's distance from the nearest nonnegative mix of the other references (0 = reproduced exactly, 1 = nothing in common; see *Can these references be told apart?* below). Also says that the normalization changes which component gets the light, not only the scale, and suggests the [Poisson solver](#richardson-lucy), which depends much less on it. With the Poisson solver chosen, the last part instead gives our measurement of how little the normalization changed its answer, and says the answer is still one of many. |
 | W9 | Warning (every image) | A component is close to a nonnegative mix of the other references (distance below 0.25), with any number of components; the line names the mix. Below 0.02 the pixel values alone cannot tell that component's light from the mix: the solver still gives an answer, preferring the fewest components, which is right where those stains do not overlap and wrong where they do. The component's entry in the run record is flagged. To measure it, record more channels (a lambda stack) or image that stain on its own slide. |
 | W11 | Warning | The image's channels were acquired at different exposures but some references have no recorded exposures, or the references were measured at separate exposures but the image's are unknown. Nothing can be rescaled, so unless the exposures happen to match, the unmixed values are wrong. "Record the references' exposures (`UnmixingScripts.setReferenceExposures`)" or "Enter the image's exposures". |
 | I1 | Note | Wavelengths unknown for the image or the set; only the channel count was checked. |
 | I2 | Note | The image has z-slices or time points; says whether only the current plane or every plane is unmixed. |
 | I3 | Note | More than six components: they are fit pixel by pixel (LUMIC's nnls method), several times slower than up to six. More Python processes help, and so does the optional [GPU solver](#gpu-solver) (NVIDIA cards). |
+| I5 | Note | The [Poisson solver](#richardson-lucy) is chosen. Names it, says it expects pixel values with any camera offset or background already subtracted (values below 0 are set to 0 and counted in the run record), and that it is slower than NNLS on the processor. Replaces I3. |
 | I4 | Note | At most eight integer channels with no wavelengths, or with wavelengths more than 20 nm apart (median gap). If these are filter channels rather than a lambda stack, unmixing corrects crosstalk between them. Every dye on the slide, autofluorescence included, needs a reference, and with more components than channels the result depends on how different their signatures are (W8). Measure references on single-stain control slides scanned with the same filters; emission curves need detector bands. |
 | I10 | Note | The references were measured at other exposures than this image, or are exposure-free curves; each is rescaled, channel by channel, to the image's exposures before the fit. Gives the range of factors (image / reference exposure) per component and names the exposure-free ones. Rescaling assumes counts proportional to exposure once the offset is removed. A note, not a warning: it needs no acknowledgment and `failOnWarnings` does not skip the image. |
 
@@ -1119,6 +1124,7 @@ Above six, the extension makes the same per-pixel calls as LUMIC's own `nnls` me
 `nnls`, in LUMIC's batches, with LUMIC's retry for a batch it cannot solve) but calls SciPy
 directly instead of through scikit-learn, which is about four times faster; the results are
 identical to the last bit (tested against LUMIC). Each image's record names the solver that ran.
+The optional [Poisson solver](#richardson-lucy) fits a different noise model instead.
 
 **Normalization and the abundance scale.** An abundance has no fixed unit; it is measured against
 the reference spectrum's own scale. Before the fit, each reference is scaled:
@@ -1430,8 +1436,8 @@ saved as `detector_coverage` in the reference file.
 
 | Method | What it does |
 |---|---|
-| `check(project, imageNames, references)` | The data check, no unmixing. `imageNames` null = every image that is not an unmixed output. Returns a report; `.toText()` gives the readable form. |
-| `checkImage(project, entry, imageData, references, planes)` | The data check for one open image, as the dialog shows it. |
+| `check(project, imageNames, references)` | The data check, no unmixing. `imageNames` null = every image that is not an unmixed output. Returns a report; `.toText()` gives the readable form. Add a fourth argument `'rl'` to check for the [Poisson solver](#richardson-lucy) (its W8 text and the I5 note differ). |
+| `checkImage(project, entry, imageData, references, planes)` | The data check for one open image, as the dialog shows it; a sixth argument `'rl'` as for `check`. |
 | `unmixImage(imageData, references, options)` | Unmixes one image of the current project into a new entry. With `region: 'annotations'`, the selected area annotations set the region. Returns the outcome; a failed run throws. |
 | `unmixEntry(project, entry, imageData, references, options, regionAnnotations)` | The same for a given project entry (used by `rerun.groovy`). |
 | `unmixProject(project, imageNames, references, options)` | Unmixes project images under one run. `imageNames` null = every image that is not an unmixed output. Returns every image's outcome and the run status. |
@@ -1472,6 +1478,9 @@ silently). Defaults in bold.
 | `exposures` | **`file`** (the project entry's metadata, else the file's records), `ignore` (unknown: never rescale), or a list of milliseconds per channel for every image of the run. See [Exposures and offset](#exposures-offset) |
 | `offset` | a list of values per channel subtracted from the image before the fit; **empty** = none |
 | `offsetClass` | a class name: the offset is the median of each channel over that image's area annotations of the class; **empty** = none. Not together with `offset` |
+| `solver` | **`nnls`** (nonnegative least squares by LUMIC), `rl` (the [Poisson solver](#richardson-lucy), Richardson-Lucy) |
+| `rlIterations` | with `solver: 'rl'`: most iterations per pixel, from 1 to 100000; **`1000`** |
+| `rlTolerance` | with `solver: 'rl'`: a pixel stops after the first iteration that changes its abundances by at most this fraction of their sum, from 0 to below 1; **`0.0001`**; 0 = always run `rlIterations` |
 | `trigger`, `rerunOf`, `regionIds` | set by the extension in generated scripts, replays and workflow steps: what started the run, the run being replayed, and the annotation IDs of the region |
 
 Note the one difference from the dialog: scripts default to every plane, the dialog to the
@@ -1493,7 +1502,7 @@ Under **Edit > Preferences > Spectral Unmixing**:
 | Use the GPU solver (NVIDIA) | off | Solve the abundances on an NVIDIA graphics card; needs the optional GPU environment. See [Faster on an NVIDIA graphics card](#gpu-solver). Takes effect at the next run. |
 | GPU device (all Appose extensions) | auto | Which NVIDIA card the GPU solver uses. One setting shared with the other extensions that use Appose; auto picks the card with the most free memory. |
 
-The dialogs also remember your last choices (reference set, normalization, scope, region, planes,
+The dialogs also remember your last choices (reference set, normalization, solver and its stop, scope, region, planes,
 output, name, residual, copying annotations, existing-image policy, unfit pixels, and the
 Reference Spectra tab settings). The acknowledgment of warnings is never remembered.
 
@@ -1530,7 +1539,8 @@ made with it is not treated as the same result as one made without it.
 (macOS has no NVIDIA cards). Up to 10 components: the work doubles with every extra component, and
 above 10 the card is no faster than the processor, so LUMIC solves those runs and the log says so.
 Preview uses the card too; the **Measurements** output and reference building always use LUMIC on
-the processor.
+the processor. The [Poisson solver](#richardson-lucy) also runs on the card when this is on, for
+any number of components, and for the Measurements output too.
 
 **Turning it on.**
 
@@ -1570,6 +1580,122 @@ difference X". `run.json` has the same in `settings.gpu_solver` and in each imag
 (tiles solved on the card, tiles LUMIC solved instead, pixels checked, the largest difference, the
 limit, and the reasons). The new image's "Unmixed with" metadata ends "abundances by the
 extension's own GPU solver, checked against LUMIC".
+
+</details>
+
+<a id="richardson-lucy"></a>
+<details>
+<summary><strong>Poisson solver (Richardson-Lucy, optional)</strong></summary>
+
+By default LUMIC fits each pixel by nonnegative least squares, which gives the best answer when
+the noise is the same size in every pixel and channel. Light detectors count photons, and photon
+noise grows with the signal. The **Poisson solver** finds the abundances that make the counted
+pixel most likely under photon (Poisson) noise instead. Choose it under **Solver: Poisson,
+Richardson-Lucy** in Unmix Images, or with `solver: 'rl'` in a script.
+
+**It is this extension's own code, not LUMIC's.** It applies the Richardson-Lucy update that Kumar
+et al. (2025) published for spectral unmixing, written from their paper (their code was not used):
+start every abundance at 1, then repeat, for each pixel on its own,
+
+> a_k <- a_k · (Σ_c s_k,c · x_c / m_c) / (Σ_c s_k,c), with m_c = Σ_j a_j · s_j,c
+
+where x is the pixel, s the references (normalized as you chose) and m the pixel the current
+abundances predict. Abundances never go below zero, because each step multiplies. LUMIC still
+reads and normalizes the references. Cite Kumar et al. when you use it (see [Citing](#citing)).
+
+**When to choose it.**
+
+- **More components than channels** (a scan with a few filter channels, W8): it was clearly better
+  on our one such test, and it hardly depends on the normalization (table below). Compare the
+  re-mix scores of both solvers in Preview.
+- **Few photons per pixel** (photon-counting detectors, dim samples): in a simulation with real
+  reference sets in 32 channels (3 and 8 components) and photon noise, its error (RMSE against the
+  known abundances) was 3-9 % smaller than that of least squares at 5 to 50 photons per pixel, and
+  the same at 5000 (not tested on real low-light data).
+- **Lambda stacks with bright signal** (more channels than components, many counts): keep the
+  default. Both solvers give nearly the same answer there, and least squares is much faster on the
+  processor.
+
+**What it needs.** Pixel values that count light from zero: subtract any camera offset or
+background first. A value below zero cannot be a photon count, so it is set to 0 before the fit and
+the run record counts how many were (and how many reference values below zero were set to 0).
+With an offset left in, the solver treats the offset as light and spreads it over the components.
+
+**When it stops.** Each pixel stops on its own, after the first step that changes its abundances
+by at most 0.0001 of their sum (**Advanced > Richardson-Lucy tolerance**, `rlTolerance`), or after 1000
+steps (**Richardson-Lucy iterations (most)**, `rlIterations`). A pixel's result therefore does not depend on the other pixels in its tile.
+The run record gives, per image, the mean and largest number of steps and how many pixels reached
+the limit. Measured against 5000 steps without a stop, with the defaults:
+
+| Image | Components, channels | Mean steps | 99th percentile | Pixels at the limit | Largest difference (99th percentile), share of each component's largest value | Correlation with 5000 steps |
+|---|---|---|---|---|---|---|
+| Filter scan, 5604 x 4200 pixels | 8, 5 | 70 | 875 | 0 | 9.5 % (0.34 %) | 0.99996 or more |
+| Whole-slide scan, central block | 4, 5 | 80 | 170 | 0 | 0.9 % (0.16 %) | 0.99999 or more |
+| 32-channel image | 8, 32 | 610 | 911 | 0 | 4.5 % (1.6 %) | 0.9989 or more |
+
+The stop tests how much a step changes, not how far the answer is from the best one, so the
+defaults stop short where the solver moves slowly. Abundances whose exact answer is 0 are
+approached slowly and stay small but positive, unlike with least squares. On noise-free test data
+with fewer components than channels the defaults came within 0.3 % of the least-squares answer
+for two well-separated dyes, and within 5-22 % (of the largest abundance, in a few pixels) for
+four to six strongly overlapping synthetic spectra; 50,000 steps closed the gap to 0.001-0.5 %. If
+you need the converged answer, raise `rlIterations` and lower `rlTolerance`, and check that the
+record shows few pixels at the limit.
+
+**How it did on real data.** A 5-channel slide-scanner field (5604 x 4200 pixels) unmixed into 8
+stains, scored against the scanner maker's own unmixing of a 35-channel scan of the same tissue
+(Pearson r on the held-out half of the field; that unmixing is a reference, not the truth):
+
+| Solver, normalization | PD-L1 | CD8 | FoxP3 | CD68 | PD-1 | CK | DAPI | Autofluorescence | Mean |
+|---|---|---|---|---|---|---|---|---|---|
+| Least squares, L1 | 0.957 | 0.597 | 0.343 | 0.858 | 0.713 | 0.863 | 0.959 | 0 everywhere | 0.661 |
+| Least squares, L2 | 0.955 | 0.687 | 0.712 | 0.910 | 0.841 | 0.870 | 0.961 | 0.748 | 0.836 |
+| Poisson, L1 | 0.959 | 0.778 | 0.800 | 0.919 | 0.906 | 0.893 | 0.964 | 0.597 | 0.852 |
+| Poisson, L2 | 0.959 | 0.793 | 0.810 | 0.925 | 0.914 | 0.901 | 0.966 | 0.630 | 0.862 |
+
+The Poisson solver was better on 7 of 8 stains than the better least-squares run, and worse on
+autofluorescence; between L1 and L2 its correlations moved by at most 0.03, those of least squares
+by up to 0.37. One field of one slide, 8-bit, with an unknown offset: treat it as one example.
+Its residual is larger than the least-squares residual (0.0019 against 0.0014 here), because least
+squares is the fit with the smallest residual by definition; do not compare residuals between the
+two solvers.
+
+**Speed.** Each pixel needs tens to hundreds of steps, so on the processor the Poisson solver is
+as fast as least squares with few channels and much slower with many; on an NVIDIA card (the
+[GPU solver](#gpu-solver) setting, which runs it too) it is fast in every case. Solving one
+512 x 512 tile in one Python process (one processor core):
+
+| Image | Components, channels | Least squares | Poisson, processor | Poisson, card |
+|---|---|---|---|---|
+| 5-channel scan field | 8, 5 | 2.5 s | 1.5 s | 0.19 s |
+| Whole-slide scan | 4, 5 | 0.25 s | 1.9 s | 0.08 s |
+| 32-channel image | 8, 32 | 2.3 s | 23 s | 1.6 s |
+
+Whole runs, 4 Python processes, including reading and writing (measured on one shared Linux
+computer while other heavy work ran, load 11-22 on 16 threads; treat them as rough):
+
+| Image | Components, channels | Least squares, processor | Poisson, processor | Least squares, card | Poisson, card |
+|---|---|---|---|---|---|
+| 5-channel scan field, 5604 x 4200 pixels | 8, 5 | 204 s | 228 s | not run | 113 s |
+| 32-channel image, 5604 x 4200 pixels | 8, 32 | 169 s | 1015 s | 98 s | 158 s |
+| Whole-slide scan, 24,960 x 34,560 pixels | 4, 5 | 841 s | 2242 s | 522 s | 484 s |
+
+On the card the Poisson solver gave the same image as the processor (32-channel image: all 212
+million values identical) and checked 4e-16 or closer on every tile. With a lambda stack and
+bright signal it brings no gain: on the 32-channel image (8 components, simulated photon noise up
+to about 2000 counts per channel) both solvers recovered the known abundances equally well (mean
+Pearson r 0.9946 Poisson, 0.9948 least squares).
+
+**Records.** `run.txt` has the line "Richardson-Lucy: ..." with the method, citation and stopping
+rule, the solver line names "Richardson-Lucy (Poisson maximum likelihood, the extension's own
+implementation of Kumar et al. 2025, numpy float64)" (or "CuPy float64 on the GPU"), and each image
+has a line "Richardson-Lucy on N pixels: ..." with the step counts and the values set to 0.
+`run.json` holds the same under `settings.richardson_lucy` and each image's `richardson_lucy`. The
+fingerprint records `solver=rl(iterations=1000,tolerance=0.0001)`, so a Poisson output never
+updates a least-squares one, and a change of the stopping rule gives a new image. The new image's
+"Unmixed with" metadata starts with "Richardson-Lucy". On the graphics card, the processor solves
+256 pixels of every tile too, and the card's tile is replaced when the two differ by more than the
+tolerance; the largest difference on our test images was 4e-16.
 
 </details>
 
@@ -1882,6 +2008,7 @@ saved Python console text after reading it too: it contains folder paths.
 - **FPbase**, when references came from fluorophore curves: Lambert TJ. FPbase: a community-editable fluorescent protein database. *Nature Methods* 16, 277-278 (2019). https://doi.org/10.1038/s41592-019-0352-8. FPbase also asks you to attribute the original authors of each spectrum you used; each protein's FPbase page names its primary reference.
 - **QuPath**: Bankhead P, Loughrey MB, Fernández JA, et al. QuPath: Open source software for digital pathology image analysis. *Scientific Reports* 7, 16878 (2017). https://doi.org/10.1038/s41598-017-17204-5
 
+- **Kumar et al.**, when you used the Poisson solver (Richardson-Lucy): Kumar A, et al. (13 authors, last author Manton JD). Multispectral live-cell imaging with uncompromised spatiotemporal resolution. *Nature Photonics* 19, 1146-1156 (2025). https://doi.org/10.1038/s41566-025-01745-7
 - **This extension** (optional, for the workflow): Spectral Unmixing (LUMIC) for QuPath, version [x], LOCI, University of Wisconsin-Madison. https://github.com/uw-loci/qupath-extension-unmixing
 - **Methods used for found spectra**, when you used Find in image: Ghaffari et al. 2019, Windig and Guilment 1991, Tauler 1995 (full references under [Concepts](#concepts)).
 
@@ -1893,7 +2020,10 @@ A methods paragraph to adapt (fill in the bracketed parts from `run.txt` and the
 > least squares against [number] reference spectra ([names]), [measured as the mean spectrum of
 > single-dye regions on single-stain control slides / on the sample / integrated from FPbase emission curves (Lambert 2019; spectrum IDs [..],
 > retrieved [date]) / found in the image with essential spectral pixels and SIMPLISMA (Ghaffari
-> et al. 2019; Windig and Guilment 1991) and refined by MCR-ALS (Tauler 1995)], with [L1]
+> et al. 2019; Windig and Guilment 1991) and refined by MCR-ALS (Tauler 1995)] [or, with the Poisson
+> solver: abundances were estimated per pixel as the Poisson maximum-likelihood solution by
+> Richardson-Lucy iteration (Kumar et al. 2025), at most [1000] iterations, stopping when a step
+> changed a pixel's abundances by at most [0.0001] of their sum], with [L1]
 > normalization, over [the whole image / annotations of class X]; [no offset was subtracted / an
 > offset of N was subtracted / the median of background annotations was subtracted per channel];
 > [the references were used as measured / the references were rescaled channel by channel to each

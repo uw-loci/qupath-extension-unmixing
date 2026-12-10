@@ -48,7 +48,8 @@ class FakeTask:
         self.updates.append(message)
 
 
-def run(pixels, basis, normalization="L1", seed=0):
+def run(pixels, basis, normalization="L1", seed=0, solver=None):
+    """solver: extra solver inputs (solver_method, rl_iterations, rl_tolerance), or None for NNLS."""
     task = FakeTask()
     scope = {
         "task": task,
@@ -57,8 +58,10 @@ def run(pixels, basis, normalization="L1", seed=0):
         "normalization": normalization,
         "seed": seed,
         "unmix_lock": threading.Lock(),
-        "solve_abundances": INIT_SCOPE["solve_abundances"],
+        "solver_options": INIT_SCOPE["solver_options"],
+        "solve_for_run": INIT_SCOPE["solve_for_run"],
     }
+    scope.update(solver or {})
     exec(compile(SCRIPT, "remix_score.py", "exec"), scope)
     assert task.updates[0] == "remix_score started"
     return json.loads(task.outputs["result_json"])

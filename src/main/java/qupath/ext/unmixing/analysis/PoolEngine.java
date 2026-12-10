@@ -82,6 +82,24 @@ public final class PoolEngine implements UnmixImageJob.Engine {
     }
 
     @Override
+    public UnmixResult measure(
+            ImageData<BufferedImage> imageData,
+            PathObject annotation,
+            ReferenceSet refs,
+            UnmixingSettings settings,
+            InputCorrection corr)
+            throws IOException {
+        return RegionMeasurements.measure(
+                service,
+                imageData,
+                annotation,
+                refs,
+                settings.normalization(),
+                corr == null ? InputCorrection.NONE : corr,
+                PoolTileUnmixer.solverInputs(settings));
+    }
+
+    @Override
     public void cancelRunning() {
         service.restartBusy();
     }
@@ -112,6 +130,7 @@ public final class PoolEngine implements UnmixImageJob.Engine {
             inputs.put("basis", refs);
             inputs.put("normalization", settings.normalization());
             inputs.put("seed", RemixScore.SEED);
+            inputs.putAll(PoolTileUnmixer.solverInputs(settings));
             Task task = service.runTask("remix_score", inputs);
             return RemixScore.parse(
                     String.valueOf(task.outputs.get("result_json")), names, settings.normalization(), null);

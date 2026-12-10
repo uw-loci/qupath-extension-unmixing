@@ -89,6 +89,19 @@ public final class UnmixingScripts {
      * @throws IllegalArgumentException if a name in {@code imageNames} is not in the project
      */
     public static PreflightReport check(Project<BufferedImage> project, List<String> imageNames, String references) {
+        return check(project, imageNames, references, UnmixingSettings.SOLVER_NNLS);
+    }
+
+    /**
+     * Runs the data check for project images against a reference set and a solver, without unmixing
+     * anything.
+     *
+     * @param solver "nnls" or "rl" (the {@code solver} option); the W8 text and the solver note
+     *     depend on it
+     * @see #check(Project, List, String)
+     */
+    public static PreflightReport check(
+            Project<BufferedImage> project, List<String> imageNames, String references, String solver) {
         UnmixingPaths paths = UnmixingPaths.forProject(project);
         List<ProjectImageEntry<BufferedImage>> entries = selectEntries(project, imageNames);
         List<ImageFacts> facts = new ArrayList<>();
@@ -96,7 +109,7 @@ public final class UnmixingScripts {
         for (ProjectImageEntry<BufferedImage> entry : entries) {
             facts.add(readFacts(entry, exposures));
         }
-        Preflight.Options opts = new Preflight.Options("all", paths.freeBytes(), paths, exposures);
+        Preflight.Options opts = new Preflight.Options("all", paths.freeBytes(), paths, exposures).withSolver(solver);
         Path refsPath = paths.resolveReferences(references);
         PreflightReport report;
         try {
@@ -344,6 +357,22 @@ public final class UnmixingScripts {
             ImageData<BufferedImage> imageData,
             String references,
             String planes) {
+        return checkImage(project, entry, imageData, references, planes, UnmixingSettings.SOLVER_NNLS);
+    }
+
+    /**
+     * The data check for one open image and a solver, as the Unmix Images dialog shows it.
+     *
+     * @param solver "nnls" or "rl" (the {@code solver} option)
+     * @see #checkImage(Project, ProjectImageEntry, ImageData, String, String)
+     */
+    public static PreflightReport checkImage(
+            Project<BufferedImage> project,
+            ProjectImageEntry<BufferedImage> entry,
+            ImageData<BufferedImage> imageData,
+            String references,
+            String planes,
+            String solver) {
         String name = entry != null
                 ? entry.getImageName()
                 : imageData.getServer().getMetadata().getName();
@@ -356,8 +385,9 @@ public final class UnmixingScripts {
         UnmixingPaths paths = project != null ? UnmixingPaths.forProject(project) : null;
         ImageExposures exposures =
                 ImageExposures.resolve(imageData.getServer(), entry == null ? null : entry.getMetadata(), null);
-        Preflight.Options opts =
-                new Preflight.Options(planes, paths == null ? -1 : paths.freeBytes(), paths, Map.of(name, exposures));
+        Preflight.Options opts = new Preflight.Options(
+                        planes, paths == null ? -1 : paths.freeBytes(), paths, Map.of(name, exposures))
+                .withSolver(solver);
         Path refsPath = paths != null
                 ? paths.resolveReferences(references)
                 : Path.of(references).toAbsolutePath();
@@ -714,6 +744,11 @@ public final class UnmixingScripts {
         recorded.put("normalization", settings.normalization());
         recorded.put("residual", settings.residual());
         recorded.put("nanPolicy", settings.nanPolicy());
+        if (settings.richardsonLucy()) {
+            recorded.put("solver", settings.solver());
+            recorded.put("rlIterations", settings.rlIterations());
+            recorded.put("rlTolerance", settings.rlTolerance());
+        }
         recorded.put("references", references);
         Map<String, Object> given = settings.toOptions();
         for (String key : List.of("exposures", "offset", "offsetClass")) {
@@ -771,6 +806,9 @@ public final class UnmixingScripts {
                     "relative residual %s, %d unresolved pixels",
                     Double.isFinite(rel) ? String.format(java.util.Locale.ROOT, "%.4g", rel) : "n/a",
                     r.stats().nanPixels());
+            if (r.stats().rl().used()) {
+                run.build().result += "; " + r.stats().rl().describe(settings.rlIterations(), settings.rlStopText());
+            }
             if (r.saturation() != null) {
                 run.build().saturation = r.saturation().toRecord(name);
                 if (run.build().saturation.warning != null) {

@@ -316,13 +316,45 @@ class PreflightTest {
                         + "Distance of each component from the nearest mix of the others (0 = reproduced exactly, 1 = "
                         + "nothing in common): C1 0.866, C2 0.866, C3 0.866, C4 0.866, C5 0.000. The normalization "
                         + "changes which component gets the light, not only the scale: run Preview with each "
-                        + "normalization and prefer the one with the highest mean re-mix score. For a unique answer, "
-                        + "record more channels than components (a lambda stack).",
+                        + "normalization and prefer the one with the highest mean re-mix score, or try the "
+                        + "Richardson-Lucy solver, which depends much less on the normalization. For a unique "
+                        + "answer, record more channels than components (a lambda stack).",
                 only(r, "W8").message());
+        assertTrue(r.rows("I5").isEmpty(), "no solver note for the default solver");
         assertEquals(Severity.WARNING, only(r, "W8").severity());
         assertFalse(r.isRefused("a"), r.toText());
         assertEquals(List.of("a"), r.imagesToRun());
         assertTrue(r.hasWarnings());
+    }
+
+    @Test
+    void w8WithRichardsonLucySaysHowMuchLessTheNormalizationMatters() throws IOException {
+        ReferenceSet k5 = refs(
+                "k5.json",
+                new double[][] {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}, {1, 1, 1, 1}},
+                WL4,
+                null,
+                null);
+        PreflightReport r = check(k5, new Preflight.Options("all", -1, null).withSolver("rl"), image("a"));
+        String w8 = only(r, "W8").message();
+        assertTrue(
+                w8.contains("C5 0.000. The Richardson-Lucy solver depends much less on the normalization than "
+                        + "NNLS does (measured on a " + Preflight.RL_W8_EVIDENCE
+                        + "), but its answer is still one of many"),
+                w8);
+        assertFalse(w8.contains("run Preview with each normalization"), w8);
+        assertEquals(Severity.WARNING, only(r, "W8").severity());
+        assertFalse(r.isRefused("a"));
+    }
+
+    @Test
+    void i5NamesTheRichardsonLucySolverAndWhatItNeeds() throws IOException {
+        PreflightReport r = check(refs4(), new Preflight.Options("all", -1, null).withSolver("rl"), image("a"));
+        PreflightReport.Row row = only(r, "I5");
+        assertEquals(Severity.INFO, row.severity());
+        assertTrue(row.message().startsWith("Solver: Richardson-Lucy (Poisson maximum likelihood"), row.message());
+        assertTrue(row.message().contains("offset or background already subtracted"), row.message());
+        assertTrue(check(refs4(), image("a")).rows("I5").isEmpty());
     }
 
     @Test

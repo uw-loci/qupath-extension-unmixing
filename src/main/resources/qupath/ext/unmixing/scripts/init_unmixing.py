@@ -510,6 +510,339 @@ def solve_abundances_checked(pixels, components):
     )
 
 
+# --- Optional Richardson-Lucy solver (Poisson maximum likelihood) -----------------
+#
+# Not LUMIC's code: the extension's own implementation of the published
+# multiplicative update of Richardson-Lucy spectral unmixing (Kumar et al.,
+# Nature Photonics 19:1146-1156, 2025, doi 10.1038/s41566-025-01745-7), with the
+# point-spread function replaced by the references:
+#     x <- x * ((y / (x M)) M^T) / (1 M^T),   x = 1 at the start,
+# per pixel, y (C,) the pixel, M (K, C) the references, x (K,) its abundances.
+# It is the maximum-likelihood estimate under Poisson noise and keeps x >= 0.
+# Each pixel stops on its own: after the first iteration whose L1 change of x is
+# at most rl_tolerance times the L1 norm of the new x, or after rl_iterations.
+# A pixel's result therefore does not depend on the other pixels in its tile.
+
+SOLVER_METHODS = ("nnls", "rl")
+RL_DEFAULT_ITERATIONS = 1000
+RL_DEFAULT_TOLERANCE = 1e-4
+
+SOLVER_RL = (
+    "Richardson-Lucy (Poisson maximum likelihood, the extension's own implementation of"
+    " Kumar et al. 2025, numpy float64)"
+)
+SOLVER_RL_GPU = (
+    "Richardson-Lucy (Poisson maximum likelihood, the extension's own implementation of"
+    " Kumar et al. 2025, CuPy float64 on the GPU)"
+)
+# Largest accepted |GPU - CPU| over the checked pixels, as a fraction of the
+# largest abundance the CPU gives them. The two run the same arithmetic in a
+# different order; a pixel whose change sits at the tolerance can stop one
+# iteration apart, which moves it by at most about rl_tolerance of its own sum.
+RL_GPU_MIN_TOLERANCE = 1e-8
+# Values (pixels x channels) per CPU block: 32768 float64 values = 256 KB.
+RL_CPU_BLOCK_VALUES = 32768
+
+RL_KERNEL = r"""
+#define NC %(channels)d
+#define NK %(components)d
+typedef %(input)s input_t;
+// One thread per pixel; each pixel iterates and stops on its own test.
+extern "C" __global__ void rl_unmix(
+        const input_t* __restrict__ pixels, const int n,
+        const double* __restrict__ refs, const double* __restrict__ norm,
+        const int max_iterations, const double tolerance,
+        double* __restrict__ out, int* __restrict__ iterations) {
+    const int p = blockIdx.x * blockDim.x + threadIdx.x;
+    if (p >= n) return;
+    double y[NC];
+    double model[NC];
+    double a[NK];
+    for (int c = 0; c < NC; c++) y[c] = (double) pixels[(size_t) p * NC + c];
+    for (int k = 0; k < NK; k++) a[k] = 1.0;
+    int it = 0;
+    while (it < max_iterations) {
+        it++;
+        for (int c = 0; c < NC; c++) {
+            double s = 0.0;
+            for (int k = 0; k < NK; k++) s += a[k] * refs[k * NC + c];
+            model[c] = s;
+        }
+        double change = 0.0;
+        double total = 0.0;
+        for (int k = 0; k < NK; k++) {
+            double s = 0.0;
+            for (int c = 0; c < NC; c++) {
+                if (model[c] > 0.0) s += refs[k * NC + c] * (y[c] / model[c]);
+            }
+            const double next = a[k] * s / norm[k];
+            change += fabs(next - a[k]);
+            total += next;
+            a[k] = next;
+        }
+        if (tolerance > 0.0 && change <= tolerance * total) break;
+    }
+    for (int k = 0; k < NK; k++) out[(size_t) p * NK + k] = a[k];
+    iterations[p] = it;
+}
+"""
+
+rl_kernels = {}
+
+
+def solver_options(scope):
+    """The solver inputs of a task, with defaults for a caller that sends none.
+
+    scope: the task's globals. Returns {"method", "iterations", "tolerance"}.
+    """
+    method = str(scope.get("solver_method") or "nnls")
+    if method not in SOLVER_METHODS:
+        raise ValueError("Unknown solver %r; use one of %s" % (method, SOLVER_METHODS))
+    iterations = int(scope.get("rl_iterations") or RL_DEFAULT_ITERATIONS)
+    tolerance = scope.get("rl_tolerance")
+    tolerance = RL_DEFAULT_TOLERANCE if tolerance is None else float(tolerance)
+    if iterations < 1:
+        raise ValueError("rl_iterations must be 1 or more, not %d" % iterations)
+    if not (tolerance >= 0.0):
+        raise ValueError("rl_tolerance must be 0 or more, not %r" % tolerance)
+    return {"method": method, "iterations": iterations, "tolerance": tolerance}
+
+
+def rl_prepare_input(pixels):
+    """Richardson-Lucy input: values below 0 set to 0.
+
+    Expects pixels that already had any per-channel offset (camera dark level,
+    background) subtracted. Returns (pixels, number of values set to 0).
+    """
+    negative = pixels < 0
+    count = int(np.count_nonzero(negative))
+    if count:
+        pixels = np.where(negative, 0.0, pixels)
+    return pixels, count
+
+
+def rl_prepare_references(components):
+    """References for Richardson-Lucy: values below 0 set to 0.
+
+    Returns (components, number of values set to 0). Raises ValueError when a
+    reference has no positive value or a value that is not finite.
+    """
+    components = np.asarray(components, dtype=np.float64)
+    if not np.isfinite(components).all():
+        raise ValueError("A reference has a value that is not finite.")
+    negative = components < 0
+    count = int(np.count_nonzero(negative))
+    if count:
+        components = np.where(negative, 0.0, components)
+    if (components.sum(axis=1) <= 0).any():
+        raise ValueError(
+            "A reference has no positive value; Richardson-Lucy needs every reference above 0"
+            " in at least one channel."
+        )
+    return components, count
+
+
+def rl_solve_cpu(pixels, components, max_iterations, tolerance):
+    """Richardson-Lucy abundances on the CPU.
+
+    Pixels are solved in blocks of about RL_CPU_BLOCK_VALUES values, which keeps
+    the working arrays in cache (5 times faster at 32 channels than whole tiles,
+    same result; 06p_rl.md); converged pixels leave the block as they stop.
+
+    pixels: (N, C) float64 >= 0; components: (K, C) float64 >= 0, every row sum > 0.
+    Returns (abundance (N, K), iterations (N,) int32).
+    """
+    y = np.asarray(pixels, dtype=np.float64)
+    m = np.asarray(components, dtype=np.float64)
+    n, c = y.shape
+    k = m.shape[0]
+    mt = np.ascontiguousarray(m.T)
+    norm = m.sum(axis=1)
+    x = np.empty((n, k), dtype=np.float64)
+    iterations = np.empty(n, dtype=np.int32)
+    block = max(256, min(16384, RL_CPU_BLOCK_VALUES // max(1, c)))
+    for start in range(0, n, block):
+        stop = min(n, start + block)
+        ya = y[start:stop]
+        xa = np.ones((stop - start, k), dtype=np.float64)
+        idx = np.arange(start, stop)
+        for it in range(1, max_iterations + 1):
+            model = xa @ m
+            ratio = np.divide(ya, model, out=np.zeros_like(ya), where=model > 0)
+            nxt = ratio @ mt
+            nxt *= xa
+            nxt /= norm
+            if tolerance > 0:
+                done = np.abs(nxt - xa).sum(axis=1) <= tolerance * nxt.sum(axis=1)
+            else:
+                done = None
+            xa = nxt
+            if done is not None and done.any():
+                x[idx[done]] = xa[done]
+                iterations[idx[done]] = it
+                keep = ~done
+                xa = xa[keep]
+                ya = ya[keep]
+                idx = idx[keep]
+                if idx.size == 0:
+                    break
+        if idx.size:
+            x[idx] = xa
+            iterations[idx] = max_iterations
+    return x, iterations
+
+
+def rl_solve_gpu(pixels, components, max_iterations, tolerance):
+    """Richardson-Lucy abundances from the GPU kernel (same update and stop as rl_solve_cpu).
+
+    Returns (abundance, iterations), or a str saying why the GPU declined.
+    """
+    import cupy
+
+    k, c = components.shape
+    key = (k, c)
+    if key not in rl_kernels:
+        rl_kernels[key] = cupy.RawKernel(
+            RL_KERNEL % {"channels": c, "components": k, "input": "double"}, "rl_unmix"
+        )
+    kernel = rl_kernels[key]
+    m = cupy.asarray(np.ascontiguousarray(components, dtype=np.float64))
+    norm = cupy.asarray(np.ascontiguousarray(components.sum(axis=1), dtype=np.float64))
+    n = pixels.shape[0]
+    out = np.empty((n, k), dtype=np.float64)
+    iterations = np.empty(n, dtype=np.int32)
+    chunk = max(1024, min(GPU_CHUNK, GPU_BUFFER_BYTES // (8 * c)))
+    threads = 128
+    for start in range(0, n, chunk):
+        stop = min(start + chunk, n)
+        size = stop - start
+        host = gpu_buffer("rl_in", (size, c), np.float64)
+        np.copyto(host, pixels[start:stop])
+        x = cupy.asarray(host)
+        y = cupy.empty((size, k), dtype=cupy.float64)
+        it = cupy.empty(size, dtype=cupy.int32)
+        kernel(
+            ((size + threads - 1) // threads,),
+            (threads,),
+            (
+                x,
+                np.int32(size),
+                m,
+                norm,
+                np.int32(max_iterations),
+                np.float64(tolerance),
+                y,
+                it,
+            ),
+        )
+        y.get(out=out[start:stop])
+        it.get(out=iterations[start:stop])
+        del x, y, it
+    if not np.isfinite(out).all():
+        return "the GPU gave a value that is not finite"
+    return out, iterations
+
+
+def solve_rl(pixels, components, max_iterations, tolerance):
+    """Richardson-Lucy abundances, on the GPU when this process has it on (checked on a sample).
+
+    pixels: (N, C) float64, offset already subtracted; components: (K, C) float64.
+    Returns (abundance (N, K), solver description, info) with info a dict:
+    "pixels", "iterations_sum", "iterations_max", "at_cap" (pixels that reached
+    max_iterations without meeting the tolerance), "clipped_values" (pixel values
+    below 0 set to 0), "clipped_reference_values", and "gpu": None when the GPU
+    solver is off, else {"checked", "max_rel_diff", "fell_back", "note"} (the
+    CPU solves the checked pixels too; beyond the limit it solves the tile).
+    """
+    pixels, clipped = rl_prepare_input(np.asarray(pixels, dtype=np.float64))
+    components, clipped_refs = rl_prepare_references(components)
+    gpu_info = None
+    abundance = None
+    solver = SOLVER_RL
+    if gpu_state["enabled"]:
+        limit = max(RL_GPU_MIN_TOLERANCE, float(tolerance))
+        try:
+            result = rl_solve_gpu(pixels, components, max_iterations, tolerance)
+        except Exception as e:
+            result = "GPU error: %s: %s" % (type(e).__name__, e)
+        if isinstance(result, str):
+            gpu_info = {
+                "checked": 0,
+                "max_rel_diff": None,
+                "fell_back": True,
+                "note": result,
+            }
+            if result not in gpu_notes_logged:
+                gpu_notes_logged.add(result)
+                logger.warning(
+                    "GPU Richardson-Lucy not used: %s; the CPU solves", result
+                )
+        else:
+            rows = check_rows(pixels.shape[0])
+            cpu, _ = rl_solve_cpu(pixels[rows], components, max_iterations, tolerance)
+            diff = relative_difference(result[0][rows], cpu)
+            if diff <= limit:
+                abundance, iterations = result
+                solver = SOLVER_RL_GPU
+                gpu_info = {
+                    "checked": int(len(rows)),
+                    "max_rel_diff": diff,
+                    "fell_back": False,
+                    "note": None,
+                }
+            else:
+                note = (
+                    "GPU differs from the CPU by %.3g of the largest abundance (limit %g)"
+                    % (diff, limit)
+                )
+                logger.warning(
+                    "%s on %d pixels; the CPU solves this tile", note, len(rows)
+                )
+                gpu_info = {
+                    "checked": int(len(rows)),
+                    "max_rel_diff": diff,
+                    "fell_back": True,
+                    "note": note,
+                }
+    if abundance is None:
+        abundance, iterations = rl_solve_cpu(
+            pixels, components, max_iterations, tolerance
+        )
+    if tolerance > 0:
+        # The last iteration is max_iterations in both cases; only a pixel that
+        # met the tolerance on its last allowed iteration is counted wrongly here
+        # (as at the cap), which errs toward reporting more unconverged pixels.
+        at_cap = int(np.count_nonzero(iterations >= max_iterations))
+    else:
+        at_cap = int(iterations.size)
+    info = {
+        "pixels": int(iterations.size),
+        "iterations_sum": int(iterations.sum(dtype=np.int64)),
+        "iterations_max": int(iterations.max()) if iterations.size else 0,
+        "at_cap": at_cap,
+        "clipped_values": clipped,
+        "clipped_reference_values": clipped_refs,
+        "gpu": gpu_info,
+    }
+    return abundance, solver, info
+
+
+def solve_for_run(pixels, components, options):
+    """Abundances by the run's solver: NNLS (LUMIC, or the checked GPU solver) or Richardson-Lucy.
+
+    options: solver_options(). Returns (abundance, bvls_fallback, solver, gpu, rl)
+    with gpu as solve_abundances_checked gives it (None for Richardson-Lucy) and
+    rl as solve_rl's info (None for NNLS).
+    """
+    if options["method"] == "rl":
+        abundance, solver, info = solve_rl(
+            pixels, components, options["iterations"], options["tolerance"]
+        )
+        return abundance, 0, solver, None, info
+    abundance, fallback, solver, gpu = solve_abundances_checked(pixels, components)
+    return abundance, fallback, solver, gpu, None
+
+
 # --- stdout guard ---------------------------------------------------------------
 
 
