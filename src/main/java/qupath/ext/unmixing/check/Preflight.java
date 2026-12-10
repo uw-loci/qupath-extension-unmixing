@@ -210,7 +210,7 @@ public final class Preflight {
             if (opts.richardsonLucy()) {
                 rows.add(global(
                         Severity.INFO,
-                        "I5",
+                        "I20",
                         "Solver: Richardson-Lucy (Poisson maximum likelihood; the extension's own implementation of "
                                 + "Kumar et al. 2025), not LUMIC's least squares. It expects pixel values with any "
                                 + "camera offset or background already subtracted; values below 0 are set to 0 and "
