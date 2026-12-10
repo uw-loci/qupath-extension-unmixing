@@ -53,6 +53,30 @@ class RunRecordTest {
     }
 
     @Test
+    void richardsonLucySettingsAndCountsAreInTheTextAndSurviveJson() throws Exception {
+        RunRecord r = sample();
+        r.settings.solver = "rl";
+        r.settings.richardsonLucy = new RunRecord.RichardsonLucy();
+        r.settings.richardsonLucy.method = "Poisson maximum likelihood (test)";
+        r.settings.richardsonLucy.maxIterations = 1000;
+        r.settings.richardsonLucy.tolerance = 1e-4;
+        r.settings.richardsonLucy.stopRule = "at most 1000 iterations per pixel";
+        RunRecord.ImageResult im = r.images.get(0);
+        im.richardsonLucy = new RunRecord.RichardsonLucyResult();
+        im.richardsonLucy.pixels = 12;
+        im.richardsonLucy.summary = "Richardson-Lucy on 12 pixels: (test)";
+        String text = r.toText();
+        assertTrue(
+                text.contains("Richardson-Lucy: Poisson maximum likelihood (test); at most 1000 iterations per pixel"),
+                text);
+        assertTrue(text.contains("    Richardson-Lucy on 12 pixels: (test)"), text);
+        RunRecord back = RunRecord.fromJson(r.toJson());
+        assertEquals(1000, back.settings.richardsonLucy.maxIterations);
+        assertEquals(12, back.images.get(0).richardsonLucy.pixels);
+        assertEquals(null, back.images.get(0).richardsonLucy.gpuTiles);
+    }
+
+    @Test
     void componentChecksFlagAComponentThatMatchesAMix() {
         RunRecord r = sample();
         double[][] s = {

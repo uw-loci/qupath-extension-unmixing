@@ -1,6 +1,7 @@
 """
 Appose task: unmix one tile with known reference spectra, using LUMIC's
-positive (nonnegative) least squares. One task per 512 x 512 tile.
+positive (nonnegative) least squares, or the optional Richardson-Lucy solver.
+One task per 512 x 512 tile.
 
 Inputs (Appose injects them as Python variables):
     image         : NDArray float32 (C, H, W), the tile's channels in image order
@@ -16,15 +17,22 @@ Inputs (Appose injects them as Python variables):
                               residual is then the whole pixel); a pixel with a
                               non-finite input value gets 0 everywhere
                     "nan"  -> both get NaN in every output channel
+    solver_method : optional, "nnls" (default) | "rl" (Richardson-Lucy)
+    rl_iterations : optional, most Richardson-Lucy iterations per pixel
+    rl_tolerance  : optional, Richardson-Lucy per-pixel relative-change stop
+                    (solver_options() in init_unmixing.py has the defaults)
 
 Outputs (task.outputs):
     stats : JSON string {"solved_pixels", "zero_pixels", "nan_pixels",
-            "bvls_fallback", "solver", "gpu", "seconds", "sum_sq_res", "sum_sq_x"}
+            "bvls_fallback", "solver", "gpu", "rl", "seconds", "sum_sq_res",
+            "sum_sq_x"}
     solver is the solver that ran (solve_abundances_checked in
     init_unmixing.py), or null when no pixel needed a fit. gpu is null unless
     the process has the GPU solver on; then {"checked", "max_rel_diff",
     "fell_back", "note"}: pixels LUMIC solved too, their largest difference,
-    whether LUMIC's result replaced the GPU's, and why.
+    whether LUMIC's result replaced the GPU's, and why. rl is null for NNLS,
+    else solve_rl()'s counts (iterations, pixels at the cap, values clipped to 0).
+    The residual is against the pixel values as given, before the clip.
     sum_sq_res and sum_sq_x are over the fitted and all-zero pixels, so Java can
     report the region's relative residual ||X - A S|| / ||X||.
 
@@ -70,14 +78,16 @@ solve = ~(nonfinite | zero)
 
 do_norm = False if normalization in (None, "", "none") else normalization
 components = normalize_components(spectra, do_norm=do_norm)
+options = solver_options(globals())
 abundance = np.zeros((n, k), dtype=np.float64)
 bvls_fallback = 0
 solver = None
 gpu_check = None
+rl_info = None
 if solve.any():
     with unmix_lock:
-        abundance[solve], bvls_fallback, solver, gpu_check = solve_abundances_checked(
-            pixels[solve], components
+        abundance[solve], bvls_fallback, solver, gpu_check, rl_info = solve_for_run(
+            pixels[solve], components, options
         )
 
 unresolved = solve & np.isnan(abundance).any(axis=1)
@@ -112,6 +122,7 @@ task.outputs["stats"] = json.dumps(
         "bvls_fallback": int(bvls_fallback),
         "solver": solver,
         "gpu": gpu_check,
+        "rl": rl_info,
         "seconds": time.time() - t0,
         "sum_sq_res": sum_sq_res,
         "sum_sq_x": sum_sq_x,

@@ -15,6 +15,12 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class PoolTileUnmixerTest {
@@ -123,5 +129,86 @@ class PoolTileUnmixerTest {
 
     private static TileUnmixer.TileStats stats(String solver) {
         return new TileUnmixer.TileStats(1, 0, 0, 0, 0, 0, solver);
+    }
+
+    /** The fixture test_rl_solver.py checks against the real unmix_tile.py. */
+    private static JsonObject contract() throws IOException {
+        try (InputStream in =
+                PoolTileUnmixerTest.class.getResourceAsStream("/qupath/ext/unmixing/rl_tile_contract.json")) {
+            return JsonParser.parseString(new String(in.readAllBytes(), StandardCharsets.UTF_8))
+                    .getAsJsonObject();
+        }
+    }
+
+    @Test
+    void javaSendsTheSolverInputsThePythonContractUses() throws IOException {
+        JsonObject inputs = contract().getAsJsonObject("inputs");
+        UnmixingSettings s = UnmixingSettings.fromOptions(Map.of(
+                "normalization", inputs.get("normalization").getAsString(),
+                "solver", "rl",
+                "rlIterations", inputs.get("rl_iterations").getAsInt(),
+                "rlTolerance", inputs.get("rl_tolerance").getAsDouble()));
+        Map<String, Object> sent = PoolTileUnmixer.solverInputs(s);
+        assertEquals(
+                Map.of(
+                        "solver_method", inputs.get("solver_method").getAsString(),
+                        "rl_iterations", inputs.get("rl_iterations").getAsInt(),
+                        "rl_tolerance", inputs.get("rl_tolerance").getAsDouble()),
+                sent);
+        assertEquals(s.normalization(), inputs.get("normalization").getAsString());
+        assertEquals(s.pythonResidual(), inputs.get("residual").getAsString());
+        assertEquals(s.nanPolicy(), inputs.get("nan_policy").getAsString());
+        assertEquals(Map.of("solver_method", "nnls"), PoolTileUnmixer.solverInputs(UnmixingSettings.defaults()));
+    }
+
+    @Test
+    void theRealScriptsRichardsonLucyStatsParse() throws IOException {
+        TileUnmixer.TileStats s =
+                PoolTileUnmixer.parseStats(contract().getAsJsonObject("stats").toString());
+        assertEquals(5, s.solvedPixels());
+        assertTrue(s.solver().startsWith("Richardson-Lucy"));
+        assertFalse(s.gpu().used());
+        TileUnmixer.RlCounts rl = s.rl();
+        assertEquals(5, rl.pixels());
+        assertEquals(110, rl.iterationsSum());
+        assertEquals(39, rl.iterationsMax());
+        assertEquals(0, rl.atCap());
+        assertEquals(1, rl.clippedValues());
+        assertEquals(0, rl.gpuTiles() + rl.cpuTiles());
+        assertEquals(22.0, rl.iterationsMean());
+    }
+
+    @Test
+    void richardsonLucyCountsAddUpOverTilesWithTheirGpuChecks() {
+        TileUnmixer.TileStats a = PoolTileUnmixer.parseStats("{\"solved_pixels\": 10, \"zero_pixels\": 0, "
+                + "\"nan_pixels\": 0, \"bvls_fallback\": 0, \"solver\": \"RL\", \"sum_sq_res\": 1, \"sum_sq_x\": 2, "
+                + "\"rl\": {\"pixels\": 10, \"iterations_sum\": 500, \"iterations_max\": 90, \"at_cap\": 1, "
+                + "\"clipped_values\": 3, \"clipped_reference_values\": 2, \"gpu\": {\"checked\": 10, "
+                + "\"max_rel_diff\": 1e-16, \"fell_back\": false, \"note\": null}}}");
+        TileUnmixer.TileStats b = PoolTileUnmixer.parseStats("{\"solved_pixels\": 30, \"zero_pixels\": 0, "
+                + "\"nan_pixels\": 0, \"bvls_fallback\": 0, \"solver\": \"RL\", \"sum_sq_res\": 1, \"sum_sq_x\": 2, "
+                + "\"rl\": {\"pixels\": 30, \"iterations_sum\": 700, \"iterations_max\": 100, \"at_cap\": 4, "
+                + "\"clipped_values\": 0, \"clipped_reference_values\": 2, \"gpu\": {\"checked\": 30, "
+                + "\"max_rel_diff\": 3e-15, \"fell_back\": true, \"note\": \"GPU differs\"}}}");
+        TileUnmixer.RlCounts rl = a.plus(b).rl();
+        assertEquals(40, rl.pixels());
+        assertEquals(30.0, rl.iterationsMean());
+        assertEquals(100, rl.iterationsMax());
+        assertEquals(5, rl.atCap());
+        assertEquals(3, rl.clippedValues());
+        assertEquals(2, rl.clippedReferenceValues(), "the same references in every tile: not summed");
+        assertEquals(1, rl.gpuTiles());
+        assertEquals(1, rl.cpuTiles());
+        assertEquals(40, rl.checkedPixels());
+        assertEquals(3e-15, rl.maxRelDiff());
+        String text = rl.describe(100, "stop");
+        assertTrue(text.contains("5 pixels (12.50 %) reached the limit of 100"), text);
+        assertTrue(text.contains("GPU solved 1 of 2 tiles") && text.contains("CPU instead: GPU differs"), text);
+        assertSame(
+                TileUnmixer.RlCounts.NONE,
+                PoolTileUnmixer.parseStats("{\"solved_pixels\": 1, "
+                                + "\"zero_pixels\": 0, \"nan_pixels\": 0, \"bvls_fallback\": 0, \"solver\": \"x\", "
+                                + "\"sum_sq_res\": 0, \"sum_sq_x\": 0, \"rl\": null}")
+                        .rl());
     }
 }

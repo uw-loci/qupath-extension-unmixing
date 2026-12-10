@@ -91,6 +91,13 @@ public final class UnmixImageJob {
         UnmixResult measure(ImageData<BufferedImage> imageData, PathObject annotation, ReferenceSet refs, String norm)
                 throws IOException;
 
+        /** Region means for the measurements output, with the run's solver; default: NNLS with its normalization. */
+        default UnmixResult measure(
+                ImageData<BufferedImage> imageData, PathObject annotation, ReferenceSet refs, UnmixingSettings settings)
+                throws IOException {
+            return measure(imageData, annotation, refs, settings.normalization());
+        }
+
         /** Stops the tasks in flight (restarts their processes). */
         void cancelRunning();
 
@@ -433,7 +440,8 @@ public final class UnmixImageJob {
                     tiles[results.size() - 1] = across * down * f.planes(settings.planes());
                 }
             }
-            report = Preflight.check(facts, refs, new Preflight.Options(settings.planes(), paths.freeBytes(), paths));
+            report = Preflight.check(
+                    facts, refs, new Preflight.Options(settings.planes(), paths.freeBytes(), paths, settings.solver()));
             record.setPreflight(report);
             report.rows().forEach(row -> {
                 if (row.severity() == PreflightReport.Severity.WARNING) {
@@ -487,7 +495,9 @@ public final class UnmixImageJob {
                 record.settings.gpuSolver = gpu;
                 if (gpu != null) {
                     log.event("GPU solver: %s", gpu);
-                    if (gpu.startsWith("on") && refs.nComponents() > UnmixingSettings.GPU_MAX_COMPONENTS) {
+                    if (gpu.startsWith("on")
+                            && !settings.richardsonLucy()
+                            && refs.nComponents() > UnmixingSettings.GPU_MAX_COMPONENTS) {
                         log.event(
                                 "GPU solver: %d components is above its limit of %d; LUMIC solves on the CPU",
                                 refs.nComponents(), UnmixingSettings.GPU_MAX_COMPONENTS);
@@ -695,8 +705,7 @@ public final class UnmixImageJob {
         scoreRemix(t.name(), source, bounds, regionShape(region), result, log);
         deleteQuietly(temp);
 
-        RunFingerprint fp =
-                fingerprint(source, computed, result.region, stats.gpu().gpuTiles() > 0);
+        RunFingerprint fp = fingerprint(source, computed, result.region, gpuProduced(stats));
         result.inputSha256 = computed.inputHash();
         result.fingerprint = fp.sha256();
         result.fingerprintParts = fp.orderedParts();
@@ -712,6 +721,10 @@ public final class UnmixImageJob {
         if (stats.gpu().used()) {
             log.event("%s: solver %s", t.name(), result.solverPath);
         }
+        result.richardsonLucy = rlRecord(stats.rl(), settings);
+        if (result.richardsonLucy != null) {
+            log.event("%s: %s", t.name(), result.richardsonLucy.summary);
+        }
         result.pixelSha256 = computed.pixelHash();
         double rel = stats.relativeResidual();
         result.relativeResidual = Double.isFinite(rel) ? rel : null;
@@ -726,7 +739,7 @@ public final class UnmixImageJob {
                             : List.of(),
                     finalFile,
                     outName,
-                    entryMetadata(t, record, bounds, fp, stats.gpu().gpuTiles() > 0),
+                    entryMetadata(t, record, bounds, fp, gpuProduced(stats)),
                     "update".equals(settings.existing()));
             result.outputEntryId = added.entry().getID();
             result.outputEntryName = added.entry().getImageName();
@@ -809,7 +822,7 @@ public final class UnmixImageJob {
         int done = 0;
         for (PathObject a : region) {
             checkCanceled();
-            UnmixResult r = engine.measure(data, a, refs, settings.normalization());
+            UnmixResult r = engine.measure(data, a, refs, settings);
             // The measurements' names say nothing about the run; the annotation's metadata does.
             a.getMetadata().put(UnmixedEntry.KEY_RUN, runId);
             a.getMetadata().put(UnmixedEntry.KEY_REFERENCE_SET, refsName);
@@ -1049,11 +1062,14 @@ public final class UnmixImageJob {
                                 refs.nChannels(),
                                 refs.nComponents(),
                                 UnmixingPreferences.getGpuSolver()
-                                        && refs.nComponents() <= UnmixingSettings.GPU_MAX_COMPONENTS
+                                        && (settings.richardsonLucy()
+                                                || refs.nComponents() <= UnmixingSettings.GPU_MAX_COMPONENTS)
                                         && ApposeUnmixingService.isGpuEnvironmentCurrent())
                         .count();
         s.compression = "measurements".equals(settings.output()) ? null : "lossless";
-        s.solver = UnmixingSettings.solverFor(refs.nComponents());
+        s.solver =
+                settings.richardsonLucy() ? UnmixingSettings.SOLVER_RL : UnmixingSettings.solverFor(refs.nComponents());
+        s.richardsonLucy = rlSettingsRecord(settings);
         s.existing = settings.existing();
         s.name = settings.name();
         s.copyAnnotations = settings.copyAnnotations();
@@ -1119,8 +1135,14 @@ public final class UnmixImageJob {
                         : "whole image");
         m.put(
                 UnmixedEntry.KEY_UNMIXED_WITH,
-                "LUMIC " + record.software.lumic + ", doi:" + LumicCredits.DOI_URL.replace("https://doi.org/", "")
-                        + (gpu ? "; abundances by the extension's own GPU solver, checked against LUMIC" : ""));
+                settings.richardsonLucy()
+                        ? "Richardson-Lucy (the extension's own implementation of " + RL_CITATION + "; "
+                                + settings.rlStopText() + (gpu ? "; on the GPU, checked against the CPU" : "")
+                                + "), references normalized by LUMIC " + record.software.lumic + ", doi:"
+                                + LumicCredits.DOI_URL.replace("https://doi.org/", "")
+                        : "LUMIC " + record.software.lumic + ", doi:"
+                                + LumicCredits.DOI_URL.replace("https://doi.org/", "")
+                                + (gpu ? "; abundances by the extension's own GPU solver, checked against LUMIC" : ""));
         m.put(UnmixedEntry.KEY_FINGERPRINT, fp.sha256());
         m.put(UnmixedEntry.KEY_FINGERPRINT_PARTS, fp.partsText());
         List<String> flagged = new ArrayList<>();
@@ -1157,6 +1179,52 @@ public final class UnmixImageJob {
                 RunFingerprint.settingsText(settings, refs.nComponents(), gpu),
                 engine.lumicVersion(),
                 extensionVersion());
+    }
+
+    /** Short citation of the Richardson-Lucy spectral unmixing method (checked at Crossref). */
+    public static final String RL_CITATION =
+            "Kumar et al., Nature Photonics 19:1146-1156 (2025), doi:10.1038/s41566-025-01745-7";
+
+    /** @return true when the GPU produced any tile, with either solver */
+    private static boolean gpuProduced(TileUnmixer.TileStats stats) {
+        return stats.gpu().gpuTiles() > 0 || stats.rl().gpuTiles() > 0;
+    }
+
+    /** @return the run record's Richardson-Lucy settings, or null for NNLS */
+    static RunRecord.RichardsonLucy rlSettingsRecord(UnmixingSettings settings) {
+        if (!settings.richardsonLucy()) {
+            return null;
+        }
+        RunRecord.RichardsonLucy r = new RunRecord.RichardsonLucy();
+        r.method = "Poisson maximum likelihood by the Richardson-Lucy multiplicative update, per pixel, from all "
+                + "ones; the extension's own implementation of " + RL_CITATION;
+        r.maxIterations = settings.rlIterations();
+        r.tolerance = settings.rlTolerance();
+        r.stopRule = settings.rlStopText();
+        return r;
+    }
+
+    /** @return the run record's Richardson-Lucy counts for one image, or null when it did not run */
+    static RunRecord.RichardsonLucyResult rlRecord(TileUnmixer.RlCounts c, UnmixingSettings settings) {
+        if (!c.used() && c.cpuTiles() == 0) {
+            return null;
+        }
+        RunRecord.RichardsonLucyResult r = new RunRecord.RichardsonLucyResult();
+        r.pixels = c.pixels();
+        r.iterationsMean = c.iterationsMean();
+        r.iterationsMax = c.iterationsMax();
+        r.pixelsAtLimit = c.atCap();
+        r.inputValuesClipped = c.clippedValues();
+        r.referenceValuesClipped = c.clippedReferenceValues();
+        if (c.gpuTiles() > 0 || c.cpuTiles() > 0) {
+            r.gpuTiles = c.gpuTiles();
+            r.cpuTiles = c.cpuTiles();
+            r.checkedPixels = c.checkedPixels();
+            r.maxRelativeDifference = Double.isFinite(c.maxRelDiff()) ? c.maxRelDiff() : null;
+            r.notes = c.notes();
+        }
+        r.summary = c.describe(settings.rlIterations(), settings.rlStopText());
+        return r;
     }
 
     /** @return the run record's entry for the GPU solver, or null when it was off */

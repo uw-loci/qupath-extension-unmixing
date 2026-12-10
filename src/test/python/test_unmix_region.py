@@ -24,6 +24,13 @@ SCRIPT = (
     / "main/resources/qupath/ext/unmixing/scripts/unmix_region.py"
 ).read_text(encoding="utf-8")
 
+INIT = (
+    pathlib.Path(__file__).resolve().parents[2]
+    / "main/resources/qupath/ext/unmixing/scripts/init_unmixing.py"
+).read_text(encoding="utf-8")
+INIT_SCOPE = {"__name__": "__appose_init__"}
+exec(compile("import numpy\n" + INIT, "init_unmixing.py", "exec"), INIT_SCOPE)
+
 NAMES = ("EGFP", "mCherry")
 
 
@@ -50,7 +57,7 @@ def reference_collection():
     )
 
 
-def run_script(image, mask, spectra_json, normalization="none", lock=None):
+def run_script(image, mask, spectra_json, normalization="none", lock=None, solver=None):
     task = FakeTask()
     refs = SpectrumCollection.load_json(spectra_json)
     scope = {
@@ -63,7 +70,10 @@ def run_script(image, mask, spectra_json, normalization="none", lock=None):
         "normalization": normalization,
         "lumic_version": "test",
         "unmix_lock": lock if lock is not None else threading.Lock(),
+        "solver_options": INIT_SCOPE["solver_options"],
+        "solve_rl": INIT_SCOPE["solve_rl"],
     }
+    scope.update(solver or {})
     exec(compile(SCRIPT, "unmix_region.py", "exec"), scope)
     return json.loads(task.outputs["result_json"])
 

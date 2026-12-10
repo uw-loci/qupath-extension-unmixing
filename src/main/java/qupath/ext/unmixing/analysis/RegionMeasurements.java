@@ -31,10 +31,12 @@ import qupath.lib.roi.interfaces.ROI;
  */
 public final class RegionMeasurements {
 
+    private static final org.slf4j.Logger logger = org.slf4j.LoggerFactory.getLogger(RegionMeasurements.class);
+
     private RegionMeasurements() {}
 
     /**
-     * Unmixes one area annotation and writes its measurements.
+     * Unmixes one area annotation with LUMIC's NNLS and writes its measurements.
      *
      * @return the result, already written to the annotation
      * @throws IllegalArgumentException if the annotation has no area or is too large to read at once
@@ -45,6 +47,24 @@ public final class RegionMeasurements {
             PathObject annotation,
             ReferenceSet refs,
             String normalization)
+            throws IOException {
+        return measure(service, imageData, annotation, refs, normalization, Map.of());
+    }
+
+    /**
+     * Unmixes one area annotation and writes its measurements.
+     *
+     * @param solverInputs {@link PoolTileUnmixer#solverInputs}; empty = NNLS
+     * @return the result, already written to the annotation
+     * @throws IllegalArgumentException if the annotation has no area or is too large to read at once
+     */
+    public static UnmixResult measure(
+            ApposeUnmixingService service,
+            ImageData<BufferedImage> imageData,
+            PathObject annotation,
+            ReferenceSet refs,
+            String normalization,
+            Map<String, Object> solverInputs)
             throws IOException {
         ROI roi = annotation == null ? null : annotation.getROI();
         if (roi == null || !roi.isArea()) {
@@ -76,8 +96,11 @@ public final class RegionMeasurements {
             inputs.put("basis", basis);
             inputs.put("names", displayNames(refs));
             inputs.put("normalization", normalization);
+            inputs.putAll(solverInputs);
             Task task = service.runTask("unmix_region", inputs);
-            UnmixResult result = UnmixResult.parse(String.valueOf(task.outputs.get("result_json")));
+            String json = String.valueOf(task.outputs.get("result_json"));
+            UnmixResult result = UnmixResult.parse(json);
+            logRichardsonLucy(annotation, json, solverInputs);
             try (var ml = annotation.getMeasurementList()) {
                 result.measurements().forEach(ml::put);
             }
@@ -85,6 +108,26 @@ public final class RegionMeasurements {
             return result;
         } finally {
             ApposeArrays.closeQuietly(image, mask, basis);
+        }
+    }
+
+    /** Logs what the Richardson-Lucy solver did on this annotation, when it ran. */
+    private static void logRichardsonLucy(PathObject annotation, String json, Map<String, Object> solverInputs) {
+        try {
+            var counts = PoolTileUnmixer.parseRl(
+                    com.google.gson.JsonParser.parseString(json).getAsJsonObject());
+            if (counts.used()) {
+                Object it = solverInputs.get("rl_iterations");
+                Object tol = solverInputs.get("rl_tolerance");
+                logger.info(
+                        "{}: {}",
+                        annotation.getDisplayedName(),
+                        counts.describe(
+                                it instanceof Number n ? n.intValue() : UnmixingSettings.RL_DEFAULT_ITERATIONS,
+                                "tolerance " + tol));
+            }
+        } catch (RuntimeException e) {
+            logger.debug("No Richardson-Lucy counts in the region result: {}", e.toString());
         }
     }
 

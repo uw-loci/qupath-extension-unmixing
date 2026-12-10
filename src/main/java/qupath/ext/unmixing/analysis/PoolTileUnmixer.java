@@ -55,6 +55,7 @@ public final class PoolTileUnmixer implements TileUnmixer {
             inputs.put("normalization", settings.normalization());
             inputs.put("residual", settings.pythonResidual());
             inputs.put("nan_policy", settings.nanPolicy());
+            inputs.putAll(solverInputs(settings));
             Task task = service.runTask("unmix_tile", inputs);
             float[] flat = ApposeArrays.toFloats(out);
             int n = height * width;
@@ -66,6 +67,22 @@ public final class PoolTileUnmixer implements TileUnmixer {
         } finally {
             ApposeArrays.closeQuietly(image, out, refs);
         }
+    }
+
+    /**
+     * The solver inputs every task script reads ({@code solver_options} in {@code init_unmixing.py}).
+     *
+     * @return {@code solver_method}, and for Richardson-Lucy {@code rl_iterations} and {@code
+     *     rl_tolerance}
+     */
+    public static Map<String, Object> solverInputs(UnmixingSettings settings) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("solver_method", settings.solver());
+        if (settings.richardsonLucy()) {
+            m.put("rl_iterations", settings.rlIterations());
+            m.put("rl_tolerance", settings.rlTolerance());
+        }
+        return m;
     }
 
     static TileStats parseStats(String json) {
@@ -80,7 +97,44 @@ public final class PoolTileUnmixer implements TileUnmixer {
                 o.has("solver") && !o.get("solver").isJsonNull()
                         ? o.get("solver").getAsString()
                         : null,
-                parseGpu(o));
+                parseGpu(o),
+                parseRl(o));
+    }
+
+    /** The {@code "rl"} entry of a tile or region result; {@link RlCounts#NONE} for NNLS. */
+    static RlCounts parseRl(JsonObject o) {
+        if (!o.has("rl") || !o.get("rl").isJsonObject()) {
+            return RlCounts.NONE;
+        }
+        JsonObject r = o.getAsJsonObject("rl");
+        long gpuTiles = 0;
+        long cpuTiles = 0;
+        long checked = 0;
+        double diff = Double.NaN;
+        String note = null;
+        if (r.has("gpu") && r.get("gpu").isJsonObject()) {
+            JsonObject g = r.getAsJsonObject("gpu");
+            boolean fellBack = g.has("fell_back") && g.get("fell_back").getAsBoolean();
+            gpuTiles = fellBack ? 0 : 1;
+            cpuTiles = fellBack ? 1 : 0;
+            checked = g.has("checked") ? g.get("checked").getAsLong() : 0;
+            diff = g.has("max_rel_diff") && !g.get("max_rel_diff").isJsonNull()
+                    ? g.get("max_rel_diff").getAsDouble()
+                    : Double.NaN;
+            note = g.has("note") && !g.get("note").isJsonNull() ? g.get("note").getAsString() : null;
+        }
+        return new RlCounts(
+                r.get("pixels").getAsLong(),
+                r.get("iterations_sum").getAsLong(),
+                r.get("iterations_max").getAsLong(),
+                r.get("at_cap").getAsLong(),
+                r.get("clipped_values").getAsLong(),
+                r.get("clipped_reference_values").getAsLong(),
+                gpuTiles,
+                cpuTiles,
+                checked,
+                diff,
+                note);
     }
 
     /** The tile's {@code "gpu"} entry; {@link GpuCheck#NONE} when the GPU solver was off. */

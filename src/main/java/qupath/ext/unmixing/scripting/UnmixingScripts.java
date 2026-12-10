@@ -83,13 +83,26 @@ public final class UnmixingScripts {
      * @throws IllegalArgumentException if a name in {@code imageNames} is not in the project
      */
     public static PreflightReport check(Project<BufferedImage> project, List<String> imageNames, String references) {
+        return check(project, imageNames, references, UnmixingSettings.SOLVER_NNLS);
+    }
+
+    /**
+     * Runs the data check for project images against a reference set and a solver, without unmixing
+     * anything.
+     *
+     * @param solver "nnls" or "rl" (the {@code solver} option); the W8 text and the solver note
+     *     depend on it
+     * @see #check(Project, List, String)
+     */
+    public static PreflightReport check(
+            Project<BufferedImage> project, List<String> imageNames, String references, String solver) {
         UnmixingPaths paths = UnmixingPaths.forProject(project);
         List<ProjectImageEntry<BufferedImage>> entries = selectEntries(project, imageNames);
         List<ImageFacts> facts = new ArrayList<>();
         for (ProjectImageEntry<BufferedImage> entry : entries) {
             facts.add(readFacts(entry));
         }
-        Preflight.Options opts = new Preflight.Options("all", paths.freeBytes(), paths);
+        Preflight.Options opts = new Preflight.Options("all", paths.freeBytes(), paths, solver);
         Path refsPath = paths.resolveReferences(references);
         PreflightReport report;
         try {
@@ -299,6 +312,22 @@ public final class UnmixingScripts {
             ImageData<BufferedImage> imageData,
             String references,
             String planes) {
+        return checkImage(project, entry, imageData, references, planes, UnmixingSettings.SOLVER_NNLS);
+    }
+
+    /**
+     * The data check for one open image and a solver, as the Unmix Images dialog shows it.
+     *
+     * @param solver "nnls" or "rl" (the {@code solver} option)
+     * @see #checkImage(Project, ProjectImageEntry, ImageData, String, String)
+     */
+    public static PreflightReport checkImage(
+            Project<BufferedImage> project,
+            ProjectImageEntry<BufferedImage> entry,
+            ImageData<BufferedImage> imageData,
+            String references,
+            String planes,
+            String solver) {
         String name = entry != null
                 ? entry.getImageName()
                 : imageData.getServer().getMetadata().getName();
@@ -309,7 +338,7 @@ public final class UnmixingScripts {
             facts = ImageFacts.unreadable(name, entry == null ? null : entry.getID(), String.valueOf(e.getMessage()));
         }
         UnmixingPaths paths = project != null ? UnmixingPaths.forProject(project) : null;
-        Preflight.Options opts = new Preflight.Options(planes, paths == null ? -1 : paths.freeBytes(), paths);
+        Preflight.Options opts = new Preflight.Options(planes, paths == null ? -1 : paths.freeBytes(), paths, solver);
         Path refsPath = paths != null
                 ? paths.resolveReferences(references)
                 : Path.of(references).toAbsolutePath();
@@ -534,6 +563,11 @@ public final class UnmixingScripts {
         recorded.put("normalization", settings.normalization());
         recorded.put("residual", settings.residual());
         recorded.put("nanPolicy", settings.nanPolicy());
+        if (settings.richardsonLucy()) {
+            recorded.put("solver", settings.solver());
+            recorded.put("rlIterations", settings.rlIterations());
+            recorded.put("rlTolerance", settings.rlTolerance());
+        }
         recorded.put("references", references);
         return ReferenceRuns.record(project, RunRecord.KIND_PREVIEW, settings.trigger(), recorded, run -> {
             run.record().setReferences(refs, UnmixingPaths.forProject(project));
@@ -575,6 +609,9 @@ public final class UnmixingScripts {
                     "relative residual %s, %d unresolved pixels",
                     Double.isFinite(rel) ? String.format(java.util.Locale.ROOT, "%.4g", rel) : "n/a",
                     r.stats().nanPixels());
+            if (r.stats().rl().used()) {
+                run.build().result += "; " + r.stats().rl().describe(settings.rlIterations(), settings.rlStopText());
+            }
             if (canceled != null && canceled.getAsBoolean()) {
                 throw new java.util.concurrent.CancellationException("Preview stopped.");
             }

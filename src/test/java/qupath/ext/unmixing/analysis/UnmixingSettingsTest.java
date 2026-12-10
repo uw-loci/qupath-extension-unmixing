@@ -11,6 +11,7 @@ package qupath.ext.unmixing.analysis;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -76,6 +77,53 @@ class UnmixingSettingsTest {
         assertEquals("img.tif [unmixed: refs]", s.outputName("img.tif", "refs", "2026-12-02"));
         var d = UnmixingSettings.fromOptions(Map.of("name", "{image} - {date}"));
         assertEquals("a - 2026-12-02", d.outputName("a", "r", "2026-12-02"));
+    }
+
+    @Test
+    void richardsonLucyOptionsParseAndRoundTrip() {
+        var s = UnmixingSettings.fromOptions(Map.of("solver", "RL", "rlIterations", 250, "rlTolerance", "1e-5"));
+        assertTrue(s.richardsonLucy());
+        assertEquals(250, s.rlIterations());
+        assertEquals(1e-5, s.rlTolerance());
+        assertEquals(s, UnmixingSettings.fromOptions(s.toOptions()));
+        assertEquals(
+                "at most 250 iterations per pixel, stopping when the abundances change by at most 0.00001 of their sum",
+                s.rlStopText());
+        assertEquals("rl(iterations=250,tolerance=0.00001)+gpu", s.runSolverLabel(4, true));
+        var d = UnmixingSettings.fromOptions(Map.of("solver", "rl"));
+        assertEquals(UnmixingSettings.RL_DEFAULT_ITERATIONS, d.rlIterations());
+        assertEquals(UnmixingSettings.RL_DEFAULT_TOLERANCE, d.rlTolerance());
+        assertEquals(
+                "1000 iterations per pixel (no early stop)",
+                UnmixingSettings.fromOptions(Map.of("solver", "rl", "rlTolerance", 0))
+                        .rlStopText());
+    }
+
+    @Test
+    void nnlsSettingsLeaveTheSolverKeysOutSoOldScriptsAndFingerprintsStay() {
+        var s = UnmixingSettings.defaults();
+        assertFalse(s.richardsonLucy());
+        assertEquals("nnls", s.solver());
+        assertFalse(s.toOptions().containsKey("solver"));
+        assertFalse(s.toOptions().containsKey("rlIterations"));
+        assertEquals("auto", s.runSolverLabel(6, false));
+        assertEquals("nnls+gpu", s.runSolverLabel(7, true));
+        assertNull(s.rlStopText());
+    }
+
+    @Test
+    void badRichardsonLucyOptionsAreErrors() {
+        assertThrows(IllegalArgumentException.class, () -> UnmixingSettings.fromOptions(Map.of("solver", "lsq")));
+        assertThrows(IllegalArgumentException.class, () -> UnmixingSettings.fromOptions(Map.of("rlIterations", 100)));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> UnmixingSettings.fromOptions(Map.of("solver", "rl", "rlIterations", 0)));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> UnmixingSettings.fromOptions(Map.of("solver", "rl", "rlTolerance", 1.5)));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> UnmixingSettings.fromOptions(Map.of("solver", "rl", "rlTolerance", "small")));
     }
 
     @Test

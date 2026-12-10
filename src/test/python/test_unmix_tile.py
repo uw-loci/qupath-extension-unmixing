@@ -54,9 +54,17 @@ def init_scope():
 INIT_SCOPE = init_scope()
 
 
-def run_tile(image, basis, normalization="none", residual="rms", nan_policy="zero"):
-    """Runs the script on a (C, H, W) image; returns (out, stats, task)."""
-    scope = run_tile_scope(image, basis, normalization, residual, nan_policy)
+def run_tile(
+    image, basis, normalization="none", residual="rms", nan_policy="zero", solver=None
+):
+    """Runs the script on a (C, H, W) image; returns (out, stats, task).
+
+    solver: extra solver inputs (solver_method, rl_iterations, rl_tolerance), or
+    None for NNLS (what Java sends for the default solver).
+    """
+    scope = run_tile_scope(
+        image, basis, normalization, residual, nan_policy, solver=solver
+    )
     return (
         scope["out"].ndarray(),
         json.loads(scope["task"].outputs["stats"]),
@@ -65,7 +73,13 @@ def run_tile(image, basis, normalization="none", residual="rms", nan_policy="zer
 
 
 def run_tile_scope(
-    image, basis, normalization="none", residual="rms", nan_policy="zero", cycle=False
+    image,
+    basis,
+    normalization="none",
+    residual="rms",
+    nan_policy="zero",
+    cycle=False,
+    solver=None,
 ):
     """Runs the script; returns the scope it ran in. cycle=True puts the scope in a
     reference cycle, as Appose's worker does."""
@@ -82,8 +96,10 @@ def run_tile_scope(
         "residual": residual,
         "nan_policy": nan_policy,
         "unmix_lock": threading.Lock(),
-        "solve_abundances_checked": INIT_SCOPE["solve_abundances_checked"],
+        "solver_options": INIT_SCOPE["solver_options"],
+        "solve_for_run": INIT_SCOPE["solve_for_run"],
     }
+    scope.update(solver or {})
     if cycle:
         task.scope = scope
     exec(compile(SCRIPT, "unmix_tile.py", "exec"), scope)

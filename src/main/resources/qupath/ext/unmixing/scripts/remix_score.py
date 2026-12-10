@@ -3,7 +3,7 @@ Appose task: the shuffled re-mix score, a per-component ranking of how well the
 references and the solver separate each component on this image.
 
 Steps, on a sample of the image's pixels:
-  1. unmix the pixels (the run's solver, solve_abundances() from
+  1. unmix the pixels (the run's solver, solve_for_run() from
      init_unmixing.py, and its normalization);
   2. shuffle each component's abundances across the pixels, independently, so
      every component keeps its own distribution but no longer sits where the
@@ -24,6 +24,8 @@ Inputs (Appose injects them as Python variables):
     basis         : NDArray float64 (K, C), reference spectra as stored (raw)
     normalization : "none" | "L1" | "L2" (LUMIC normalize_components)
     seed          : int, for the shuffle and the noise
+    solver_method, rl_iterations, rl_tolerance : optional, the run's solver
+                    (as in unmix_tile.py; default NNLS)
 
 Outputs (task.outputs):
     result_json : JSON string
@@ -104,10 +106,11 @@ try:
             % (refs.shape[-1], sample.shape[-1])
         )
     solvers = []
+    options = solver_options(globals())
 
     def run_solve(p, components):
         with unmix_lock:
-            abundance, _, solver = solve_abundances(p, components)
+            abundance, _, solver, _, _ = solve_for_run(p, components, options)
         solvers.append(solver)
         return abundance
 

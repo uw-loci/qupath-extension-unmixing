@@ -62,6 +62,7 @@ import qupath.ext.unmixing.LumicCredits;
 import qupath.ext.unmixing.UnmixingExtension;
 import qupath.ext.unmixing.analysis.UnmixImageJob;
 import qupath.ext.unmixing.analysis.UnmixedEntry;
+import qupath.ext.unmixing.analysis.UnmixingSettings;
 import qupath.ext.unmixing.check.PreflightReport;
 import qupath.ext.unmixing.preferences.UnmixingPreferences;
 import qupath.ext.unmixing.run.RunRecord;
@@ -127,6 +128,12 @@ public final class UnmixImagesDialog {
     private boolean workersAuto;
 
     private final ComboBox<String> unfitCombo = new ComboBox<>();
+    private final ComboBox<String> solverCombo = new ComboBox<>();
+    private final Label solverHelp = new Label();
+    private final Spinner<Integer> rlIterationsSpinner =
+            new Spinner<>(1, UnmixingSettings.RL_MAX_ITERATIONS, UnmixingSettings.RL_DEFAULT_ITERATIONS);
+    private final TextField rlToleranceField = new TextField();
+    private final Label rlStopLabel = new Label("Richardson-Lucy stop:");
     private final VBox checkRows = new VBox(3);
     private final CheckBox acknowledge = new CheckBox();
     private final Label runOff = new Label();
@@ -147,7 +154,19 @@ public final class UnmixImagesDialog {
     private static final Map<String, String> NORMS = new LinkedHashMap<>();
     private static final Map<String, String> NORM_HELP = new LinkedHashMap<>();
 
+    private static final Map<String, String> SOLVERS = new LinkedHashMap<>();
+    private static final Map<String, String> SOLVER_HELP = new LinkedHashMap<>();
+
     static {
+        SOLVERS.put(UnmixingSettings.SOLVER_NNLS, "Least squares, nonnegative (LUMIC)");
+        SOLVERS.put(UnmixingSettings.SOLVER_RL, "Poisson, Richardson-Lucy");
+        SOLVER_HELP.put(
+                UnmixingSettings.SOLVER_NNLS,
+                "The best fit if the noise is the same everywhere (the default). LUMIC does the fit.");
+        SOLVER_HELP.put(
+                UnmixingSettings.SOLVER_RL,
+                "The most likely abundances if the noise is photon noise (Kumar et al. 2025). Needs pixel values "
+                        + "with any camera offset subtracted; slower on the CPU. See the user guide.");
         NORMS.put("L1", "L1 (sum to 1)");
         NORMS.put("L2", "L2 (length 1)");
         NORMS.put("none", "None (as stored)");
@@ -214,6 +233,28 @@ public final class UnmixImagesDialog {
                 new Tooltip("Scale each reference before the fit. This sets what an abundance value means."));
         normCombo.valueProperty().addListener((v, o, n) -> normHelp.setText(NORM_HELP.get(normKey())));
         normHelp.setWrapText(true);
+
+        // Solver
+        solverCombo.getItems().addAll(SOLVERS.values());
+        solverCombo.setTooltip(new Tooltip("How the abundances are fit to each pixel."));
+        solverCombo.valueProperty().addListener((v, o, n) -> {
+            solverHelp.setText(SOLVER_HELP.get(solverKey()));
+            boolean rl = UnmixingSettings.SOLVER_RL.equals(solverKey());
+            rlIterationsSpinner.setDisable(!rl);
+            rlToleranceField.setDisable(!rl);
+            rlStopLabel.setDisable(!rl);
+            scheduleCheck();
+            validate();
+        });
+        solverHelp.setWrapText(true);
+        rlIterationsSpinner.setEditable(true);
+        rlIterationsSpinner.setPrefWidth(100);
+        rlIterationsSpinner.setMinWidth(Region.USE_PREF_SIZE);
+        rlIterationsSpinner.setTooltip(new Tooltip("Most Richardson-Lucy iterations for any one pixel."));
+        rlToleranceField.setPrefColumnCount(7);
+        rlToleranceField.setTooltip(new Tooltip("A pixel stops once an iteration changes its abundances by at most "
+                + "this fraction of their sum. 0 = always run every iteration."));
+        rlToleranceField.textProperty().addListener((v, o, n) -> validate());
 
         // Scope
         ToggleGroup scopeGroup = new ToggleGroup();
@@ -296,6 +337,11 @@ public final class UnmixImagesDialog {
         GridPane adv = grid();
         adv.addRow(0, labelFor("Python processes:", workersSpinner), new HBox(8, workersSpinner, workersNote));
         adv.addRow(1, labelFor("Pixels that cannot be fit:", unfitCombo), unfitCombo);
+        rlStopLabel.setLabelFor(rlIterationsSpinner);
+        rlStopLabel.setMinWidth(Region.USE_PREF_SIZE);
+        Label rlIterationsText = new Label("iterations at most; stop at a change below");
+        rlIterationsText.setMinWidth(Region.USE_PREF_SIZE);
+        adv.addRow(2, rlStopLabel, new HBox(8, rlIterationsSpinner, rlIterationsText, rlToleranceField));
         TitledPane advanced = new TitledPane("Advanced", adv);
         advanced.setExpanded(false);
 
@@ -338,6 +384,8 @@ public final class UnmixImagesDialog {
         form.add(refsSummary, 1, r++);
         form.addRow(r++, labelFor("Normalize references:", normCombo), normCombo);
         form.add(normHelp, 1, r++);
+        form.addRow(r++, labelFor("Solver:", solverCombo), solverCombo);
+        form.add(solverHelp, 1, r++);
         form.addRow(r++, new Label("Unmix:"), new HBox(12, scopeCurrent, scopeProject));
         form.add(selectorBox, 1, r++);
         form.addRow(
@@ -465,6 +513,9 @@ public final class UnmixImagesDialog {
         Map<String, Object> s = UnmixingPreferences.getDialogSettings();
         normCombo.setValue(NORMS.getOrDefault(UnmixingPreferences.getNormalization(), NORMS.get("L1")));
         normHelp.setText(NORM_HELP.get(normKey()));
+        rlIterationsSpinner.getValueFactory().setValue(Math.max(1, UnmixingPreferences.getRlIterations()));
+        rlToleranceField.setText(UnmixingSettings.formatTolerance(UnmixingPreferences.getRlTolerance()));
+        solverCombo.setValue(SOLVERS.get(UnmixingPreferences.getSolver()));
         ("annotations".equals(s.get("region")) ? regionAnnotations : regionImage).setSelected(true);
         ("all".equals(s.get("planes")) ? planesAll : planesCurrent).setSelected(true);
         ("measurements".equals(s.get("output")) ? outputMeasurements : outputImage).setSelected(true);
@@ -478,6 +529,11 @@ public final class UnmixImagesDialog {
 
     private void saveSettings() {
         UnmixingPreferences.setNormalization(normKey());
+        UnmixingPreferences.setSolver(solverKey());
+        Double tolerance = rlTolerance();
+        if (tolerance != null) {
+            UnmixingPreferences.setRlStop(rlIterationsSpinner.getValue(), tolerance);
+        }
         UnmixingPreferences.setLastReferenceSet(refsCombo.getValue());
         UnmixingPreferences.setDialogSettings(
                 regionAnnotations.isSelected() ? "annotations" : "image",
@@ -488,6 +544,25 @@ public final class UnmixImagesDialog {
                 copyBox.isSelected(),
                 existingCombo.getSelectionModel().getSelectedIndex() == 1 ? "add" : "update",
                 unfitCombo.getSelectionModel().getSelectedIndex() == 1 ? "nan" : "zero");
+    }
+
+    private String solverKey() {
+        for (var e : SOLVERS.entrySet()) {
+            if (e.getValue().equals(solverCombo.getValue())) {
+                return e.getKey();
+            }
+        }
+        return UnmixingSettings.SOLVER_NNLS;
+    }
+
+    /** @return the tolerance typed in, or null when it is not a number from 0 to below 1 */
+    private Double rlTolerance() {
+        try {
+            double t = Double.parseDouble(rlToleranceField.getText().strip());
+            return t >= 0 && t < 1 ? t : null;
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     private String normKey() {
@@ -738,11 +813,12 @@ public final class UnmixImagesDialog {
             showRows(List.of("Checking " + names.size() + " images..."));
             validate();
             Project<BufferedImage> proj = project();
+            String solver = solverKey();
             Thread t = new Thread(
                     () -> {
                         PreflightReport r;
                         try {
-                            r = UnmixingScripts.check(proj, names, refsValue);
+                            r = UnmixingScripts.check(proj, names, refsValue, solver);
                         } catch (RuntimeException ex) {
                             logger.error("Data check failed: {}", ex.getMessage(), ex);
                             Platform.runLater(() -> showCheckFailure(gen, ex));
@@ -769,11 +845,12 @@ public final class UnmixImagesDialog {
         Project<BufferedImage> p = project();
         ProjectImageEntry<BufferedImage> e = entry(data);
         String planes = planesAll.isSelected() ? "all" : "current";
+        String solver = solverKey();
         Thread t = new Thread(
                 () -> {
                     PreflightReport r;
                     try {
-                        r = UnmixingScripts.checkImage(p, e, data, refsValue, planes);
+                        r = UnmixingScripts.checkImage(p, e, data, refsValue, planes, solver);
                     } catch (RuntimeException ex) {
                         logger.error("Data check failed: {}", ex.getMessage(), ex);
                         Platform.runLater(() -> showCheckFailure(gen, ex));
@@ -911,6 +988,9 @@ public final class UnmixImagesDialog {
         if (UnmixProgressWindow.isRunning()) {
             return "a run is in progress (Extensions > Spectral Unmixing > Show run progress).";
         }
+        if (UnmixingSettings.SOLVER_RL.equals(solverKey()) && rlTolerance() == null) {
+            return "enter a Richardson-Lucy tolerance from 0 to below 1 (Advanced).";
+        }
         if (isProjectMode()) {
             String why = whyNoScript();
             if (why != null) {
@@ -968,6 +1048,12 @@ public final class UnmixImagesDialog {
         o.put("normalization", normKey());
         o.put("residual", residualBox.isSelected() ? "rms" : "none");
         o.put("nanPolicy", unfitCombo.getSelectionModel().getSelectedIndex() == 1 ? "nan" : "zero");
+        if (UnmixingSettings.SOLVER_RL.equals(solverKey())) {
+            o.put("solver", UnmixingSettings.SOLVER_RL);
+            o.put("rlIterations", rlIterationsSpinner.getValue());
+            Double tolerance = rlTolerance();
+            o.put("rlTolerance", tolerance == null ? UnmixingSettings.RL_DEFAULT_TOLERANCE : tolerance);
+        }
         o.put("planes", planesAll.isSelected() ? "all" : "current");
         var viewer = qupath.getViewer();
         o.put("z", viewer == null ? 0 : Math.max(0, viewer.getZPosition()));
@@ -1105,6 +1191,9 @@ public final class UnmixImagesDialog {
     private String whyNoScript() {
         if (project() == null) {
             return "open a project first.";
+        }
+        if (UnmixingSettings.SOLVER_RL.equals(solverKey()) && rlTolerance() == null) {
+            return "enter a Richardson-Lucy tolerance from 0 to below 1 (Advanced).";
         }
         if (refs == null) {
             return refsError != null ? "the reference set cannot be read." : "choose a reference set.";

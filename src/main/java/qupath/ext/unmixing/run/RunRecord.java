@@ -230,6 +230,8 @@ public final class RunRecord {
          * reported ("on: card, CuPy and CUDA versions" or "requested but off: why").
          */
         public String gpuSolver;
+        /** The Richardson-Lucy solver's settings, or null when NNLS ran. */
+        public RichardsonLucy richardsonLucy;
         /** "update" (refresh an earlier output entry whose fingerprint matches) or "add". */
         public String existing;
         /** Name template of the new image. */
@@ -241,6 +243,43 @@ public final class RunRecord {
         public String warningsOverride;
         /** SHA-256 the reference file had to have (generated scripts), or null. */
         public String referencesSha256Required;
+    }
+
+    /** Settings of the optional Richardson-Lucy solver. */
+    public static final class RichardsonLucy {
+        /** What it is and where the method comes from. */
+        public String method;
+        /** Most iterations per pixel. */
+        public int maxIterations;
+        /** Per-pixel stop: relative L1 change of the abundances; 0 = no early stop. */
+        public double tolerance;
+        /** The stopping rule in words. */
+        public String stopRule;
+    }
+
+    /** What the Richardson-Lucy solver did for one image. */
+    public static final class RichardsonLucyResult {
+        public long pixels;
+        public double iterationsMean;
+        public long iterationsMax;
+        /** Pixels that reached the iteration limit without meeting the tolerance. */
+        public long pixelsAtLimit;
+        /** Pixel values below 0 set to 0 before the fit (after any offset subtraction). */
+        public long inputValuesClipped;
+        /** Reference values below 0 set to 0. */
+        public long referenceValuesClipped;
+        /** Tiles the GPU solved, or null when the GPU solver was off. */
+        public Long gpuTiles;
+        /** Tiles the CPU solved although the GPU solver was on, or null when it was off. */
+        public Long cpuTiles;
+        /** Pixels the CPU also solved to check the GPU, or null when the GPU solver was off. */
+        public Long checkedPixels;
+        /** Largest |GPU - CPU| over those pixels as a fraction of the largest abundance, or null. */
+        public Double maxRelativeDifference;
+        /** Why the CPU solved tiles, or null. */
+        public String notes;
+        /** All of the above in one line. */
+        public String summary;
     }
 
     /** The part of an image a run covered. */
@@ -316,6 +355,8 @@ public final class RunRecord {
         public String solverPath;
         /** What the GPU solver did for this image, or null when it was off. */
         public GpuSolver gpu;
+        /** What the Richardson-Lucy solver did for this image, or null when NNLS ran. */
+        public RichardsonLucyResult richardsonLucy;
 
         public Double relativeResidual;
         /** SHA-256 of the computed level-0 values (see UnmixedImageServer.pixelHash), or null. */
@@ -605,6 +646,9 @@ public final class RunRecord {
                         settings.copyAnnotations,
                         settings.failOnWarnings);
             }
+            if (settings.richardsonLucy != null) {
+                line(sb, "Richardson-Lucy: %s; %s", settings.richardsonLucy.method, settings.richardsonLucy.stopRule);
+            }
             if (settings.gpuSolver != null) {
                 line(sb, "GPU solver: %s", settings.gpuSolver);
             }
@@ -652,6 +696,9 @@ public final class RunRecord {
                 }
                 if (im.solverPath != null) {
                     line(sb, "    solver: %s", im.solverPath);
+                }
+                if (im.richardsonLucy != null) {
+                    line(sb, "    %s", im.richardsonLucy.summary);
                 }
                 if (im.fingerprint != null) {
                     line(sb, "    fingerprint %s (source pixels SHA-256 %s)", im.fingerprint, im.inputSha256);

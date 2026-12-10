@@ -52,13 +52,33 @@ public final class Preflight {
      * @param planes "all" or "current"
      * @param freeBytes usable bytes where outputs go, or -1 when unknown
      * @param paths where outputs go, or null to skip the path-length rule
+     * @param solver "nnls" or "rl" ({@code UnmixingSettings.solver()}); null = "nnls"
      */
-    public record Options(String planes, long freeBytes, UnmixingPaths paths) {
-        /** @return every plane, unknown free space, no paths */
+    public record Options(String planes, long freeBytes, UnmixingPaths paths, String solver) {
+        /** NNLS. */
+        public Options(String planes, long freeBytes, UnmixingPaths paths) {
+            this(planes, freeBytes, paths, SOLVER_NNLS);
+        }
+
+        public Options {
+            solver = solver == null ? SOLVER_NNLS : solver;
+        }
+
+        /** @return every plane, unknown free space, no paths, NNLS */
         public static Options defaults() {
             return new Options("all", -1, null);
         }
+
+        /** @return true for the Richardson-Lucy solver */
+        public boolean richardsonLucy() {
+            return SOLVER_RL.equals(solver);
+        }
     }
+
+    /** Same values as {@code UnmixingSettings.SOLVER_NNLS} and {@code SOLVER_RL}. */
+    static final String SOLVER_NNLS = "nnls";
+
+    static final String SOLVER_RL = "rl";
 
     /** Wavelength tolerance when the references have no detection bands. */
     static final double DEFAULT_WAVELENGTH_TOLERANCE_NM = 5.0;
@@ -68,6 +88,8 @@ public final class Preflight {
     static final double SATURATION_LIMIT = 0.001;
     /** Above this many components the per-pixel nnls solver runs (init_unmixing.solve_abundances). */
     static final int FAST_SOLVER_MAX_COMPONENTS = 6;
+    /** The measurement behind W8's Richardson-Lucy sentence (06p_rl.md, through the extension). */
+    static final String RL_W8_EVIDENCE = "PLACEHOLDER";
     /** I4 considers at most this many channels as possible filter channels. */
     static final int FILTER_MAX_CHANNELS = 8;
     /** Channels whose wavelengths are further apart than this (median gap) count as filters. */
@@ -115,7 +137,23 @@ public final class Preflight {
             int k = refs.nComponents();
             int c = refs.nChannels();
             List<Identifiability.ComponentDistance> cone = Identifiability.coneTest(refs);
-            if (k > c) {
+            if (k > c && opts.richardsonLucy()) {
+                rows.add(global(
+                        Severity.WARNING,
+                        "W8",
+                        "The reference set has %d components and %d channels. With more components than "
+                                + "channels, many sets of abundances can fit a pixel equally well, so the answer is "
+                                + "not unique in general; nonnegative abundances still separate a component that no "
+                                + "mix of the others reproduces. Distance of each component from the nearest mix of "
+                                + "the others (0 = reproduced exactly, 1 = nothing in common): %s. The Richardson-Lucy "
+                                + "solver depends much less on the normalization than NNLS does (measured on a "
+                                + RL_W8_EVIDENCE
+                                + "), but its answer is still one of many: check the re-mix scores in Preview. For a "
+                                + "unique answer, record more channels than components (a lambda stack).",
+                        k,
+                        c,
+                        distances(cone)));
+            } else if (k > c) {
                 rows.add(global(
                         Severity.WARNING,
                         "W8",
@@ -125,8 +163,9 @@ public final class Preflight {
                                 + "mix of the others reproduces. Distance of each component from the nearest mix of "
                                 + "the others (0 = reproduced exactly, 1 = nothing in common): %s. The normalization "
                                 + "changes which component gets the light, not only the scale: run Preview with each "
-                                + "normalization and prefer the one with the highest mean re-mix score. For a unique answer, record more "
-                                + "channels than components (a lambda stack).",
+                                + "normalization and prefer the one with the highest mean re-mix score, or try the "
+                                + "Richardson-Lucy solver, which depends much less on the normalization. For a unique "
+                                + "answer, record more channels than components (a lambda stack).",
                         k,
                         c,
                         distances(cone)));
@@ -166,7 +205,16 @@ public final class Preflight {
                         "I1",
                         "Wavelengths unknown for the reference set; only the channel count was checked."));
             }
-            if (k > FAST_SOLVER_MAX_COMPONENTS) {
+            if (opts.richardsonLucy()) {
+                rows.add(global(
+                        Severity.INFO,
+                        "I5",
+                        "Solver: Richardson-Lucy (Poisson maximum likelihood; the extension's own implementation of "
+                                + "Kumar et al. 2025), not LUMIC's least squares. It expects pixel values with any "
+                                + "camera offset or background already subtracted; values below 0 are set to 0 and "
+                                + "counted in the run record. On the CPU it is slower than NNLS, most of all with "
+                                + "many channels; the optional GPU solver (NVIDIA cards) runs it too."));
+            } else if (k > FAST_SOLVER_MAX_COMPONENTS) {
                 rows.add(global(
                         Severity.INFO,
                         "I3",

@@ -46,6 +46,7 @@ public interface TileUnmixer {
      * @param solver the solver that ran, as Python names it; several joined by "; " when tiles
      *     differed; null when no pixel needed a fit
      * @param gpu what the GPU solver did, {@link GpuCheck#NONE} when it was off
+     * @param rl what the Richardson-Lucy solver did, {@link RlCounts#NONE} for NNLS
      */
     record TileStats(
             long solvedPixels,
@@ -55,10 +56,24 @@ public interface TileUnmixer {
             double sumSqRes,
             double sumSqX,
             String solver,
-            GpuCheck gpu) {
+            GpuCheck gpu,
+            RlCounts rl) {
 
         /** No pixels. */
         public static final TileStats EMPTY = new TileStats(0, 0, 0, 0, 0, 0, null);
+
+        /** Counts without the Richardson-Lucy solver. */
+        public TileStats(
+                long solvedPixels,
+                long zeroPixels,
+                long nanPixels,
+                long bvlsFallback,
+                double sumSqRes,
+                double sumSqX,
+                String solver,
+                GpuCheck gpu) {
+            this(solvedPixels, zeroPixels, nanPixels, bvlsFallback, sumSqRes, sumSqX, solver, gpu, RlCounts.NONE);
+        }
 
         /** Counts without the GPU solver. */
         public TileStats(
@@ -74,6 +89,7 @@ public interface TileUnmixer {
 
         public TileStats {
             gpu = gpu == null ? GpuCheck.NONE : gpu;
+            rl = rl == null ? RlCounts.NONE : rl;
         }
 
         /** @return the sum of both */
@@ -86,7 +102,8 @@ public interface TileUnmixer {
                     sumSqRes + o.sumSqRes,
                     sumSqX + o.sumSqX,
                     joinSolvers(solver, o.solver),
-                    gpu.plus(o.gpu));
+                    gpu.plus(o.gpu),
+                    rl.plus(o.rl));
         }
 
         /**
@@ -124,6 +141,119 @@ public interface TileUnmixer {
         /** @return ||X - A S|| / ||X||, or NaN when there was no signal */
         public double relativeResidual() {
             return sumSqX > 0 ? Math.sqrt(sumSqRes / sumSqX) : Double.NaN;
+        }
+    }
+
+    /**
+     * What the Richardson-Lucy solver did over some tiles or regions (init_unmixing.py, solve_rl).
+     *
+     * @param pixels pixels it solved
+     * @param iterationsSum iterations summed over those pixels
+     * @param iterationsMax most iterations any pixel took
+     * @param atCap pixels that reached the iteration limit without meeting the tolerance
+     * @param clippedValues pixel values below 0 set to 0 before the fit
+     * @param clippedReferenceValues reference values below 0 set to 0 (the same in every tile; the
+     *     largest count is kept)
+     * @param gpuTiles tiles the GPU solved
+     * @param cpuTiles tiles the CPU solved although the GPU solver was on (it differed or declined)
+     * @param checkedPixels pixels the CPU also solved, to check the GPU's result
+     * @param maxRelDiff largest |GPU - CPU| over those pixels as a fraction of the largest
+     *     abundance; NaN when nothing was checked
+     * @param notes why the CPU solved tiles, distinct reasons joined by "; "; null when none
+     */
+    record RlCounts(
+            long pixels,
+            long iterationsSum,
+            long iterationsMax,
+            long atCap,
+            long clippedValues,
+            long clippedReferenceValues,
+            long gpuTiles,
+            long cpuTiles,
+            long checkedPixels,
+            double maxRelDiff,
+            String notes) {
+
+        /** The Richardson-Lucy solver did not run. */
+        public static final RlCounts NONE = new RlCounts(0, 0, 0, 0, 0, 0, 0, 0, 0, Double.NaN, null);
+
+        /** @return true when the Richardson-Lucy solver ran on any pixel */
+        public boolean used() {
+            return pixels > 0;
+        }
+
+        /** @return mean iterations per pixel, NaN when none */
+        public double iterationsMean() {
+            return pixels > 0 ? (double) iterationsSum / pixels : Double.NaN;
+        }
+
+        /** @return the sum of both */
+        public RlCounts plus(RlCounts o) {
+            if (!o.used() && o.cpuTiles == 0) {
+                return this;
+            }
+            if (!used() && cpuTiles == 0) {
+                return o;
+            }
+            double max = Double.isNaN(maxRelDiff)
+                    ? o.maxRelDiff
+                    : Double.isNaN(o.maxRelDiff) ? maxRelDiff : Math.max(maxRelDiff, o.maxRelDiff);
+            return new RlCounts(
+                    pixels + o.pixels,
+                    iterationsSum + o.iterationsSum,
+                    Math.max(iterationsMax, o.iterationsMax),
+                    atCap + o.atCap,
+                    clippedValues + o.clippedValues,
+                    Math.max(clippedReferenceValues, o.clippedReferenceValues),
+                    gpuTiles + o.gpuTiles,
+                    cpuTiles + o.cpuTiles,
+                    checkedPixels + o.checkedPixels,
+                    max,
+                    TileStats.joinSolvers(notes, o.notes));
+        }
+
+        /**
+         * @param maxIterations the run's iteration limit
+         * @param stopText the run's stopping rule in words
+         * @return e.g. "Richardson-Lucy on 1200000 pixels: 71.3 iterations on average, at most 912;
+         *     0 pixels reached the limit of 1000 (stop: ...); 0 values below 0 set to 0"
+         */
+        public String describe(int maxIterations, String stopText) {
+            StringBuilder sb = new StringBuilder(String.format(
+                    Locale.ROOT,
+                    "Richardson-Lucy on %d pixels: %.1f iterations on average, at most %d; %d pixels (%s) reached "
+                            + "the limit of %d without meeting the tolerance (stop rule: %s); %d input values below 0 "
+                            + "set to 0",
+                    pixels,
+                    iterationsMean(),
+                    iterationsMax,
+                    atCap,
+                    percent(atCap, pixels),
+                    maxIterations,
+                    stopText,
+                    clippedValues));
+            if (clippedReferenceValues > 0) {
+                sb.append(String.format(Locale.ROOT, "; %d reference values below 0 set to 0", clippedReferenceValues));
+            }
+            if (gpuTiles > 0 || cpuTiles > 0) {
+                sb.append(String.format(
+                        Locale.ROOT,
+                        "; GPU solved %d of %d tiles, checked against the CPU on %d pixels, max relative difference %s",
+                        gpuTiles,
+                        gpuTiles + cpuTiles,
+                        checkedPixels,
+                        Double.isNaN(maxRelDiff) ? "n/a" : String.format(Locale.ROOT, "%.2g", maxRelDiff)));
+                if (cpuTiles > 0) {
+                    sb.append(" (CPU instead: ")
+                            .append(notes == null ? "no reason given" : notes)
+                            .append(')');
+                }
+            }
+            return sb.toString();
+        }
+
+        private static String percent(long part, long whole) {
+            return whole > 0 ? String.format(Locale.ROOT, "%.2f %%", 100.0 * part / whole) : "n/a";
         }
     }
 

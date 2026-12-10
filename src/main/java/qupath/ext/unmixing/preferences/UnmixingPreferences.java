@@ -38,6 +38,9 @@ public final class UnmixingPreferences {
     private static StringProperty normalization;
     private static IntegerProperty workers;
     private static BooleanProperty gpuSolver;
+    private static StringProperty solver;
+    private static IntegerProperty rlIterations;
+    private static javafx.beans.property.DoubleProperty rlTolerance;
     private static boolean installed;
     private static boolean paneInstalled;
 
@@ -66,6 +69,10 @@ public final class UnmixingPreferences {
         unresolvedPolicy = PathPrefs.createPersistentPreference(PREFIX + "unresolvedPolicy", "zero");
         workers = PathPrefs.createPersistentPreference(PREFIX + "workers", 0);
         gpuSolver = PathPrefs.createPersistentPreference(PREFIX + "gpuSolver", false);
+        // Same defaults as UnmixingSettings (SOLVER_NNLS, RL_DEFAULT_ITERATIONS, RL_DEFAULT_TOLERANCE).
+        solver = PathPrefs.createPersistentPreference(PREFIX + "solver", "nnls");
+        rlIterations = PathPrefs.createPersistentPreference(PREFIX + "rlIterations", 1000);
+        rlTolerance = PathPrefs.createPersistentPreference(PREFIX + "rlTolerance", 1e-4);
         installed = true;
     }
 
@@ -230,6 +237,36 @@ public final class UnmixingPreferences {
     public static void setNormalization(String v) {
         installPreferences();
         normalization.set(v == null ? "L1" : v);
+    }
+
+    /** @return the dialog's last solver, "nnls" or "rl" */
+    public static String getSolver() {
+        installPreferences();
+        return "rl".equals(solver.get()) ? "rl" : "nnls";
+    }
+
+    public static void setSolver(String v) {
+        installPreferences();
+        solver.set("rl".equals(v) ? "rl" : "nnls");
+    }
+
+    /** @return the dialog's last Richardson-Lucy iteration limit */
+    public static int getRlIterations() {
+        installPreferences();
+        return rlIterations.get();
+    }
+
+    /** @return the dialog's last Richardson-Lucy tolerance */
+    public static double getRlTolerance() {
+        installPreferences();
+        return rlTolerance.get();
+    }
+
+    /** Stores the dialog's Richardson-Lucy stopping rule. */
+    public static void setRlStop(int iterations, double tolerance) {
+        installPreferences();
+        rlIterations.set(iterations);
+        rlTolerance.set(tolerance);
     }
 
     /** @return true when the user turned the optional GPU solver on */

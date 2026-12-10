@@ -1,0 +1,81 @@
+{
+ "note": "Contract between PoolTileUnmixer (Java) and unmix_tile.py. stats is what the script returned for this image, references and inputs (seconds set to 0); test_rl_solver.py reruns the script and compares, PoolTileUnmixerTest checks the inputs Java sends and parses stats. Regenerate both sides together if the contract changes.",
+ "image": [
+  [
+   [
+    40.0,
+    0.0,
+    12.0
+   ],
+   [
+    7.0,
+    -3.0,
+    100.0
+   ]
+  ],
+  [
+   [
+    10.0,
+    0.0,
+    30.0
+   ],
+   [
+    9.0,
+    4.0,
+    50.0
+   ]
+  ],
+  [
+   [
+    20.0,
+    0.0,
+    25.0
+   ],
+   [
+    1.0,
+    6.0,
+    10.0
+   ]
+  ]
+ ],
+ "basis": [
+  [
+   0.6,
+   0.1,
+   0.3
+  ],
+  [
+   0.1,
+   0.5,
+   0.4
+  ]
+ ],
+ "inputs": {
+  "normalization": "L1",
+  "residual": "rms",
+  "nan_policy": "zero",
+  "solver_method": "rl",
+  "rl_iterations": 500,
+  "rl_tolerance": 0.0001
+ },
+ "stats": {
+  "solved_pixels": 5,
+  "zero_pixels": 1,
+  "nan_pixels": 0,
+  "bvls_fallback": 0,
+  "solver": "Richardson-Lucy (Poisson maximum likelihood, the extension's own implementation of Kumar et al. 2025, numpy float64)",
+  "gpu": null,
+  "rl": {
+   "pixels": 5,
+   "iterations_sum": 110,
+   "iterations_max": 39,
+   "at_cap": 0,
+   "clipped_values": 1,
+   "clipped_reference_values": 0,
+   "gpu": null
+  },
+  "seconds": 0.0,
+  "sum_sq_res": 2710.933135694461,
+  "sum_sq_x": 16561.0
+ }
+}
