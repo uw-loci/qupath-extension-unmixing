@@ -115,7 +115,7 @@ public final class RunHistoryWindow {
 
         table.getColumns().add(column("Started (local)", RunHistory.Row::started, 145));
         table.getColumns().add(column("Run", r -> kindText(r.kind()), 145));
-        table.getColumns().add(column("Images", RunHistory.Row::images, 105));
+        table.getColumns().add(column("Images", RunHistory.Row::images, 150));
         table.getColumns().add(column("Reference set", RunHistory.Row::referenceSet, 135));
         table.getColumns().add(column("Components", RunHistory.Row::components, 100));
         table.getColumns().add(column("Normalization", RunHistory.Row::normalization, 110));

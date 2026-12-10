@@ -66,6 +66,7 @@ public final class UnmixProgressWindow {
     private final Label counts = new Label();
     private final Label file = new Label();
     private final VBox summary = new VBox(4);
+    private final javafx.scene.control.ScrollPane summaryScroll = new javafx.scene.control.ScrollPane(summary);
     private final Button console = new Button("Show Python console");
     private final Button cancel = new Button("Cancel run");
     private final Button openRecord = new Button("Open run record");
@@ -85,8 +86,10 @@ public final class UnmixProgressWindow {
         tileBar.setMaxWidth(Double.MAX_VALUE);
         file.setWrapText(true);
         file.setStyle("-fx-opacity: 0.8;");
-        summary.setVisible(false);
-        summary.setManaged(false);
+        summaryScroll.setFitToWidth(true);
+        summaryScroll.setVisible(false);
+        summaryScroll.setManaged(false);
+        VBox.setVgrow(summaryScroll, Priority.ALWAYS);
 
         console.setOnAction(e -> PythonConsoleWindow.getInstance().show());
         cancel.setTooltip(new Tooltip("Stop after the current tile. Finished images are kept."));
@@ -111,7 +114,7 @@ public final class UnmixProgressWindow {
         HBox.setHgrow(spacer, Priority.ALWAYS);
         HBox buttons = new HBox(8, openRecord, openImage, spacer, console, cancel, close);
         VBox root = new VBox(
-                6, header, image, imageBar, tiles, tileBar, time, step, counts, file, summary, credit, buttons);
+                6, header, image, imageBar, tiles, tileBar, time, step, counts, file, summaryScroll, credit, buttons);
         root.setPadding(new Insets(12));
         stage.setScene(new Scene(root, 560, 300));
         stage.setMinWidth(460);
@@ -271,11 +274,20 @@ public final class UnmixProgressWindow {
                     + " Details: Extensions > Spectral Unmixing > Python console.");
             notify = "Unmixing failed: " + error;
         } else {
-            lines.add(outcome.message());
+            // The message is the summary line, then one WARNING block per image with saturated pixels.
+            String[] blocks = outcome.message().split("\n(?=WARNING: )");
+            lines.add(blocks[0]);
             for (UnmixOutcome o : outcome.images()) {
                 lines.add(resultLine(o));
             }
-            notify = outcome.message() + " Record: " + outcome.runFolder();
+            for (int i = 1; i < blocks.length; i++) {
+                lines.add(blocks[i]);
+            }
+            notify = blocks[0]
+                    + (blocks.length > 1
+                            ? " Saturated pixels in " + (blocks.length - 1) + " image(s): see the run window."
+                            : "")
+                    + " Record: " + outcome.runFolder();
         }
         summary.getChildren().clear();
         for (String line : lines) {
@@ -284,8 +296,9 @@ public final class UnmixProgressWindow {
             summary.getChildren().add(row);
         }
         image.setText(outcome != null && "canceled".equals(outcome.status()) ? "Stopped by you." : "Finished.");
-        summary.setVisible(true);
-        summary.setManaged(true);
+        summaryScroll.setVisible(true);
+        summaryScroll.setManaged(true);
+        javafx.application.Platform.runLater(this::fitHeight);
         openRecord.setVisible(true);
         openRecord.setManaged(true);
         List<UnmixOutcome> made = outcome == null
@@ -306,6 +319,26 @@ public final class UnmixProgressWindow {
             qupath.refreshProject();
         }
         Dialogs.showInfoNotification(TITLE, notify);
+    }
+
+    /** Grows the window to show the whole summary, up to 80 % of the screen's height. */
+    private void fitHeight() {
+        var root = stage.getScene().getRoot();
+        root.applyCss();
+        root.layout();
+        double width = summaryScroll.getViewportBounds().getWidth();
+        if (!(width > 0)) {
+            width = stage.getScene().getWidth() - 30;
+        }
+        summaryScroll.setPrefViewportHeight(summary.prefHeight(width));
+        root.applyCss();
+        root.layout();
+        double chrome = stage.getHeight() - stage.getScene().getHeight();
+        double want = root.prefHeight(stage.getScene().getWidth()) + (Double.isNaN(chrome) ? 0 : chrome);
+        double max = javafx.stage.Screen.getPrimary().getVisualBounds().getHeight() * 0.8;
+        if (want > stage.getHeight()) {
+            stage.setHeight(Math.min(want, max));
+        }
     }
 
     private void openEntry(String entryId) {

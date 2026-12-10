@@ -71,6 +71,8 @@ class PreflightTest {
         boolean rgb = false;
         Double sat = 0.0;
         List<String> satChannels = List.of();
+        double[] satPerChannel = null;
+        String sample = null;
         String error = null;
         String unmixedBy = null;
 
@@ -103,8 +105,9 @@ class PreflightTest {
                     sat,
                     satChannels,
                     error,
-                    null,
-                    unmixedBy);
+                    sample,
+                    unmixedBy,
+                    satPerChannel);
         }
     }
 
@@ -551,12 +554,12 @@ class PreflightTest {
     }
 
     @Test
-    void w6NamesAtMostFourChannelsAndCountsTheRest() throws IOException {
+    void w6NamesAtMostSixChannelsAndCountsTheRest() throws IOException {
         Facts hot = image("hot");
         hot.sat = 0.01;
-        hot.satChannels = List.of("ch1", "ch2", "ch3", "ch4", "ch5", "ch6");
+        hot.satChannels = List.of("ch1", "ch2", "ch3", "ch4", "ch5", "ch6", "ch7", "ch8");
         String message = only(check(refs4(), hot), "W6").message();
-        assertTrue(message.contains("(channels ch1, ch2, ch3, ch4 and 2 more)"), message);
+        assertTrue(message.contains("per channel ch1, ch2, ch3, ch4, ch5, ch6 and 2 more."), message);
     }
 
     @Test
@@ -574,11 +577,15 @@ class PreflightTest {
         Facts hot = image("hot");
         hot.sat = 0.0025;
         hot.satChannels = List.of("520 nm", "540 nm");
+        hot.satPerChannel = new double[] {0, 0.002, 0.0005, 0};
+        hot.sample = "level 0 (full resolution), 1000 x 1000 pixels";
         PreflightReport.Row row = only(check(refs4(), hot), "W6");
         assertEquals(
-                "hot: 0.25 % of sampled pixels are at the maximum value (channels 520 nm, 540 nm). Saturated "
-                        + "pixels do not follow the linear model, so their abundances are wrong. Try: acquire again "
-                        + "with lower laser power or gain, or unmix a region without them.",
+                "hot: an estimate from a sample (level 0 (full resolution), 1000 x 1000 pixels): 0.25 % of the"
+                        + " sampled pixels are at the maximum value in at least one channel; per channel 520 nm 0.2 %,"
+                        + " 540 nm 0.05 %. Saturated pixels do not follow the linear model, so their abundances are"
+                        + " wrong; the run counts every pixel it processes and reports the exact numbers. Try: acquire"
+                        + " again with lower laser power or gain, or unmix a region without them.",
                 row.message());
         Facts warm = image("warm");
         warm.sat = 0.0009;

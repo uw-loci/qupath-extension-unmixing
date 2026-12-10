@@ -340,7 +340,8 @@ public final class UnmixPreviewWindow {
                         Double.isNaN(s.relativeResidual())
                                 ? "-"
                                 : GeneralTools.formatNumber(s.relativeResidual() * 100, 2))
-                + (r.remixText().isEmpty() ? "" : "\n" + r.remixText()));
+                + (r.remixText().isEmpty() ? "" : "\n" + r.remixText())
+                + (r.saturationText().isEmpty() ? "" : "\n" + r.saturationText()));
         summary.setTooltip(
                 r.remix() == null
                         ? null

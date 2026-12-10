@@ -84,6 +84,21 @@ class SaturationSampleTest {
         assertEquals(List.of("ch3"), f.saturatedChannels());
     }
 
+    @Test
+    void theDataCheckGivesAPerChannelEstimateAndSaysItIsOne() {
+        CountingServer server = new CountingServer(true, true);
+        ImageFacts f = ImageFacts.read("spots", "1", server, true);
+
+        PreflightReport r = Preflight.checkUnreadableReferences(
+                List.of(f), "refs", "not needed here", Preflight.Options.defaults());
+
+        String w6 = r.rows("W6").get(0).message();
+        // Exactly 1 in 64 sampled pixels of ch3 (1.5625 %), none in the others.
+        assertTrue(w6.contains("an estimate from a sample (level 0 (full resolution), "), w6);
+        assertTrue(w6.contains("per channel ch3 1.6 %."), w6);
+        assertTrue(w6.contains("the run counts every pixel it processes and reports the exact numbers"), w6);
+    }
+
     /** uint16, 32 channels, 4096^2, tiles 512; channel 3 at the maximum for x < 10 % of the width. */
     static final class CountingServer extends AbstractTileableImageServer {
         final AtomicLong pixelsRead = new AtomicLong();

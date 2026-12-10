@@ -386,12 +386,15 @@ public final class Preflight {
                         n,
                         Severity.WARNING,
                         "W6",
-                        "%s: %s %% of sampled pixels are at the maximum value (channels %s). Saturated pixels do "
-                                + "not follow the linear model, so their abundances are wrong. Try: acquire again with "
-                                + "lower laser power or gain, or unmix a region without them.",
+                        "%s: an estimate from a sample%s: %s %% of the sampled pixels are at the maximum value in"
+                                + " at least one channel; per channel %s. Saturated pixels do not follow the linear"
+                                + " model, so their abundances are wrong; the run counts every pixel it processes and"
+                                + " reports the exact numbers. Try: acquire again with lower laser power or gain, or"
+                                + " unmix a region without them.",
                         n,
-                        num(f.saturatedFraction() * 100, 2),
-                        firstNames(f.saturatedChannels(), 4)));
+                        f.saturationSample() == null ? "" : " (" + f.saturationSample() + ")",
+                        percentText(f.saturatedFraction() * 100),
+                        perChannelSaturation(f, 6)));
             }
             boolean floating = "FLOAT32".equals(f.pixelType()) || "FLOAT64".equals(f.pixelType());
             if (floating && f.wavelengthsNm() == null) {
@@ -600,6 +603,40 @@ public final class Preflight {
         }
         String t = s.strip();
         return t.endsWith(".") ? t.substring(0, t.length() - 1) : t;
+    }
+
+    /** @return "Texas Red 0.029 %, CY5 0.01 %" for the channels with sampled saturated pixels */
+    static String perChannelSaturation(ImageFacts f, int max) {
+        double[] fr = f.saturatedChannelFractions();
+        if (fr == null) {
+            return firstNames(f.saturatedChannels(), max);
+        }
+        List<String> parts = new ArrayList<>();
+        for (int c = 0; c < fr.length; c++) {
+            if (fr[c] > 0) {
+                String name = c < f.channelNames().size() ? f.channelNames().get(c) : "channel " + (c + 1);
+                parts.add(name + " " + percentText(fr[c] * 100) + " %");
+            }
+        }
+        if (parts.size() > max) {
+            int more = parts.size() - max;
+            return String.join(", ", parts.subList(0, max)) + " and " + more + " more";
+        }
+        return String.join(", ", parts);
+    }
+
+    /** @return a percentage with two significant digits below 10, never in E notation */
+    public static String percentText(double p) {
+        if (p == 0) {
+            return "0";
+        }
+        if (p >= 10) {
+            return String.format(Locale.ROOT, "%.1f", p);
+        }
+        return new BigDecimal(p)
+                .round(new java.math.MathContext(2))
+                .stripTrailingZeros()
+                .toPlainString();
     }
 
     /** Up to {@code max} names, then "and N more". */

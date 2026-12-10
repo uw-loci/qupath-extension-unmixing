@@ -127,6 +127,42 @@ class RunHistoryTest {
     }
 
     @Test
+    void imagesWithSaturatedPixelsAreCountedInTheImagesColumnAndTheDetails() throws IOException {
+        RunRecord.ImageResult hot = image("hot.tif", "11", RunRecord.STATUS_COMPLETE, "hot (unmixed)");
+        hot.saturation = new RunRecord.Saturation();
+        hot.saturation.warning = "WARNING: hot.tif has saturated pixels (value 255, the largest UINT8 value)";
+        RunRecord.ImageResult cool = image("cool.tif", "12", RunRecord.STATUS_COMPLETE, "cool (unmixed)");
+        cool.saturation = new RunRecord.Saturation();
+        cool.saturation.value = "255, the largest UINT8 value";
+        cool.saturation.processedPixels = 1000;
+        writeRun("20261210-120000-aaaaaa", RunRecord.STATUS_COMPLETE, "L1", hot, cool);
+
+        RunHistory.Row row = byId().get("20261210-120000-aaaaaa");
+
+        assertEquals("2 ok, 1 saturated", row.images());
+        assertTrue(row.details().contains(hot.saturation.warning), row.details());
+        assertTrue(
+                row.details()
+                        .contains("Saturation: no saturated pixels (value 255, the largest UINT8 value) in any channel"
+                                + " of the 1,000 pixels processed."),
+                row.details());
+    }
+
+    @Test
+    void aPreviewWithSaturatedPixelsSaysSoInTheImagesColumn() throws IOException {
+        RunRecord r = RunRecord.start("20261210-130000-bbbbbb", RunRecord.KIND_PREVIEW, RunRecord.TRIGGER_DIALOG);
+        r.build = new RunRecord.Build();
+        r.build.imageName = "hot.tif";
+        r.build.saturation = new RunRecord.Saturation();
+        r.build.saturation.warning = "WARNING: This region has saturated pixels";
+        r.finish(RunRecord.STATUS_COMPLETE);
+        r.write(paths);
+        logOnly("20261210-130000-bbbbbb", RunRecord.STATUS_COMPLETE);
+
+        assertEquals("1 read, saturated", byId().get("20261210-130000-bbbbbb").images());
+    }
+
+    @Test
     void columnsComeFromTheRecord() throws IOException {
         RunHistory.Row p = byId().get(PARTIAL);
         assertEquals("2 ok, 1 skipped", p.images());

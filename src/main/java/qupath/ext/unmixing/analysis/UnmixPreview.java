@@ -46,6 +46,7 @@ public final class UnmixPreview {
      * @param regionText how the box was chosen, for the header
      * @param remix the shuffled re-mix score on the box's pixels, or null
      * @param remixNote why there is no re-mix score, or null
+     * @param saturation saturated pixels in the box (raw values), or null
      */
     public record Result(
             String imageName,
@@ -57,7 +58,8 @@ public final class UnmixPreview {
             String normalization,
             String regionText,
             RemixScore remix,
-            String remixNote) {
+            String remixNote,
+            SaturationCount.Report saturation) {
 
         /** A result without a re-mix score yet. */
         public Result(
@@ -69,13 +71,44 @@ public final class UnmixPreview {
                 String referencesName,
                 String normalization,
                 String regionText) {
-            this(imageName, box, names, bands, stats, referencesName, normalization, regionText, null, null);
+            this(imageName, box, names, bands, stats, referencesName, normalization, regionText, null, null, null);
         }
 
         /** @return this result with a re-mix score, or with the reason there is none */
         public Result withRemix(RemixScore score, String note) {
             return new Result(
-                    imageName, box, names, bands, stats, referencesName, normalization, regionText, score, note);
+                    imageName,
+                    box,
+                    names,
+                    bands,
+                    stats,
+                    referencesName,
+                    normalization,
+                    regionText,
+                    score,
+                    note,
+                    saturation);
+        }
+
+        /** @return this result with its saturated-pixel counts */
+        public Result withSaturation(SaturationCount.Report report) {
+            return new Result(
+                    imageName,
+                    box,
+                    names,
+                    bands,
+                    stats,
+                    referencesName,
+                    normalization,
+                    regionText,
+                    remix,
+                    remixNote,
+                    report);
+        }
+
+        /** @return the saturation line for the window: the warning, "none found", or "" when not counted */
+        public String saturationText() {
+            return saturation == null ? "" : saturation.text("This region");
         }
 
         /** @return the re-mix line for the window, or the reason there is none */
@@ -280,13 +313,14 @@ public final class UnmixPreview {
         }
         names.add("Residual");
         return new Result(
-                imageName,
-                box,
-                List.copyOf(names),
-                bands,
-                server.stats(),
-                refs.name(),
-                settings.normalization(),
-                regionText);
+                        imageName,
+                        box,
+                        List.copyOf(names),
+                        bands,
+                        server.stats(),
+                        refs.name(),
+                        settings.normalization(),
+                        regionText)
+                .withSaturation(server.saturationReport());
     }
 }

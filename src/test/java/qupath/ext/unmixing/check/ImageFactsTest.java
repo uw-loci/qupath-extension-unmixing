@@ -93,6 +93,7 @@ class ImageFactsTest {
                 null,
                 null,
                 null,
+                null,
                 null);
         assertEquals(12, f.planes("all"));
         assertEquals(1, f.planes("current"));
