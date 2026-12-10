@@ -60,6 +60,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import qupath.ext.unmixing.LumicCredits;
 import qupath.ext.unmixing.UnmixingExtension;
+import qupath.ext.unmixing.analysis.LinearChannels;
+import qupath.ext.unmixing.analysis.LinearEntry;
 import qupath.ext.unmixing.analysis.UnmixImageJob;
 import qupath.ext.unmixing.analysis.UnmixedEntry;
 import qupath.ext.unmixing.check.PreflightReport;
@@ -108,6 +110,8 @@ public final class UnmixImagesDialog {
     private final ComboBox<String> classCombo = new ComboBox<>();
     private final Button scriptButton = new Button("Create script...");
     private final Button previewButton = new Button("Preview...");
+    private final Button linearButton = new Button("Linear channels...");
+    private final Tooltip linearTip = new Tooltip();
     private final Tooltip previewTip = new Tooltip();
     private final Tooltip scriptTip = new Tooltip();
     private final RadioButton planesCurrent = new RadioButton("Current plane");
@@ -389,10 +393,14 @@ public final class UnmixImagesDialog {
         HBox.setHgrow(spacer, Priority.ALWAYS);
         scriptButton.setOnAction(e -> createScript());
         previewButton.setOnAction(e -> preview());
+        linearButton.setOnAction(e -> linearChannels());
+        linearTip.setWrapText(true);
+        linearTip.setMaxWidth(420);
         HBox buttons = new HBox(
                 8,
                 withTooltipWhenOff(previewButton, previewTip),
                 withTooltipWhenOff(scriptButton, scriptTip),
+                withTooltipWhenOff(linearButton, linearTip),
                 spacer,
                 cancel,
                 runButton);
@@ -890,6 +898,14 @@ public final class UnmixImagesDialog {
                 noPreview == null
                         ? "Unmix a small region now and show the result without saving it."
                         : "Preview is off: " + noPreview);
+        String noLinear = whyNoLinear();
+        linearButton.setDisable(noLinear != null || linearBusy);
+        linearTip.setText(
+                noLinear == null
+                        ? "Add an entry whose channels QuPath computes from this image with fixed weights (the "
+                                + "pseudo-inverse of the references). No file is written. Linear and unconstrained: "
+                                + "values can be negative, and they are not Run's result."
+                        : "Linear channels are off: " + noLinear);
         String noScript = whyNoScript();
         scriptButton.setDisable(noScript != null);
         scriptTip.setText(
@@ -1088,6 +1104,136 @@ public final class UnmixImagesDialog {
             return "select one area annotation, or none to preview the visible part of the viewer.";
         }
         return null;
+    }
+
+    /** True while linear channels are being made. */
+    private boolean linearBusy;
+
+    private String whyNoLinear() {
+        return linearBlocker(
+                project() != null,
+                isProjectMode(),
+                imageData != null,
+                imageData != null && entry(imageData) != null,
+                refs != null,
+                refsError,
+                refs == null ? 0 : refs.nComponents(),
+                refs == null ? 0 : refs.nChannels(),
+                imageData == null ? 0 : imageData.getServer().nChannels());
+    }
+
+    /** Why Linear channels is off, or null when it can run. */
+    static String linearBlocker(
+            boolean hasProject,
+            boolean projectMode,
+            boolean hasImage,
+            boolean inProject,
+            boolean refsRead,
+            String refsError,
+            int components,
+            int refsChannels,
+            int imageChannels) {
+        if (!hasProject) {
+            return "open a project first.";
+        }
+        if (projectMode) {
+            return "linear channels are made for the current image; choose Current image.";
+        }
+        if (!hasImage) {
+            return "open an image first.";
+        }
+        if (!inProject) {
+            return "the open image is not in the project.";
+        }
+        if (!refsRead) {
+            return refsError != null ? "the reference set cannot be read." : "choose a reference set.";
+        }
+        if (refsChannels != imageChannels) {
+            return "the reference set does not have this image's channels.";
+        }
+        if (components > imageChannels) {
+            return LinearChannels.refusal(components, imageChannels);
+        }
+        return null;
+    }
+
+    /** Asks, then adds the linear-channels entry in the background and reports what was made. */
+    private void linearChannels() {
+        if (whyNoLinear() != null || linearBusy) {
+            return;
+        }
+        ButtonType compareType = new ButtonType("Add and compare", ButtonBar.ButtonData.OK_DONE);
+        ButtonType onlyType = new ButtonType("Add without comparing", ButtonBar.ButtonData.OTHER);
+        Alert alert = new Alert(
+                Alert.AlertType.CONFIRMATION,
+                LinearChannels.ABOUT + "\n\nThe set has " + refs.nComponents() + " components and the image "
+                        + imageData.getServer().nChannels() + " channels. \"Add and compare\" also unmixes a "
+                        + "sample of pixels with the default solver and reports, per component, how many linear "
+                        + "values are negative and how closely they follow the solver's result (Pearson r).",
+                compareType,
+                onlyType,
+                ButtonType.CANCEL);
+        alert.initOwner(stage);
+        alert.initModality(Modality.WINDOW_MODAL);
+        alert.setTitle(TITLE + " - Linear channels");
+        alert.setHeaderText("Add linear, unconstrained channels (no file)?");
+        alert.getDialogPane().setPrefWidth(560);
+        ButtonType choice = alert.showAndWait().orElse(ButtonType.CANCEL);
+        if (choice != compareType && choice != onlyType) {
+            return;
+        }
+        boolean compare = choice == compareType;
+        if (compare && !ApposeUnmixingService.isEnvironmentBuilt() && !confirmSetup()) {
+            compare = false;
+        }
+        Project<BufferedImage> project = project();
+        ImageData<BufferedImage> data = imageData;
+        String references = refsCombo.getValue();
+        Map<String, Object> options = new LinkedHashMap<>();
+        options.put("normalization", normKey());
+        var viewer = qupath.getViewer();
+        options.put("z", viewer == null ? 0 : Math.max(0, viewer.getZPosition()));
+        options.put("t", viewer == null ? 0 : Math.max(0, viewer.getTPosition()));
+        options.put("copyAnnotations", copyBox.isSelected());
+        options.put("trigger", RunRecord.TRIGGER_DIALOG);
+        options.put(LinearEntry.OPTION_COMPARE, compare);
+        linearBusy = true;
+        linearButton.setText("Adding...");
+        stage.getScene().setCursor(javafx.scene.Cursor.WAIT);
+        validate();
+        Thread worker = new Thread(
+                () -> {
+                    try {
+                        LinearEntry.Created made =
+                                UnmixingScripts.linearChannels(project, data, references, options, null);
+                        Platform.runLater(() -> {
+                            linearDone();
+                            qupath.refreshProject();
+                            Dialogs.builder()
+                                    .owner(stage)
+                                    .title(TITLE + " - Linear channels added")
+                                    .contentText(made.summary())
+                                    .alertType(Alert.AlertType.INFORMATION)
+                                    .resizable()
+                                    .show();
+                        });
+                    } catch (IOException | RuntimeException e) {
+                        Platform.runLater(() -> {
+                            linearDone();
+                            showError(e);
+                        });
+                    }
+                },
+                "unmixing-linear-channels");
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+    private void linearDone() {
+        linearBusy = false;
+        linearButton.setText("Linear channels...");
+        stage.getScene().setCursor(null);
+        validate();
     }
 
     private void preview() {

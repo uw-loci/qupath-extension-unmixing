@@ -48,6 +48,8 @@ public final class RunRecord {
     public static final String KIND_REFERENCES_SAVED = "references_saved";
     public static final String KIND_FPBASE_DOWNLOAD = "fpbase_download";
     public static final String KIND_PREVIEW = "preview";
+    /** Linear virtual channels added as a project entry (no file). */
+    public static final String KIND_LINEAR_CHANNELS = "linear_channels";
 
     /** Run and image statuses. */
     public static final String STATUS_RUNNING = "running";
@@ -385,6 +387,8 @@ public final class RunRecord {
         public String result;
         /** Preview: the shuffled re-mix score on the preview's pixels, or null. */
         public RemixScore remixScore;
+        /** Linear channels: the entry, weights and comparison with the default solver, or null. */
+        public Map<String, Object> linear;
     }
 
     /** One component a build made. */
@@ -706,6 +710,11 @@ public final class RunRecord {
             }
             if (build.remixScore != null) {
                 line(sb, "%s", build.remixScore.toText());
+            }
+            if (build.linear != null) {
+                line(
+                        sb,
+                        "Linear channels: weights, constant and the comparison per component in run.json (build.linear)");
             }
         }
         if (outputs != null && outputs.referencesFile != null && !KIND_UNMIX.equals(kind)) {

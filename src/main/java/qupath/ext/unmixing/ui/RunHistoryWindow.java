@@ -210,6 +210,7 @@ public final class RunHistoryWindow {
             case RunRecord.KIND_REFERENCES_SAVED -> "Save reference set";
             case RunRecord.KIND_FPBASE_DOWNLOAD -> "FPbase download";
             case RunRecord.KIND_PREVIEW -> "Preview";
+            case RunRecord.KIND_LINEAR_CHANNELS -> "Linear channels";
             default -> kind == null ? "" : kind;
         };
     }

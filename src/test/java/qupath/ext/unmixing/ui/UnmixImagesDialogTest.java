@@ -11,6 +11,7 @@ package qupath.ext.unmixing.ui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
@@ -27,6 +28,21 @@ class UnmixImagesDialogTest {
         assertEquals(
                 "the reference set does not have this image's channels.",
                 UnmixImagesDialog.previewBlocker(true, false, true, true, null, 4, 3, 0));
+    }
+
+    @Test
+    void linearChannelsAreOffForMoreComponentsThanChannelsWithTheReason() {
+        assertNull(UnmixImagesDialog.linearBlocker(true, false, true, true, true, null, 5, 5, 5));
+        String why = UnmixImagesDialog.linearBlocker(true, false, true, true, true, null, 8, 5, 5);
+        assertTrue(why.contains("8 components") && why.contains("Run"), why);
+        assertEquals(
+                "open a project first.",
+                UnmixImagesDialog.linearBlocker(false, false, true, true, true, null, 3, 32, 32));
+        assertEquals(
+                "the open image is not in the project.",
+                UnmixImagesDialog.linearBlocker(true, false, true, false, true, null, 3, 32, 32));
+        assertTrue(UnmixImagesDialog.linearBlocker(true, true, true, true, true, null, 3, 32, 32)
+                .contains("current image"));
     }
 
     @Test
