@@ -1671,13 +1671,14 @@ as fast as least squares with few channels and much slower with many; on an NVID
 | Whole-slide scan | 4, 5 | 0.25 s | 1.9 s | 0.08 s |
 | 32-channel image | 8, 32 | 2.3 s | 23 s | 1.6 s |
 
-Whole runs, 4 Python processes, including reading and writing (measured on one shared Linux
-computer while other heavy work ran, load 11-22 on 16 threads; treat them as rough):
+Whole runs, 4 Python processes, including reading and writing, measured on one Linux computer
+(Intel i9-11900KF, 8 cores; NVIDIA RTX 5060 Ti) that other work was using at the same time, so
+treat them as rough (the whole-slide pair ran while the computer was busier):
 
 | Image | Components, channels | Least squares, processor | Poisson, processor | Least squares, card | Poisson, card |
 |---|---|---|---|---|---|
-| 5-channel scan field, 5604 x 4200 pixels | 8, 5 | 204 s | 228 s | not run | 113 s |
-| 32-channel image, 5604 x 4200 pixels | 8, 32 | 169 s | 1015 s | 98 s | 158 s |
+| 5-channel scan field, 5604 x 4200 pixels | 8, 5 | 73 s | 89 s | not run | not run |
+| 32-channel image, 5604 x 4200 pixels | 8, 32 | 119 s | 826 s | 99 s | 161 s |
 | Whole-slide scan, 24,960 x 34,560 pixels | 4, 5 | 841 s | 2242 s | 522 s | 484 s |
 
 On the card the Poisson solver gave the same image as the processor (32-channel image: all 212
