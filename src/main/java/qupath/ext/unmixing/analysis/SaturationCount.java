@@ -88,6 +88,15 @@ public final class SaturationCount {
                 channels, (float) m, String.format(Locale.ROOT, "%d, the largest %s value", (long) m, type), null);
     }
 
+    /**
+     * @param channels channel count
+     * @param why why nothing could be counted
+     * @return a counter that counts nothing and reports {@code why}
+     */
+    public static SaturationCount notMeasured(int channels, String why) {
+        return new SaturationCount(channels, Float.NaN, null, why);
+    }
+
     /** @return a counter for {@code server}'s pixel type and channels */
     public static SaturationCount forServer(ImageServer<BufferedImage> server) {
         return forType(server.getPixelType(), server.nChannels());
@@ -231,6 +240,27 @@ public final class SaturationCount {
         return n;
     }
 
+    /**
+     * Counts a pixel sample, stored under the key {@code sample}.
+     *
+     * @param pixels {@code [n][channels]} raw values
+     */
+    public void countSample(double[][] pixels) {
+        long[] per = new long[channels];
+        boolean[] any = new boolean[pixels.length];
+        if (measurable()) {
+            for (int p = 0; p < pixels.length; p++) {
+                for (int c = 0; c < Math.min(channels, pixels[p].length); c++) {
+                    if (pixels[p][c] >= max) {
+                        per[c]++;
+                        any[p] = true;
+                    }
+                }
+            }
+        }
+        put("sample", pixels.length, per, any);
+    }
+
     /** @return seconds spent counting so far, summed over threads */
     public double seconds() {
         return nanos.get() / 1e9;
@@ -255,7 +285,29 @@ public final class SaturationCount {
         Double area = cal != null && cal.hasPixelSizeMicrons()
                 ? cal.getPixelWidthMicrons() * cal.getPixelHeightMicrons()
                 : null;
-        return new Report(value, notMeasured, sum[0], sum[1], List.copyOf(names), per, area, planes, seconds());
+        return new Report(value, notMeasured, sum[0], sum[1], List.copyOf(names), per, area, planes, seconds(), null);
+    }
+
+    /**
+     * The totals as an estimate from a pixel sample ({@link #countSample}): percentages only, no
+     * areas.
+     *
+     * @param names channel names, in order
+     * @param sample what the sample is, for the text
+     */
+    public Report reportSample(List<String> names, String sample) {
+        Report r = report(names, null, 1);
+        return new Report(
+                r.value(),
+                r.notMeasured(),
+                r.processedPixels(),
+                r.anyPixels(),
+                r.names(),
+                r.saturated(),
+                null,
+                1,
+                r.seconds(),
+                sample == null ? "no sample" : sample);
     }
 
     /**
@@ -270,6 +322,8 @@ public final class SaturationCount {
      * @param pixelAreaUm2 one pixel's area in um^2, or null when the image has no pixel size
      * @param planes planes covered
      * @param seconds time spent counting, summed over threads
+     * @param sample what the pixel sample was when this is an estimate from one, or null for an exact
+     *     count over everything processed
      */
     public record Report(
             String value,
@@ -280,7 +334,8 @@ public final class SaturationCount {
             long[] saturated,
             Double pixelAreaUm2,
             int planes,
-            double seconds) {
+            double seconds,
+            String sample) {
 
         /** @return true when any channel has a saturated pixel */
         public boolean anySaturated() {
@@ -327,6 +382,9 @@ public final class SaturationCount {
             if (notMeasured != null || !anySaturated()) {
                 return null;
             }
+            if (sample != null) {
+                return sampleWarning(image);
+            }
             StringBuilder sb = new StringBuilder();
             int n = 0;
             for (int c = 0; c < saturated.length; c++) {
@@ -353,6 +411,33 @@ public final class SaturationCount {
                     + WHY;
         }
 
+        private String sampleWarning(String image) {
+            StringBuilder sb = new StringBuilder();
+            int n = 0;
+            for (int c = 0; c < saturated.length; c++) {
+                if (saturated[c] > 0) {
+                    sb.append("\n  ").append(channelText(c));
+                    n++;
+                }
+            }
+            return String.format(
+                            Locale.ROOT,
+                            "WARNING: %s: an estimate from a sample (%s): saturated pixels (value %s) in %d of %d"
+                                    + " channels, as percent of the %,d sampled pixels:",
+                            image,
+                            sample,
+                            value,
+                            n,
+                            saturated.length,
+                            processedPixels)
+                    + sb
+                    + "\n  "
+                    + anyText()
+                    + "\n  "
+                    + WHY
+                    + " A sample gives no areas; Run counts every pixel it unmixes.";
+        }
+
         /** @return for the log: the warning, "none found" or why it was not measured */
         public String text(String image) {
             String w = warning(image);
@@ -361,6 +446,17 @@ public final class SaturationCount {
             }
             if (notMeasured != null) {
                 return image + ": saturation could not be measured: " + notMeasured + ".";
+            }
+            if (sample != null) {
+                return String.format(
+                        Locale.ROOT,
+                        "%s: an estimate from a sample (%s): none in the sample (no channel at value %s in the %,d"
+                                + " sampled pixels). Pixels outside the sample can still be saturated; Run counts every"
+                                + " pixel it unmixes.",
+                        image,
+                        sample,
+                        value,
+                        processedPixels);
             }
             return String.format(
                     Locale.ROOT,
@@ -401,6 +497,7 @@ public final class SaturationCount {
             s.anyChannelPixels = anyPixels;
             s.anyChannelPercent = percent(anyPixels);
             s.note = CEILING_NOTE;
+            s.sample = sample;
             s.channels = new ArrayList<>();
             for (int c = 0; c < saturated.length; c++) {
                 RunRecord.SaturatedChannel ch = new RunRecord.SaturatedChannel();

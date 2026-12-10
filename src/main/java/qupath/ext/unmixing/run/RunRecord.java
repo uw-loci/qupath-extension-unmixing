@@ -313,6 +313,8 @@ public final class RunRecord {
         public String warning;
         /** What the count cannot see (a camera maximum below the file's). */
         public String note;
+        /** The pixel sample, when the counts are an estimate from one (linear channels); null when exact. */
+        public String sample;
 
         /** @return the warning, "none" or why it was not measured, for run.txt */
         public String toText() {
@@ -321,6 +323,13 @@ public final class RunRecord {
             }
             if (notMeasured != null) {
                 return "Saturation: could not be measured: " + notMeasured + ".";
+            }
+            if (sample != null) {
+                return String.format(
+                        Locale.ROOT,
+                        "Saturation (an estimate from a sample, %s): none in the sample of %,d pixels.",
+                        sample,
+                        processedPixels);
             }
             return String.format(
                     Locale.ROOT,

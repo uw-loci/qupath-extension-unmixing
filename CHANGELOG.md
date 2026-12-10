@@ -55,7 +55,8 @@ Extensions > Spectral Unmixing > Unmix images...
   maximum in each input channel over everything it processes, and warns at the end with the pixel
   count, the area in um² (when the image has a pixel size) and the percentage per channel, in the
   progress window, `run.txt`, the run log, Run history and `run.json`. Floating-point images are
-  reported as not measurable.
+  reported as not measurable. Linear channels, which compute nothing ahead, give an estimate from
+  their pixel sample instead, labeled as one ("none in the sample" when it finds none).
 - More components than channels are allowed, with a warning (W8) that lists how far each
   reference is from the nearest nonnegative mix of the others; a component close to such a mix
   gets its own warning (W9) naming the mix, with any number of components. Runs and Preview report

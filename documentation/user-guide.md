@@ -536,7 +536,8 @@ values in them are wrong for every component with light in those channels. An im
 pixel size gets pixel counts and percentages only, never a guessed area. Floating-point images
 have no fixed maximum, so the run says saturation could not be measured. The same text is in
 `run.txt`, the run log and Run history, and the numbers are in `run.json` (`saturation`).
-**Linear channels...** (task 4b) computes no pixels ahead, so it reports no count.
+**Linear channels...** (task 4b) computes no pixels ahead, so it gives an estimate from its pixel
+sample instead (see task 4b).
 
 For example, a 2048 x 2048 region of the LuCa 5-channel scan (0.498 um pixels) unmixed with four
 references gave:
@@ -696,6 +697,15 @@ shown when the entry is added. Two examples:
 | COS-7 lambda stack, 32 channels, `controls` (DAPI, Oregon Green 488, TMR) | 0.0 %, 0.0 %, 1.3 % | 1.0000, 0.9999, 0.9999 |
 | LuCa slide scan, 5 filter channels, `scan4` (DAPI, CK, CD68, autofluorescence) | 26.2 %, 14.9 %, 31.0 %, 13.5 % (60.7 % of pixels have at least one) | 0.8134, 0.9996, 0.8970, 0.9408 |
 
+**Saturated pixels.** The same pixel sample is counted for [saturated pixels](#saturation-report)
+per channel, with **Add only** too (reading pixels does not start Python). Linear channels compute
+nothing ahead, so this is an estimate from the sample, labeled as one: per channel the sampled
+pixels at the maximum value and their percentage of the sample, no areas. A sample without them
+says "none in the sample", not that the image has none; **Run** counts every pixel it unmixes. The
+estimate is in the message shown when the entry is added, the entry's metadata (**Unmixing linear
+saturation (sample)**), the run record (`build.saturation`, with the sample in `sample`) and Run
+history (**Images** "1 read, saturated").
+
 On the lambda stack, the linear channels are as good as the solver's result for looking at the
 image. On the 5-channel scan with 4 components they are not: use them to look around, and use
 **Run** for anything you measure.
@@ -816,7 +826,7 @@ did: **Unmix**, **Preview**, or a reference step such as **Measure annotations**
 references**, **Find candidates**, **MCR-ALS**, **Save reference set**, **FPbase download**),
 **Images** (per-status counts for an unmixing run, plus "1 saturated" for images with
 [saturated pixels](#saturation-report); "1 read" for a reference step or Preview that read one
-image, "1 read, saturated" for a Preview with saturated pixels), **Reference set**, **Components**, **Normalization**, **LUMIC** and **Outcome**.
+image, "1 read, saturated" for a Preview or Linear channels run with saturated pixels), **Reference set**, **Components**, **Normalization**, **LUMIC** and **Outcome**.
 **Filter** keeps runs with that text in any column; **Show runs for this image only** keeps runs
 that read or wrote the open image, reference steps and Previews included. Selecting
 a run shows its `run.txt`. The buttons:
