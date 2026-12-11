@@ -220,7 +220,7 @@ public final class UnmixPreviewWindow {
             }
         });
         Button close = new Button("Close");
-        close.setTooltip(new Tooltip("Close the preview. Nothing was saved."));
+        close.setTooltip(new Tooltip("Close the preview. No image was saved."));
         close.setCancelButton(true);
         close.setOnAction(e -> stage.hide());
         Region spacer = new Region();

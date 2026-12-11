@@ -95,7 +95,7 @@ public final class UnmixProgressWindow {
         console.setOnAction(e -> PythonConsoleWindow.getInstance().show());
         cancel.setTooltip(new Tooltip("Stop after the current tile. Finished images are kept."));
         cancel.setOnAction(e -> confirmCancel());
-        openRecord.setTooltip(new Tooltip("Open the folder with this run's record and rerun script."));
+        openRecord.setTooltip(new Tooltip("Open this run's record (run.txt)."));
         openRecord.setOnAction(e -> openRecord());
         openRecord.setVisible(false);
         openRecord.setManaged(false);
