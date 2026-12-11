@@ -2,7 +2,7 @@
 
 ## 0.1.0 (unreleased)
 
-First release. All unmixing, reference refinement and candidate search is done by LUMIC 0.1.0
+First release. The unmixing method, reference refinement and candidate search are LUMIC 0.1.0's
 (Centre for Cellular Imaging, University of Gothenburg; https://doi.org/10.5281/zenodo.24505172).
 For research use only; not validated for clinical or diagnostic use. Every action needs an open
 project.
@@ -26,11 +26,15 @@ Extensions > Spectral Unmixing > Reference spectra...
   wavelengths, or LUMIC's idealized ZEISS LSM 980 32-channel profile. A curve cut off inside the
   detector's range is warned about when it is added.
 - Find in image: candidate spectra from a pixel sample (search dimensions 2-8, at most 200,000
-  pixels), refined with MCR-ALS. Cancel restarts only that search's Python process.
+  pixels), refined with MCR-ALS. Cancel restarts only that search's Python process. The pixel
+  sample and LUMIC's candidate search both use a fixed seed, so the same image, region and
+  settings give the same candidates.
 - A chart (as stored or normalized, against wavelength or channel number), a match line against
   the open image, and checks before saving. Every set is written and read back by LUMIC itself.
   "Without image names" (script option `withoutNames`) saves a set for sharing without the image
-  name, file locations or annotation names.
+  name, file locations or annotation names. Component and set names are kept as shown, so names
+  built from an image name (grouping `image`, or the default `candidates <image>` set name) keep
+  it.
 - One set can collect components from several images (for example single-stain control slides):
   the Components table keeps its rows when you open another image, and **All with class** switches
   to a class of the new image. Scripts do the same with `referencesFromImages` (grouping `image`:
@@ -40,14 +44,14 @@ Extensions > Spectral Unmixing > Reference spectra...
 
 Extensions > Spectral Unmixing > Unmix images...
 
-- The open image or ticked project images, under one run. Output: a new project image with one
+- The open image or checked project images, under one run. Output: a new project image with one
   32-bit abundance channel per component plus a `Residual` channel (on by default; root mean
   square over channels, in intensity units, shown in gray), written tile by tile as a pyramidal OME-TIFF, with the source's
   annotations copied; or mean abundances as annotation measurements.
 - L1 normalization by default (None and L2 available); region: whole image, selected
   annotations, or annotations of a class; current plane or every plane; several Python processes
   side by side.
-- A live data check (Refused / Warning / Note, rules E1-E7, W1-W9, W11, I1-I4, I10): refused images are
+- A live data check (Refused / Warning / Note, rules E1-E7, W1-W9, W11, I1-I4, I10, I20): refused images are
   skipped with the reason, warnings need an acknowledgment, already-unmixed images (inForm
   component files, this extension's outputs) are refused, and saturation is checked on up to
   about 4 million full-resolution pixels (an estimate per channel).
@@ -69,8 +73,8 @@ Extensions > Spectral Unmixing > Unmix images...
   fluorophore curves are exposure-free and follow the image's per-channel exposures;
   when one side is unknown while the channels used different exposures, W11 warns. Equal or
   unknown exposures change nothing. Script option `exposures` (`file`, `ignore`, or ms per channel).
-- Unmix images dialog: **Subtract offset** (none, median of background annotations of a class,
-  or typed per channel) and an **Exposures** line for the image and the set, with **Enter image
+- Unmix images dialog: **Subtract offset** (**None**, **Median of background annotations of
+  class**, or **Typed per channel**, in the image's own pixel values) and an **Exposures** line for the image and the set, with **Enter image
   exposures...** for files that record none.
 - Offset: script options `offset` (per channel) or `offsetClass` (the median of each channel over
   each image's background annotations of that class), subtracted before the fit; the same options
@@ -85,11 +89,15 @@ Extensions > Spectral Unmixing > Unmix images...
   to at least the region's typical signal, so a good fit looks dark. No image is saved; the preview is logged.
 - The reference-set line says what the output will hold ("The new image gets 3 channels: the 2
   components, then Residual"), and the progress window's `[OK]` line names the new image's
-  channels, so the output is easy to tell from the source image. A component named like a source channel
+  channels, so the output can be told from the source image at a glance. A component named like a source channel
   takes that channel's display color.
 - Progress window with Cancel (stops the run and removes partial files); closing it does not stop
   the run, and Show run progress brings it back; Open unmixed image after a single-image run.
-- Create script: one script that checks and unmixes the same images with the same settings, and
+- More than six components: the default solver runs the per-pixel steps of LUMIC's `nnls`
+  solver itself (SciPy `nnls`, LUMIC's batches and retry) without scikit-learn, about four times
+  faster, with results identical to LUMIC's in our tests; the run record names the solver.
+- Create script: one script that checks (with the run's solver) and unmixes the same images with
+  the same settings, and
   stops if the reference set has changed since (`referencesSha256`). Each unmixing also adds a
   runnable step to the source image's Workflow history; replays report SAME or DIFFERENT per image.
 - Linear channels...: a new project entry whose channels QuPath computes from the source image
@@ -104,8 +112,8 @@ Extensions > Spectral Unmixing > Unmix images...
 
 NVIDIA cards, Linux and Windows; off by default.
 
-- The extension's own port of LUMIC's exact solver for a few components (`solver auto`,
-  `lumic/_nnls.py`) to the graphics card, in double precision, for up to 10 components. LUMIC
+- The extension's own GPU version of the method LUMIC uses for up to six components, in double
+  precision, for up to 10 components. LUMIC
   solves 256 pixels of every tile too; a tile that differs by more than 1e-8 of its largest
   abundance is solved by LUMIC instead. Measured agreement: 4.6e-16 on a whole-slide scan, 2.7e-15
   on a 32-channel image. Whole runs on one test computer: 103 s -> 54 s (8 components, 32
@@ -149,9 +157,10 @@ NVIDIA cards, Linux and Windows; off by default.
 - Preferences: Python environment location; Python processes (0 = automatic); Use the GPU solver;
   GPU device.
 - Scripting: `qupath.ext.unmixing.scripting.UnmixingScripts` (`check`, `checkImage`,
-  `unmixImage`, `unmixEntry`, `unmixProject`, `unmixAnnotation`, `preview`, `projectScript`,
-  `saveProjectScript`, `referencesFromAnnotations`, `referencesFromImages`, `referencesFromLibrary`,
-  `referencesFromCandidates`). Option maps refuse unknown keys.
+  `unmixImage`, `unmixEntry`, `unmixProject`, `unmixAnnotation`, `preview`, `linearChannels`,
+  `projectScript`, `saveProjectScript`, `referencesFromAnnotations`, `referencesFromImages`,
+  `referencesFromLibrary`, `referencesFromCandidates`, `imageExposures`, `setImageExposures`,
+  `measureOffset`, `setReferenceExposures`). Option maps refuse unknown keys.
 
 ### Platforms
 

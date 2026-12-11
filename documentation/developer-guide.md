@@ -9,7 +9,7 @@ arguments) serve the windows.
 <details>
 <summary><strong>Building and testing</strong></summary>
 
-JDK 25 and the Gradle wrapper (Gradle 9.2.1):
+JDK 25 and the Gradle wrapper in this repository (Gradle 9.2.1):
 
 ```bash
 ./gradlew build shadowJar
@@ -20,15 +20,36 @@ task-script tests in `src/test/python`. The Python tests need Python 3.12 with `
 `pytest`; pass it with `-PlumicPython=/path/to/python`. Without one they are skipped with a
 message. CI installs `lumic==0.1.0` and `pytest` with pip and passes `-PlumicPython=python`.
 
-The environment the extension builds has LUMIC but not pytest. To test against it without
-changing it, install pytest into a separate folder and put that on `PYTHONPATH`, with
-`PYTHONNOUSERSITE=1` so packages from `~/.local` do not leak in.
+The environment the extension builds has LUMIC but neither pytest nor pip. To test against it
+without changing it, install pytest into a separate folder with any other Python's pip (pytest is
+pure Python) and put that folder on `PYTHONPATH`, with `PYTHONNOUSERSITE=1` so packages from
+`~/.local` do not leak in. On Linux and macOS the environment's Python is
+`<environment folder>/.pixi/envs/default/bin/python`; on Windows it is
+`<environment folder>\.pixi\envs\default\python.exe`.
+
+```bash
+PY=~/.local/share/appose/qupath-unmixing/.pixi/envs/default/bin/python
+python3 -m pip install --target ~/unmixing-pytest pytest
+# the Python tests alone
+PYTHONNOUSERSITE=1 PYTHONPATH=~/unmixing-pytest "$PY" -m pytest src/test/python
+# or the whole build with them
+PYTHONPATH=~/unmixing-pytest ./gradlew check -PlumicPython="$PY"
+```
+
+The pytest line was run on Linux (98 passed, 17 skipped without a graphics card); the Gradle line
+was not.
 
 End-to-end checks against a real QuPath live in `harness/`: synthetic images with known spectra
 (`make_test_image.py`, `make_preflight_images.py`, `make_timing_images.py`,
 `make_candidate_image.py`) and Groovy checks. Most Groovy checks run headless with QuPath's
-`script` command; `e2e_unmix_bands.groovy` uses the `fx { }` helper of the QuPath MCP driver, so
-run that one through the driver (`qupath_run_groovy`), not the Script Editor.
+`script` command. `e2e_unmix_bands.groovy` uses an `fx { }` helper that only our QuPath test
+driver (a remote-control server for QuPath that runs Groovy on the JavaFX thread) provides, so it
+does not run in the Script Editor as it is.
+
+Some maintenance steps below use tools from the QPSC monorepo, which is not part of this
+repository: `tools/check_appose_copies.py` (keeps the shared Appose files identical across
+extensions) and `tools/regen-pixi-lock.sh` (regenerates the pixi lockfiles). Where they are named,
+the text says what they do, so the step can be done by hand.
 
 </details>
 
@@ -39,11 +60,11 @@ run that one through the driver (`qupath_run_groovy`), not the Script Editor.
 |---|---|
 | `scripting` | `UnmixingScripts`: the public facade. Every window action goes through it, so dialog runs, generated scripts and workflow steps share one code path. |
 | `analysis` | The unmixing job: tile server, single-pass OME-TIFF write (lower pyramid levels staged while the level above is written, `StagedPyramidServer`), the new project entry, Preview, measurements output, settings, and the linear channels without a file (`LinearChannels`: weights and the QuPath-only server; `LinearEntry`: the entry, its record and the comparison with the default solver). |
-| `check` | Image facts, the data check (rules E1-E7, W1-W9, W11, I1-I4, I10; I10/W11 in `ExposureCheck`) and the cone test (`Identifiability`). |
+| `check` | Image facts, the data check (rules E1-E7, W1-W9, W11, I1-I4, I10, I20; I10/W11 in `ExposureCheck`) and the cone test (`Identifiability`). |
 | `inputs` | What goes in before the fit: each image's exposures (`ImageExposures`; `.im3` records in `Im3Exposures`, OME plane exposure times), the offset (`OffsetSpec`: values, or the median of background annotations) and `InputCorrection`, which rescales the references to the image's exposures and subtracts the offset. Every solver path takes its references from `InputCorrection.references()` and its pixels through `InputCorrection.subtractOffset` (tiles via `wrap`, pixel samples, measurement regions); a new solver must do the same. |
 | `refs`, `spectra` | Reference builders, the reference-file reader, detector descriptions, FPbase client and curve cache. |
 | `run` | Project paths, run records, run log, run history, script templates, the output pyramid's levels and disk need (`OutputPyramid`). |
-| `service` | The Python processes. `ApposeEnvLocation`, `ApposeSupport`, `ApposeTaskRunner`, `ApposeArrays` and `ApposeGpu` (and their tests) are copies shared with the other Appose-based extensions in the QPSC monorepo; change them together with `tools/check_appose_copies.py --sync --from qupath-extension-unmixing`. `ApposeUnmixingService`, `WorkerPool`, `WorkerSlot` and `WorkerSizing` belong to this extension. |
+| `service` | The Python processes. `ApposeEnvLocation`, `ApposeSupport`, `ApposeTaskRunner`, `ApposeArrays` and `ApposeGpu` (and their tests) are copies shared with the other Appose-based extensions of the QPSC monorepo. A change to one should reach the other copies too (the monorepo's `tools/check_appose_copies.py --sync --from qupath-extension-unmixing` does it there). `ApposeUnmixingService`, `WorkerPool`, `WorkerSlot` and `WorkerSizing` belong to this extension. |
 | `ui` | Windows and dialogs. |
 
 The Python side is in `src/main/resources/qupath/ext/unmixing/scripts/`: one script per task
@@ -106,8 +127,13 @@ Each LUMIC version has its own Zenodo record, so a version change moves several 
 
 1. `src/main/resources/qupath/ext/unmixing/pixi.toml` and `pixi-gpu.toml` (`lumic =
    "==<version>"` in both; `PixiManifestsTest` fails when they differ), then regenerate `pixi.lock`
-   and `pixi-gpu.lock` with the monorepo's `tools/regen-pixi-lock.sh` and commit each manifest with
-   its lock.
+   and `pixi-gpu.lock` and commit each manifest with its lock. In the monorepo,
+   `tools/regen-pixi-lock.sh` does it. By hand: copy each manifest into an empty folder as
+   `pixi.toml`, run `pixi lock` there with pixi 0.58.0 (the version Appose 0.12.0 runs; it reads
+   lock format v6, and a newer pixi writes v7, which it cannot read), and copy the `pixi.lock` it
+   writes back as `pixi.lock` or `pixi-gpu.lock`. Appose downloads that same pixi 0.58.0 into the
+   shared Appose folder; a user who upgraded it by hand sees a harmless
+   `WARN The lock file is up-to-date but uses an older format (v6)` once per Python process.
 2. `LumicCredits.LUMIC_VERSION`, `LumicCredits.CITATION` and `LumicCredits.DOI_URL`.
 3. The pip pin in `.github/workflows/ci.yml`.
 4. `README.md`, `NOTICE`, `CITATION.cff` (`preferred-citation` version, date and DOI), and the
@@ -135,8 +161,9 @@ Pixels that are float32 numbers are sent as float32 through page-locked buffers.
 
 Limits that must agree between Java and Python (`PixiManifestsTest` checks them):
 `GPU_MAX_COMPONENTS` (10) and `GPU_TOLERANCE` (1e-8) in `init_unmixing.py` and
-`UnmixingSettings`. Measurements behind them, and the CuPy-versus-PyTorch choice (a 208 MB versus
-3.9 GB download), are in the team's report `06i_gpu.md`.
+`UnmixingSettings`. CuPy was chosen over PyTorch for its download size (208 MB against 3.9 GB). The
+measured agreement and timings behind the limits are in the user guide's
+[GPU section](user-guide.md#gpu-solver).
 
 The GPU environment is `pixi-gpu.toml` + `pixi-gpu.lock`: the CPU manifest plus `cupy-core`,
 `cuda-nvrtc`, `cuda-cudart-dev` and `cuda-version 12.9`, linux-64 and win-64 only. It is built only
@@ -165,9 +192,9 @@ was taken from it, and nothing may be. Everything is in `init_unmixing.py`:
   values as `UnmixingSettings`). Java sends them from `PoolTileUnmixer.solverInputs(settings)` to
   `unmix_tile.py`, `remix_score.py` and `unmix_region.py`; all three call `solve_for_run` (or
   `solve_rl`), so the re-mix score uses the run's solver.
-- `rl_prepare_input(pixels)` is where values below 0 are set to 0 and counted. It expects pixels
-  with any per-channel offset already subtracted; when offset subtraction lands, it must happen
-  before this call (in Java before the arrays are built, or in Python right before it).
+- `rl_prepare_input(pixels)` is where values below 0 are set to 0 and counted. Offsets are
+  subtracted in Java (`InputCorrection.subtractOffset`) before the arrays are built, so this call
+  sees offset-free values and only sets the remaining negative ones to 0.
 - `rl_solve_cpu`: numpy float64 in blocks of about 32768 values (5x faster at 32 channels than whole
   tiles); each pixel stops on its own (L1 change <= tolerance x L1 sum, or the limit), so results do
   not depend on tiling. `rl_solve_gpu`: a CUDA kernel, one thread per pixel, the same arithmetic;
@@ -181,7 +208,8 @@ Tests: `test_rl_solver.py` (hand-computed steps, NNLS agreement on noise-free da
 per-pixel independence, GPU dispatch with a stand-in and the kernel against the CPU), and the
 contract fixture `src/test/resources/qupath/ext/unmixing/rl_tile_contract.json`, which the pytest
 reproduces from the real `unmix_tile.py` and `PoolTileUnmixerTest` parses; regenerate both together
-if the stats change. Measurements: the team's report `06p_rl.md`.
+if the stats change. The measurements (stop rule, accuracy, speed) are in the user guide's
+[Poisson solver](user-guide.md#richardson-lucy) section.
 
 </details>
 

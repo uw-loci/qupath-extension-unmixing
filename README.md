@@ -1,54 +1,14 @@
 # QuPath Extension: Spectral Unmixing (LUMIC)
 
-Spectral (lambda-stack) unmixing in QuPath, done by LUMIC. It also corrects crosstalk between the
-channels of filter-based scans.
+Spectral (lambda-stack) unmixing in QuPath. The unmixing itself is done by
+[LUMIC](https://github.com/CCI-GU-Sweden/lumic) (Linear Unmixing for Microscopy) from the Centre
+for Cellular Imaging, University of Gothenburg; please [cite LUMIC](#how-to-cite) when you
+publish. The extension also corrects crosstalk between the channels of filter-based scans.
 
-## LUMIC does the unmixing
-
-**All of the unmixing, reference refinement and candidate search is done by
-[LUMIC](https://github.com/CCI-GU-Sweden/lumic) (Linear Unmixing for Microscopy)**, an
-open-source Python toolbox from the Centre for Cellular Imaging (CCI), University of Gothenburg,
-by Rafael Camacho, Ketan Gupta, Raffaele Vitale and contributors (MIT license). This extension
-reads pixels and annotations from QuPath, hands them to LUMIC in a private Python environment, and
-writes LUMIC's results back into the QuPath project. The extension itself measures the mean
-spectra of annotations, checks the data before a run, computes the residual channel and records
-each run. It exists because of the LUMIC team's work
-and their announcement of LUMIC 0.1.0 on the image.sc forum. Credit them for the method.
-
-Two options are not LUMIC's code, both off by default. The **GPU solver** (NVIDIA cards only) runs
-LUMIC's exact method for up to 10 components on the graphics card, with LUMIC checking a sample of
-every tile; the method is still LUMIC's (user guide, "Faster on an NVIDIA graphics card"). The
-**Poisson solver** fits each pixel by the Richardson-Lucy method of Kumar et al. (Nature Photonics,
-2025, https://doi.org/10.1038/s41566-025-01745-7), the most likely abundances under photon noise,
-written from their paper; cite them when you use it (user guide, "Poisson solver").
-
-Fluorophore emission curves, both those bundled with LUMIC and those you download, come from
-[FPbase](https://www.fpbase.org) (Lambert 2019).
-
-## How to cite
-
-If you use this extension in published work, **cite LUMIC**. The LUMIC team asks for the Zenodo
-record of the LUMIC version you used. This extension installs LUMIC 0.1.0:
-
-> Gupta K, Vitale R, Camacho R. *Lumic: Linear Unmixing for Microscopy*, version 0.1.0. Zenodo, 2026. https://doi.org/10.5281/zenodo.24505172
-
-If your reference spectra came from fluorophore curves, also cite FPbase:
-
-> Lambert TJ. FPbase: a community-editable fluorescent protein database. *Nature Methods* 16, 277-278 (2019). https://doi.org/10.1038/s41592-019-0352-8
-
-Every run record (`run.txt`) names the LUMIC version, so you can read the right citation off it
-later. The same text is in QuPath under **Extensions > Spectral Unmixing > About LUMIC and how to
-cite it...**, and in [`CITATION.cff`](CITATION.cff). The user guide has a
-[methods sentence](documentation/user-guide.md#citing) you can adapt.
-
-- LUMIC source: https://github.com/CCI-GU-Sweden/lumic
-- LUMIC documentation, tutorials and examples: https://cci-gu-sweden.github.io/lumic/
-- The same team's napari plugin: [`napari-lumic-cci`](https://pypi.org/project/napari-lumic-cci/)
-- Example data used in LUMIC's tutorials: BioImage Archive
-  [S-BIAD4448](https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD4448)
-- LUMIC contributors (from its README): Noemi Bosio, Rafael Camacho, Julia Fernandez-Rodriguez,
-  Ketan Gupta, Simon Leclerc, Raffaele Vitale. LUMIC acknowledges Raffaele Vitale (University of
-  Lille) for the MATLAB implementation behind parts of its backend.
+**Contents:** [What it does](#what-it-does) - [What it can and cannot unmix](#what-it-can-and-cannot-unmix) -
+[Status](#status) - [Installation](#installation) - [Quick start](#quick-start) -
+[Documentation](#documentation) - [About LUMIC](#about-lumic) - [How to cite](#how-to-cite) -
+[Getting help](#getting-help) - [Building from source](#building-from-source) - [License](#license)
 
 ## What it does
 
@@ -68,57 +28,44 @@ extension:
   skipped with the reason, and the rest run.
 - **Keeps a record of every run** (settings, software versions, a copy of the references, the data
   check, per-image outcome) and a script that replays it.
+- **Linear channels without a file**: a project entry QuPath computes from the source image when
+  shown, for looking around a whole slide in about a second
+  ([task 4b](documentation/user-guide.md#linear-channels)).
+- **Reports saturated pixels** per channel at the end of every run
+  ([Saturated pixels](documentation/user-guide.md#saturation-report)).
+- **Two optional solvers**, both off by default: a
+  [GPU solver](documentation/user-guide.md#gpu-solver) for NVIDIA cards and a
+  [Poisson solver](documentation/user-guide.md#richardson-lucy) (Richardson-Lucy). See
+  [About LUMIC](#about-lumic) for which code is LUMIC's.
 
 It is for core facilities and labs with spectral confocal data (lambda stacks) who want unmixing
 that does not depend on the microscope maker's software.
 
 ## What it can and cannot unmix
 
-- **Lambda stacks** (one image channel per narrow detector band, for example 32 bands from a
-  spectral confocal) are what it is made for. You get one output channel per reference spectrum,
-  plus `Residual`.
-- **Every stain needs a reference**: every dye, fluorescent protein, and the autofluorescence.
-  Unmixing can only give light to the references you supply. Light from a stain without a
-  reference is split among the other components as far as their spectra can imitate it, and only
-  the rest shows in `Residual`. So a stain that is present but has no reference makes the other
-  abundances wrong wherever it is, and `Residual` can still look low.
-- **More stains than channels** run, with warnings. The answer is then not unique: many sets of
-  abundances fit a pixel equally well, and the normalization you choose changes which stain gets
-  the light. The data check says how far each reference is from the nearest mix of the others
-  (W8, and W9 for each stain close to such a mix), and every run and Preview gives each stain a
-  *re-mix score* that ranks the stains from best to worst separated. Run Preview with each
-  normalization and keep the one with the highest mean re-mix score. Example: PerkinElmer's
-  5-channel LuCa scan with its 8 components (7 stains plus autofluorescence), with the signatures
-  taken from the scanner maker's own unmixing (the best case; you would not have them): with L2
-  normalization all 8 agreed with that unmixing at r 0.725-0.974; with no normalization 7 did, at
-  r 0.694-0.969, and autofluorescence came out empty. For a unique answer, record more channels
-  than stains.
-- **Filter-channel scans** (a few broad filter channels, for example a 5-filter slide scan with
-  DAPI, FITC, CY3, Texas Red and CY5) also run, but what you get is crosstalk correction between
-  those channels. Measure the references on single-stain control slides scanned with the same
-  filters (fluorophore curves need detector bands). Stains read through the same filter look alike
-  and separate poorly.
-- **References drawn on a multiplexed section carry the other stains under them.** On tissue
-  stained with many dyes, a region that holds only one marker rarely exists. In a test on a 32-band
-  stack remixed from a 7-color lung sample, with the regions picked from the known answer, the best
-  regions held 42-60 % of their marker's light and the unmixed markers came out 1.5-2 times too
-  bright. Use single-stain control slides (one dye each, plus an unstained slide), or, for lambda
-  stacks, fluorophore curves.
-- **References and image must be in the same units**: recorded with the same gain, and with the
-  same exposure in every channel unless both record their exposures. When they do (Vectra/Nuance
-  `.im3` files and OME files with exposure times are read; other files need the exposures
-  entered), the references are rescaled to each image's exposures before the fit and the data
-  check says so; when only one side is known it warns. On a follicular lymphoma Vectra core with
-  references from single-stain library slides scanned at other exposures, the default (rescaled)
-  run agreed with inForm at r 0.98-1.00 for the seven stains; with rescaling turned off, CD8 was
-  98.7 % zeros (r -0.02) and only a higher relative residual (0.20 against 0.08) showed it.
-- **A detector offset is subtracted only when you give it** (per channel, or measured on
-  background annotations, in the Unmix images dialog or a script); otherwise it adds to every abundance.
-- **Images that are already unmixed** are refused (rule E7): PerkinElmer inForm component files and
-  this extension's own outputs. A floating-point image without channel wavelengths gets a warning
-  (W7). An unmixed export saved as 8- or 16-bit without such a flag is not recognized, so check
-  that the channels you unmix are detector bands or filters, not stains.
-- **RGB images** (brightfield, H&E) are refused (E1).
+- **Works:** lambda stacks (one channel per narrow detector band, such as a 32-band spectral
+  confocal stack). You get one channel per reference spectrum, plus `Residual`.
+- **Works, with limits:** scans with a few broad filter channels (for example a 5-filter slide
+  scan) get crosstalk correction between the filters; dyes read through the same filter separate
+  poorly. With more stains than channels the run goes ahead with warnings, the answer is not
+  unique, and the normalization you choose changes which stain gets the light; the data check and
+  a per-stain *re-mix score* say how well each stain is separated. For a unique answer, record
+  more channels than stains.
+- **You supply:** a reference for every dye, fluorescent protein and the autofluorescence,
+  recorded with the same channels and gain as the image. Light from a stain without a reference
+  goes into the other components, and `Residual` can still look low. Give the exposures and the
+  detector offset when they differ from the references' (see
+  [Exposures and offset](documentation/user-guide.md#exposures-offset)); an offset you do not give
+  adds to every abundance. On tissue stained with many dyes, measure references on single-stain
+  control slides or, for lambda stacks, use fluorophore curves: regions drawn on a multiplexed
+  section carry the other stains, and in our test the markers came out 1.5-2 times too bright.
+- **Refused:** RGB images (brightfield, H&E) and images that are already unmixed (PerkinElmer
+  inForm component files, this extension's own outputs). An unmixed export saved as 8- or 16-bit
+  without a marker is not recognized, so check that your channels are detector bands or filters,
+  not stains.
+- **Saturated pixels** are counted at the pixel type's maximum (65535 for 16-bit) and reported
+  after every run. A camera that saturates below that (12-bit data in 16-bit files) is not
+  detected.
 
 The user guide explains each point: [Can the stains be told apart?](documentation/user-guide.md#concepts-identifiability),
 [Data requirements](documentation/user-guide.md#data-requirements) and
@@ -135,15 +82,15 @@ Read [What it can and cannot unmix](#what-it-can-and-cannot-unmix) and the user 
 diagnostic use; do not use their results to make decisions about patient care.
 
 **Tested on real data** (Linux, QuPath 0.7; details and sources in the user guide's
-[Limitations](documentation/user-guide.md#limitations)):
+[Limitations](documentation/user-guide.md#limitations); r is the Pearson correlation):
 
 | Data | Compared with | Result |
 |---|---|---|
 | LUMIC's COS-7 example (BioImage Archive S-BIAD4448): 32-band ZEISS LSM 880 lambda stack, 3 dyes | LUMIC called directly, same references | identical: 0 of 6,786,048 values differ |
 | the same, references from single-laser images of the same field | each dye's single-laser image | r 0.983 (DAPI), 0.901 (Oregon Green 488), 0.967 (TMR) |
-| Guo et al. 2024: 8 Pdot stains in 8 channels, 3 under 3 lasers | SciPy reproduction of the authors' unmixing | identical: 0 of 33,554,432 and 0 of 12,582,912 values differ |
-| Follicular lymphoma Vectra core: 35 bands, 7 stains plus autofluorescence | inForm | r 0.98-1.00 for the 7 stains, with the references rescaled to the core's exposures read from the `.im3` files (the default); autofluorescence not reproduced |
-| PerkinElmer LuCa: 5-filter scan, 8 components | inForm, best case | r 0.725-0.974 for all 8 (L2); whole 24,960 x 34,560 slide unmixed with 4 components in 9-14 min |
+| Guo et al. 2024: 8 polymer-dot (Pdot) stains in 8 channels, 3 under 3 lasers | SciPy reproduction of the authors' unmixing | identical: 0 of 33,554,432 and 0 of 12,582,912 values differ |
+| Follicular lymphoma Vectra core: 35 bands, 7 stains plus autofluorescence | inForm (the Vectra maker's unmixing software) | r 0.98-1.00 for the 7 stains, with the references rescaled to the core's exposures read from the `.im3` files (the default); autofluorescence not reproduced |
+| PerkinElmer LuCa: 5-filter scan, 8 components | inForm, best case | r 0.725-0.974 for all 8 (L2, pixels averaged 4 x 4); whole 24,960 x 34,560 slide unmixed with 4 components in 9-14 min |
 
 | Platform | State |
 |---|---|
@@ -184,7 +131,8 @@ height x (components + 1) x 4 bytes per plane: about 2 GB for one 10,000 x 10,00
 components. The saved file is losslessly compressed, but the pyramid levels add back about what
 compression saves, so expect a file of about that size (measured on synthetic images: 85.5 MB for
 a 2048 x 2048 plane with four components, against 83.9 MB by the formula). The data check refuses
-an image when there is not about twice the uncompressed size free.
+an image when there is not about 1.7 times the uncompressed size free (every pyramid level plus
+working files).
 
 ## Quick start
 
@@ -192,36 +140,45 @@ an image when there is not about twice the uncompressed size free.
    example a ZEISS `.czi` or OME-TIFF lambda stack. A project is required: results, reference sets
    and run records are saved in its folder. (New to QuPath projects? See QuPath's own
    documentation, https://qupath.readthedocs.io.)
-2. **Choose Extensions > Spectral Unmixing > Reference spectra...** The **Reference Spectra**
+2. **Set up the Python environment** (first time only): choose **Extensions > Spectral Unmixing >
+   Set up Python environment...** and press **Build environment**. It downloads about 700 MB and
+   takes several minutes. (If you skip this, the first reference step asks, and **Set up and
+   continue** does the same.)
+3. **Choose Extensions > Spectral Unmixing > Reference spectra...** The **Reference Spectra**
    window opens.
-3. **Add one component for every dye in the sample, and one for autofluorescence**, by one of two
+4. **Add one component for every dye in the sample, and one for autofluorescence**, by one of two
    routes:
    - *From curves:* on the **From fluorophore curves** tab, select **This image's channels**,
      check your fluorophores (or press **Download from FPbase...** to add one), and press **Add
-     selected as components**.
+     selected as components**. Curves cover dyes and fluorescent proteins only; for
+     autofluorescence, use the other route on an unstained region, or **Find in image** (user
+     guide, task 3). If the line next to **This image's channels** says "No wavelengths found in
+     this image's metadata or channel names", press **Edit wavelengths...** and type each
+     channel's center.
    - *From your sample (usually more accurate when a region holds only one dye, as on a
      single-stain control slide):* draw one annotation per dye on a region that holds only that
      dye, give each a name or a class (for example `EGFP`), select them, and press **Measure
-     spectra** on the **From annotations** tab (user guide, task 1). Each annotation's name or
-     class becomes its component's name. On a section stained with many dyes such regions rarely
-     exist; see the user guide, task 1, *Multiplexed tissue*.
+     spectra** on the **From annotations** tab (user guide, task 1). The status line says "Added N
+     component(s) from M annotation(s) on <image>." Each annotation's name or class becomes its
+     component's name. On a section stained with many dyes such regions rarely exist; see the user
+     guide, task 1, *Multiplexed tissue*.
 
-   The first time, a window asks to download the Python environment (about 700 MB once
-   installed, several minutes, once); choose **Set up and continue**. The components then appear in the
-   **Components** table and on the chart.
-4. **Type a name in the Reference set: box** at the top of the window and press **Save**.
-5. **Choose Extensions > Spectral Unmixing > Unmix images...**
-6. **Pick your set under Reference set:**. The line below it says how many channels the new image
+   The components appear in the **Components** table and on the chart.
+5. **Type a name in the Reference set: box** at the top of the window and press **Save**.
+6. **Choose Extensions > Spectral Unmixing > Unmix images...**
+7. **Pick your set under Reference set:**. The line below it says how many channels the new image
    will get.
-7. **Read the Data check box.** `[OK]` means you can run. `[WARNING]` lines: read them, then check
-   **I have read the N warnings and want to run anyway**. `[REFUSED]`: this image cannot be
-   unmixed with this set, and the line says why (for example an already-unmixed image, or a
-   channel count that does not match the references).
-8. Optional: **press Preview...** to unmix the selected annotation, or the visible part of the
+8. **Scroll down to the Data check section** at the bottom of the dialog (or make the window
+   taller) and read it. `[OK]` means you can run. `[WARNING]` lines: read them, then check **I
+   have read the N warnings and want to run anyway**. `[REFUSED]`: this image cannot be unmixed
+   with this set, and the line says why (for example an already-unmixed image, or a channel count
+   that does not match the references).
+9. Optional: **press Preview...** to unmix the selected annotation, or the visible part of the
    viewer, without saving an image.
-9. **Press Run.** The **Unmixing Progress** window shows the tiles, and at the end a line naming
-   the new image and its channels.
-10. **Double-click the new image in the Project tab.** It is called `<your image> [unmixed:
+10. **Press Run.** The **Unmixing Progress** window shows the tiles, and at the end a line such as
+    `[OK]   <image> -> <image> [unmixed: <set>]: channels EGFP, mCherry, Residual (32-bit
+    abundances)`.
+11. **Double-click the new image in the Project tab.** It is called `<your image> [unmixed:
     <reference set>]` and has one channel per component plus `Residual`. Use QuPath's
     **Brightness/Contrast** dialog to show one channel at a time. You can run cell detection on it
     like on any other image.
@@ -245,6 +202,71 @@ For every step on a real lambda stack you can download, see the user guide's
 - No reference spectra and one marker per filter channel? Egor Zindy's Mosaic-PICASSO workflow
   for QuPath unmixes blind; the user guide compares the two under
   [Other ways to unmix in QuPath](documentation/user-guide.md#other-ways).
+
+## About LUMIC
+
+**All of the unmixing method, reference refinement and candidate search is
+[LUMIC](https://github.com/CCI-GU-Sweden/lumic)'s** (Linear Unmixing for Microscopy), an
+open-source Python toolbox from the Centre for Cellular Imaging (CCI), University of Gothenburg,
+by Rafael Camacho, Ketan Gupta, Raffaele Vitale and contributors (MIT license). This extension
+reads pixels and annotations from QuPath, hands them to LUMIC in a private Python environment, and
+writes LUMIC's results back into the QuPath project. The extension itself measures the mean
+spectra of annotations, checks the data before a run, computes the residual channel and records
+each run. The extension was written after the LUMIC team announced LUMIC 0.1.0 on the image.sc
+forum.
+
+Three parts are the extension's own code:
+
+- **More than six components** (the default solver): the extension runs the per-pixel steps of
+  LUMIC's `nnls` solver itself (SciPy `nnls` in LUMIC's batches of 1000, with LUMIC's retry for a
+  batch SciPy cannot solve), without scikit-learn, which is about four times faster. In our tests
+  the results are identical to LUMIC's to the last bit, and each image's record names the solver
+  that ran.
+- **The GPU solver** (NVIDIA cards only, off by default) runs the method LUMIC uses for up to six
+  components (trying every set of components exactly) for up to 10 components on the graphics
+  card, with every tile checked against LUMIC on the processor
+  ([Faster on an NVIDIA graphics card](documentation/user-guide.md#gpu-solver)).
+- **The Poisson solver** (off by default) fits each pixel by the Richardson-Lucy method of Kumar
+  et al. (Nature Photonics, 2025, https://doi.org/10.1038/s41566-025-01745-7), written from their
+  paper. It approaches the most likely abundances under photon noise; by default each pixel stops
+  early ([Poisson solver](documentation/user-guide.md#richardson-lucy)). Cite them when you use
+  it.
+
+Fluorophore emission curves, both those bundled with LUMIC and those you download, come from
+[FPbase](https://www.fpbase.org) (Lambert 2019).
+
+- LUMIC source: https://github.com/CCI-GU-Sweden/lumic
+- LUMIC documentation, tutorials and examples: https://cci-gu-sweden.github.io/lumic/
+- The same team's napari plugin: [`napari-lumic-cci`](https://pypi.org/project/napari-lumic-cci/)
+- Example data used in LUMIC's tutorials: BioImage Archive
+  [S-BIAD4448](https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD4448)
+- LUMIC contributors (from its README): Noemi Bosio, Rafael Camacho, Julia Fernandez-Rodriguez,
+  Ketan Gupta, Simon Leclerc, Raffaele Vitale. LUMIC acknowledges Raffaele Vitale (University of
+  Lille) for the MATLAB implementation behind parts of its code.
+
+## How to cite
+
+If you use this extension in published work, **cite LUMIC**. The LUMIC team asks for the Zenodo
+record of the LUMIC version you used. This extension installs LUMIC 0.1.0:
+
+> Gupta K, Vitale R, Camacho R. *Lumic: Linear Unmixing for Microscopy*, version 0.1.0. Zenodo, 2026. https://doi.org/10.5281/zenodo.24505172
+
+Cite QuPath:
+
+> Bankhead P, Loughrey MB, Fernández JA, et al. QuPath: Open source software for digital pathology image analysis. *Scientific Reports* 7, 16878 (2017). https://doi.org/10.1038/s41598-017-17204-5
+
+If your reference spectra came from fluorophore curves, also cite FPbase:
+
+> Lambert TJ. FPbase: a community-editable fluorescent protein database. *Nature Methods* 16, 277-278 (2019). https://doi.org/10.1038/s41592-019-0352-8
+
+If you used the Poisson solver, cite Kumar et al. (2025):
+
+> Kumar A, et al. Multispectral live-cell imaging with uncompromised spatiotemporal resolution. *Nature Photonics* 19, 1146-1156 (2025). https://doi.org/10.1038/s41566-025-01745-7
+
+Every run record (`run.txt`) names the LUMIC version, so you can read the right citation off it
+later. The same text is in QuPath under **Extensions > Spectral Unmixing > About LUMIC and how to
+cite it...**, and in [`CITATION.cff`](CITATION.cff). The user guide has a
+[methods sentence](documentation/user-guide.md#citing) you can adapt.
 
 ## Getting help
 

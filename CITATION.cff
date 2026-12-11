@@ -42,3 +42,26 @@ references:
     end: 278
     year: 2019
     doi: "10.1038/s41592-019-0352-8"
+  - type: article
+    title: "Multispectral live-cell imaging with uncompromised spatiotemporal resolution"
+    authors:
+      - family-names: Kumar
+        given-names: Akaash
+      - name: "et al."
+    journal: "Nature Photonics"
+    volume: 19
+    start: 1146
+    end: 1156
+    year: 2025
+    doi: "10.1038/s41566-025-01745-7"
+  - type: article
+    title: "QuPath: Open source software for digital pathology image analysis"
+    authors:
+      - family-names: Bankhead
+        given-names: Peter
+      - name: "et al."
+    journal: "Scientific Reports"
+    volume: 7
+    start: 16878
+    year: 2017
+    doi: "10.1038/s41598-017-17204-5"
