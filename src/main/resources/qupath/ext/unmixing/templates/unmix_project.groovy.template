@@ -31,6 +31,6 @@ def imageNames = [${IMAGE_NAMES_LITERAL}]
 def references = ${REFERENCES_LITERAL}
 def options = ${OPTIONS_LITERAL}
 
-println UnmixingScripts.check(project, imageNames, references).toText()
+println UnmixingScripts.check(project, imageNames, references, options.solver ?: 'nnls').toText()
 def outcome = UnmixingScripts.unmixProject(project, imageNames, references, options)
 println outcome
