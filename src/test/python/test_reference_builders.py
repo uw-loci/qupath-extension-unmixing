@@ -364,3 +364,22 @@ def test_a_flat_hull_says_to_lower_the_search_dimensions():
     )
     assert "Lower the candidate search dimensions" in r["error"]
     assert len(r["error"]) < 400, r["error"]
+
+
+def test_the_candidate_search_repeats_on_the_same_pixels():
+    # LUMIC's hull uses a randomized SVD; without a fixed seed, 6 search
+    # dimensions gave different candidates from run to run on these pixels.
+    rng = np.random.default_rng(1)
+    c, k, n = 32, 4, 50000
+    wl = np.linspace(0, 1, c)
+    spectra = np.stack([np.exp(-(((wl - m) / 0.12) ** 2)) for m in (0.2, 0.4, 0.55, 0.75)]) + 0.05
+    pixels = (rng.poisson(rng.gamma(1.0, 200.0, size=(n, k)) @ spectra) + 5).astype(np.float32)
+    runs = []
+    for _ in range(12):
+        r, _ = run_script(
+            "candidate_spectra", pixels=FakeNDArray(pixels), mode="candidates", k=k, npc=6, f=1.0
+        )
+        assert "error" not in r, r
+        runs.append(np.array(r["profiles"]))
+    for other in runs[1:]:
+        np.testing.assert_array_equal(runs[0], other)

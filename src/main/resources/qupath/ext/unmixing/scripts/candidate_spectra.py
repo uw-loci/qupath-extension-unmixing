@@ -67,7 +67,14 @@ try:
 
         try:
             with unmix_lock:
-                candidates, _ = essential_spectral_pixels(x, npc=npc)
+                # LUMIC's hull uses a randomized SVD drawn from numpy's global
+                # generator: fix it so the same pixels give the same candidates.
+                state = np.random.get_state()
+                np.random.seed(0)
+                try:
+                    candidates, _ = essential_spectral_pixels(x, npc=npc)
+                finally:
+                    np.random.set_state(state)
         except QhullError as e:
             logger.warning("Convex hull failed: %s", str(e).splitlines()[0])
             raise ValueError(
