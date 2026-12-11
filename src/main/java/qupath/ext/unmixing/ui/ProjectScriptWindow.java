@@ -111,6 +111,7 @@ public final class ProjectScriptWindow {
             }
         });
         Button close = new Button("Close");
+        close.setTooltip(new Tooltip("Close this window."));
         close.setCancelButton(true);
         close.setOnAction(e -> stage.close());
         Region spacer = new Region();

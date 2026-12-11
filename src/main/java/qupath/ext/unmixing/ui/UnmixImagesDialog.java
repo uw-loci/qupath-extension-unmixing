@@ -249,12 +249,11 @@ public final class UnmixImagesDialog {
         // Offset and exposures
         offsetCombo.getItems().addAll(OFFSET_NONE, OFFSET_CLASS, OFFSET_TYPED);
         offsetCombo.setValue(OFFSET_NONE);
-        offsetCombo.setTooltip(new Tooltip("A value every pixel reads with no light (camera dark level, background "
-                + "glow on glass) is subtracted from each channel before the fit."));
+        offsetCombo.setTooltip(
+                new Tooltip("Subtract each channel's no-light level (camera dark level, glass glow) before the fit."));
         offsetClassCombo.setPromptText("class");
-        offsetClassCombo.setTooltip(
-                new Tooltip("Draw annotations of this class on background; the median of each channel inside them "
-                        + "is the offset, measured on each image."));
+        offsetClassCombo.setTooltip(new Tooltip(
+                "Annotations of this class on background; each channel's median inside them is the offset."));
         offsetField.setPromptText("e.g. 100, 100, 102");
         offsetField.setTooltip(new Tooltip("One value per channel, in channel order, separated by commas."));
         offsetField.setPrefColumnCount(18);
@@ -273,8 +272,8 @@ public final class UnmixImagesDialog {
         offsetField.textProperty().addListener((v, o, n) -> validate());
         exposuresLine.setWrapText(true);
         exposuresButton.setMinWidth(Region.USE_PREF_SIZE);
-        exposuresButton.setTooltip(new Tooltip("Type this image's exposure per channel when its file does not "
-                + "record them. Saved with the project image and used by runs and scripts."));
+        exposuresButton.setTooltip(
+                new Tooltip("Type each channel's exposure when the file does not record it. Saved with the image."));
         exposuresButton.setOnAction(e -> enterExposures());
         // Solver
         solverCombo.getItems().addAll(SOLVERS.values());
@@ -295,8 +294,8 @@ public final class UnmixImagesDialog {
         rlIterationsSpinner.setMinWidth(Region.USE_PREF_SIZE);
         rlIterationsSpinner.setTooltip(new Tooltip("Most Richardson-Lucy iterations for any one pixel."));
         rlToleranceField.setPrefColumnCount(7);
-        rlToleranceField.setTooltip(new Tooltip("A pixel stops once an iteration changes its abundances by at most "
-                + "this fraction of their sum. 0 = always run every iteration."));
+        rlToleranceField.setTooltip(new Tooltip(
+                "Stop a pixel once an iteration changes its abundances by at most this fraction. 0 = run all."));
         rlToleranceField.textProperty().addListener((v, o, n) -> validate());
 
         // Scope
@@ -361,10 +360,7 @@ public final class UnmixImagesDialog {
         copyBox.setTooltip(new Tooltip("Copy this image's annotations to the new image."));
         existingCombo.getItems().addAll("Update it if nothing changed, else add", "Add another");
         existingCombo.setTooltip(
-                new Tooltip("Update: when the image pixels, region, reference values and settings are all the same "
-                        + "as for the earlier unmixed image, refresh that image and keep its detections. When "
-                        + "anything that changes the pixels differs, add a new image and leave the earlier one "
-                        + "and its detections alone. Old files are always kept on disk."));
+                new Tooltip("If this image was unmixed before: update it (keeps detections) only if nothing changed."));
         existingCombo.valueProperty().addListener((v, o, n) -> rerender());
 
         // Advanced
@@ -477,6 +473,7 @@ public final class UnmixImagesDialog {
         runOff.managedProperty().bind(runOff.textProperty().isNotEmpty());
         runOff.visibleProperty().bind(runOff.managedProperty());
         Button cancel = new Button("Cancel");
+        cancel.setTooltip(new Tooltip("Close without running."));
         cancel.setCancelButton(true);
         cancel.setOnAction(e -> stage.close());
         runButton.setDefaultButton(true);
@@ -1156,9 +1153,7 @@ public final class UnmixImagesDialog {
         linearButton.setDisable(noLinear != null || linearBusy);
         linearTip.setText(
                 noLinear == null
-                        ? "Add an entry whose channels QuPath computes from this image with fixed weights (the "
-                                + "pseudo-inverse of the references). No file is written. Linear and unconstrained: "
-                                + "values can be negative, and they are not Run's result."
+                        ? "Add a quick entry computed with fixed weights; no file. Values can be negative, unlike Run."
                         : "Linear channels are off: " + noLinear);
         String noScript = whyNoScript();
         scriptButton.setDisable(noScript != null);
@@ -1696,6 +1691,7 @@ public final class UnmixImagesDialog {
         d.setHeaderText("Exposure of each of the " + c + " channels of " + e.getImageName()
                 + ", in milliseconds, separated by commas.\nLeave empty to use what the file records.");
         d.getEditor().setPrefColumnCount(40);
+        d.getEditor().setTooltip(new Tooltip("Milliseconds per channel, in channel order, separated by commas."));
         d.showAndWait().ifPresent(text -> {
             try {
                 List<Double> ms = text.isBlank()

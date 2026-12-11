@@ -124,6 +124,7 @@ public final class RunHistoryWindow {
         table.setPlaceholder(new Label("No unmixing runs in this project yet."));
         table.getSelectionModel().selectedItemProperty().addListener((v, o, n) -> showDetails(n));
         table.setAccessibleText("Unmixing runs");
+        table.setTooltip(new Tooltip("Unmixing runs in this project. Select one to see its details."));
 
         details.setEditable(false);
         details.setWrapText(true);
@@ -140,14 +141,14 @@ public final class RunHistoryWindow {
         rerun.setTooltip(new Tooltip("Show the script that replays this run."));
         rerun.setOnAction(e -> showRerunScript());
         loadRefs.setOnAction(e -> loadReferences());
-        copy.setTooltip(new Tooltip("Copy the run details to the clipboard. They name every image and the "
-                + "project folder: use Copy without image names for anything public, such as a GitHub issue."));
+        copy.setTooltip(new Tooltip(
+                "Copy the run details. They name images and folders; for public posts copy without names."));
         copy.setOnAction(e -> toClipboard(details.getText()));
-        copyRedacted.setTooltip(new Tooltip("Copy the run details with image names, file names and folders replaced "
-                + "by labels (image 1, <project folder>), for a public bug report. Set, component and class names "
-                + "stay: read the text before posting it."));
+        copyRedacted.setTooltip(
+                new Tooltip("Copy with image and folder names replaced, for a bug report. Read it before posting."));
         copyRedacted.setOnAction(e -> copyWithoutNames());
         Button close = new Button("Close");
+        close.setTooltip(new Tooltip("Close this window."));
         close.setCancelButton(true);
         close.setOnAction(e -> stage.close());
         // The action buttons wrap onto a second line in a narrow window instead of being cut.

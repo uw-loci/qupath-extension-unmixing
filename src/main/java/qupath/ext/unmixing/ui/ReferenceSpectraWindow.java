@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.TreeSet;
 import java.util.concurrent.CancellationException;
@@ -119,8 +120,13 @@ public final class ReferenceSpectraWindow {
             + "region's light. Use single-stain control slides then.";
 
     /** Tooltip of the This image's channels detector choice. */
-    static final String CURVES_IMAGE_TIP = "Sample the curves at this image's channel wavelengths. For spectral "
-            + "detectors only: filter channels need references measured on control slides.";
+    private static final Map<String, String> TAB_TIPS = Map.of(
+            "From annotations", "Measure references from annotated single-stain areas.",
+            "From fluorophore curves", "Build references from published emission curves.",
+            "Find in image", "Find spectra in the image itself, then refine them with MCR-ALS.");
+
+    static final String CURVES_IMAGE_TIP =
+            "Use this image's channel wavelengths. Spectral detectors only; filter channels need control slides.";
 
     private static final String[] COLORS = {
         "#E69F00",
@@ -288,9 +294,8 @@ public final class ReferenceSpectraWindow {
         saveAs.setTooltip(new Tooltip("Save the checked components under a new name, keeping the set you loaded."));
         saveAs.setOnAction(e -> save(true));
         unsaved.setStyle("-fx-font-weight: bold;");
-        withoutNames.setTooltip(new Tooltip("Save without the image's name and file location and without annotation "
-                + "names, for a set you will share outside your lab. Spectra, pixel counts and settings are kept; "
-                + "component names stay as shown, so rename any taken from an annotation name."));
+        withoutNames.setTooltip(
+                new Tooltip("Leave out image, file and annotation names, to share the set. Component names stay."));
         withoutNames.setSelected(
                 Boolean.parseBoolean(UnmixingPreferences.getReferenceSetting("refs.withoutNames", "false")));
         withoutNames
@@ -349,6 +354,7 @@ public final class ReferenceSpectraWindow {
         about.setTooltip(new Tooltip("About LUMIC, its authors and how to cite it."));
         about.setOnAction(e -> UnmixingExtension.showAbout());
         Button close = new Button("Close");
+        close.setTooltip(new Tooltip("Close this window. Asks first if the set is not saved."));
         close.setCancelButton(true);
         close.setOnAction(e -> {
             if (confirmDiscard()) {
@@ -402,7 +408,9 @@ public final class ReferenceSpectraWindow {
         sp.setFitToWidth(true);
         sp.setFitToHeight(true);
         BorderPane.setMargin(actions, new Insets(6, 0, 2, 0));
-        return new Tab(title, new BorderPane(sp, null, null, actions, null));
+        Tab t = new Tab(title, new BorderPane(sp, null, null, actions, null));
+        t.setTooltip(new Tooltip(TAB_TIPS.get(title)));
+        return t;
     }
 
     private VBox componentPane() {
@@ -447,8 +455,7 @@ public final class ReferenceSpectraWindow {
         placeholder.setWrapText(true);
         placeholder.setPadding(new Insets(0, 8, 0, 8));
         table.setPlaceholder(placeholder);
-        table.setTooltip(new Tooltip("Include this component when saving and unmixing. Double-click a name to edit "
-                + "it; it names the output channel and measurements."));
+        table.setTooltip(new Tooltip("Checked components are saved and unmixed. Double-click a name to rename it."));
 
         Button rename = new Button("Rename");
         rename.setTooltip(new Tooltip("Rename the selected component."));
@@ -511,8 +518,8 @@ public final class ReferenceSpectraWindow {
         perAuto.setToggleGroup(group);
         perClass.setToggleGroup(group);
         perAnnotation.setToggleGroup(group);
-        perAuto.setTooltip(new Tooltip("One component per class when every annotation has a class; otherwise one "
-                + "per annotation, named after the annotation."));
+        perAuto.setTooltip(
+                new Tooltip("One component per class if every annotation has one; otherwise one per annotation."));
         perClass.setTooltip(new Tooltip(
                 "Pool all annotations of a class into one reference. Every annotation " + "needs a class."));
         perAnnotation.setTooltip(new Tooltip("Make a separate reference from each annotation."));
@@ -586,6 +593,7 @@ public final class ReferenceSpectraWindow {
         curveTable.getColumns().setAll(List.of(check, name, note));
         curveTable.setEditable(true);
         curveTable.setPrefHeight(150);
+        curveTable.setTooltip(new Tooltip("Check the curves to add as components."));
         curveTable.setMinHeight(96);
         VBox.setVgrow(curveTable, Priority.ALWAYS);
 
@@ -622,11 +630,8 @@ public final class ReferenceSpectraWindow {
         sampleSelected.setToggleGroup(sample);
         sampleWhole.setToggleGroup(sample);
         sampleSelected.setSelected(true);
-        sampleSelected.setTooltip(new Tooltip(
-                "Sample the pixels for Find candidates and MCR-ALS from the annotations selected in the viewer."));
-        sampleWhole.setTooltip(
-                new Tooltip(
-                        "Sample the pixels for Find candidates and MCR-ALS from the whole image (random tiles when it is large)."));
+        sampleSelected.setTooltip(new Tooltip("Sample pixels from the annotations selected in the viewer."));
+        sampleWhole.setTooltip(new Tooltip("Sample pixels from the whole image (random tiles if it is large)."));
         ToggleGroup start = new ToggleGroup();
         startCandidates.setToggleGroup(start);
         startChecked.setToggleGroup(start);
@@ -642,11 +647,8 @@ public final class ReferenceSpectraWindow {
         pixelsSpinner.setTooltip(
                 new Tooltip("How many pixels to sample. 20,000-100,000 is usually enough; more is slower."));
         componentsSpinner.setTooltip(new Tooltip("How many spectra to find, including autofluorescence."));
-        npcSpinner.setTooltip(new Tooltip("Higher finds more distinct candidates but is slower. 4 suits most images. "
-                + "Finds the most distinct pixel spectra in the sample as starting points."));
-        noiseSpinner.setTooltip(
-                new Tooltip("An offset, in percent of the brightest candidate's mean, added before candidates are "
-                        + "ranked by how distinct they are. Raise it to keep dim, noisy pixels from being picked."));
+        npcSpinner.setTooltip(new Tooltip("Higher finds more distinct candidates but is slower. 4 suits most images."));
+        noiseSpinner.setTooltip(new Tooltip("Raise it to keep dim, noisy pixels from being picked as candidates."));
         itersSpinner.setTooltip(new Tooltip("Upper limit on refinement rounds."));
         tolSpinner.setTooltip(new Tooltip("Stop once a round improves the fit less than this."));
         restoreSpinner(pixelsSpinner, "mcr.samplePixels");
@@ -981,6 +983,7 @@ public final class ReferenceSpectraWindow {
             return;
         }
         TextInputDialog d = new TextInputDialog(r.name.get());
+        d.getEditor().setTooltip(new Tooltip("Names the output channel and measurements."));
         d.initOwner(stage);
         d.setTitle("Rename Reference Component");
         d.setHeaderText(null);
@@ -1536,7 +1539,9 @@ public final class ReferenceSpectraWindow {
         consent.setWrapText(true);
         TextField name = new TextField();
         name.setPromptText("Fluorophore name, e.g. DAPI or Alexa Fluor 568");
+        name.setTooltip(new Tooltip("Name to search FPbase for."));
         ListView<FpbaseClient.Entry> matches = new ListView<>();
+        matches.setTooltip(new Tooltip("Spectra on FPbase that match. Select one to download."));
         matches.setPrefHeight(160);
         matches.setCellFactory(lv -> new javafx.scene.control.ListCell<>() {
             @Override
@@ -1554,6 +1559,7 @@ public final class ReferenceSpectraWindow {
         download.setDefaultButton(true);
         download.setDisable(true);
         Button cancel = new Button("Cancel");
+        cancel.setTooltip(new Tooltip("Close without changes."));
         cancel.setCancelButton(true);
         cancel.setOnAction(e -> d.close());
         matches.getSelectionModel().selectedItemProperty().addListener((v, o, n) -> download.setDisable(n == null));
@@ -1668,6 +1674,7 @@ public final class ReferenceSpectraWindow {
         for (int i = 0; i < n; i++) {
             TextField f = new TextField(current == null ? "" : String.format(Locale.ROOT, "%.2f", current[i]));
             f.setPrefColumnCount(8);
+            f.setTooltip(new Tooltip("Center wavelength of this channel, in nm."));
             fields.add(f);
             String chName = facts != null && i < facts.channelNames().size()
                     ? facts.channelNames().get(i)
@@ -1676,9 +1683,12 @@ public final class ReferenceSpectraWindow {
         }
         TextField first = new TextField();
         first.setPrefColumnCount(6);
+        first.setTooltip(new Tooltip("Center of channel 1, in nm."));
         TextField step = new TextField();
         step.setPrefColumnCount(6);
+        step.setTooltip(new Tooltip("Spacing between channel centers, in nm."));
         Button fill = new Button("Fill");
+        fill.setTooltip(new Tooltip("Fill every channel from the first center and the step."));
         fill.setOnAction(e -> {
             try {
                 double a = Double.parseDouble(first.getText().strip());
@@ -1693,8 +1703,10 @@ public final class ReferenceSpectraWindow {
         Label error = new Label();
         error.setStyle(ERROR_TEXT);
         Button ok = new Button("OK");
+        ok.setTooltip(new Tooltip("Use these centers for this image."));
         ok.setDefaultButton(true);
         Button cancel = new Button("Cancel");
+        cancel.setTooltip(new Tooltip("Close without changes."));
         cancel.setCancelButton(true);
         cancel.setOnAction(e -> d.close());
         ok.setOnAction(e -> {
@@ -1835,6 +1847,7 @@ public final class ReferenceSpectraWindow {
             d.setTitle("Save Reference Set As");
             d.setHeaderText(null);
             d.setContentText("Name:");
+            d.getEditor().setTooltip(new Tooltip("Name of the reference set in this project."));
             Optional<String> got = d.showAndWait();
             if (got.isEmpty()) {
                 return;

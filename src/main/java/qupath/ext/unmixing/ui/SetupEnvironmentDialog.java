@@ -88,6 +88,7 @@ public class SetupEnvironmentDialog {
         rebuildButton.setTooltip(new Tooltip(
                 "Delete the environment and install it again, for example after an " + "interrupted download."));
         rebuildButton.setOnAction(e -> runBuild(true));
+        closeButton.setTooltip(new Tooltip("Close this window."));
         closeButton.setOnAction(e -> stage.close());
         closeButton.setCancelButton(true);
 

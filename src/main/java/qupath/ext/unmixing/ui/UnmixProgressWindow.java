@@ -91,15 +91,18 @@ public final class UnmixProgressWindow {
         summaryScroll.setManaged(false);
         VBox.setVgrow(summaryScroll, Priority.ALWAYS);
 
+        console.setTooltip(new Tooltip("Show the messages from the Python processes."));
         console.setOnAction(e -> PythonConsoleWindow.getInstance().show());
         cancel.setTooltip(new Tooltip("Stop after the current tile. Finished images are kept."));
         cancel.setOnAction(e -> confirmCancel());
+        openRecord.setTooltip(new Tooltip("Open the folder with this run's record and rerun script."));
         openRecord.setOnAction(e -> openRecord());
         openRecord.setVisible(false);
         openRecord.setManaged(false);
         openImage.setTooltip(new Tooltip("Open the new unmixed image in the viewer."));
         openImage.setVisible(false);
         openImage.setManaged(false);
+        close.setTooltip(new Tooltip("Close this window."));
         close.setOnAction(e -> stage.close());
         close.setVisible(false);
         close.setManaged(false);

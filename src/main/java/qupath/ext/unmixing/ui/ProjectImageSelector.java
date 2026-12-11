@@ -170,6 +170,7 @@ public class ProjectImageSelector extends VBox {
             }
         }));
         listView.setPrefHeight(280);
+        listView.setTooltip(new Tooltip("Check the images to include."));
         VBox.setVgrow(listView, Priority.ALWAYS);
 
         // --- Select all / none (operate on the visible/filtered rows) ---

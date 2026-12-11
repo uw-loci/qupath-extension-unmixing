@@ -188,15 +188,15 @@ public final class UnmixPreviewWindow {
         progress.setPrefWidth(160);
         ToggleGroup g = new ToggleGroup();
         ownRange.setToggleGroup(g);
+        ownRange.setTooltip(new Tooltip("Scale each panel to its own values."));
+        sameRange.setTooltip(new Tooltip("Scale every component panel the same, to compare them."));
         sameRange.setToggleGroup(g);
         ownRange.setSelected(true);
         g.selectedToggleProperty().addListener((v, o, n) -> showPanels());
         scaling.getItems().setAll(SCALINGS.keySet());
         scaling.setValue(scaling.getItems().get(0));
-        scaling.setTooltip(new Tooltip("How values are scaled to gray. A percentile range ignores the darkest"
-                + " and brightest pixels (0.5 % or 2 % at each end), so a few very bright pixels, for"
-                + " example saturated ones, do not turn the rest of a panel black. Display only:"
-                + " values, saved images and run records do not change."));
+        scaling.setTooltip(
+                new Tooltip("How values map to gray. Percentiles ignore a few extreme pixels. Display only."));
         scaling.setAccessibleText("Contrast");
         scaling.valueProperty().addListener((v, o, n) -> showPanels());
         panels.setRowValignment(javafx.geometry.VPos.TOP);
@@ -220,6 +220,7 @@ public final class UnmixPreviewWindow {
             }
         });
         Button close = new Button("Close");
+        close.setTooltip(new Tooltip("Close the preview. Nothing was saved."));
         close.setCancelButton(true);
         close.setOnAction(e -> stage.hide());
         Region spacer = new Region();
