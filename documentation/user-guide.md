@@ -7,6 +7,13 @@ spectra between QuPath and LUMIC, measures annotation spectra, checks your data 
 computes the residual channel, and records what it did. Please [cite LUMIC](#citing) when you
 publish results.
 
+**LUMIC's own instructions.** For the method, and for using LUMIC from Python or napari without
+QuPath, read LUMIC's documentation, tutorials and examples (https://cci-gu-sweden.github.io/lumic/),
+its source (https://github.com/CCI-GU-Sweden/lumic), and the same team's napari plugin
+(`napari-lumic-cci`, https://pypi.org/project/napari-lumic-cci/). Their tutorial dataset, BioImage
+Archive S-BIAD4448 (https://www.ebi.ac.uk/biostudies/bioimages/studies/S-BIAD4448), also runs in
+this extension: see the [worked example](#worked-example).
+
 **For research use only.** The extension and LUMIC have not been validated for clinical or
 diagnostic use; do not use their results to make decisions about patient care.
 

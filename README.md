@@ -142,7 +142,7 @@ diagnostic use; do not use their results to make decisions about patient care.
 | LUMIC's COS-7 example (BioImage Archive S-BIAD4448): 32-band ZEISS LSM 880 lambda stack, 3 dyes | LUMIC called directly, same references | identical: 0 of 6,786,048 values differ |
 | the same, references from single-laser images of the same field | each dye's single-laser image | r 0.983 (DAPI), 0.901 (Oregon Green 488), 0.967 (TMR) |
 | Guo et al. 2024: 8 Pdot stains in 8 channels, 3 under 3 lasers | SciPy reproduction of the authors' unmixing | identical: 0 of 33,554,432 and 0 of 12,582,912 values differ |
-| Follicular lymphoma Vectra core: 35 bands, 7 stains plus autofluorescence | inForm | r 0.98-1.00 for the 7 stains after rescaling the references to the core's exposures outside QuPath; autofluorescence not reproduced |
+| Follicular lymphoma Vectra core: 35 bands, 7 stains plus autofluorescence | inForm | r 0.98-1.00 for the 7 stains, with the references rescaled to the core's exposures read from the `.im3` files (the default); autofluorescence not reproduced |
 | PerkinElmer LuCa: 5-filter scan, 8 components | inForm, best case | r 0.725-0.974 for all 8 (L2); whole 24,960 x 34,560 slide unmixed with 4 components in 9-14 min |
 
 | Platform | State |
