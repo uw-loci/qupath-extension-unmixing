@@ -29,6 +29,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import qupath.ext.unmixing.analysis.UnmixingSettings;
 import qupath.ext.unmixing.preferences.UnmixingPreferences;
+import qupath.ext.unmixing.service.ApposeEnvLocation;
 import qupath.ext.unmixing.service.ApposeUnmixingService;
 import qupath.fx.dialogs.Dialogs;
 
@@ -39,6 +40,8 @@ public class SetupEnvironmentDialog {
 
     private final Stage stage;
     private final Label statusLabel = new Label();
+    private final Label runningNote = new Label();
+    private javafx.scene.Node locationRow;
     private final ProgressBar progressBar = new ProgressBar();
     private final Button buildButton = new Button("Build environment");
     private final Button rebuildButton = new Button("Rebuild environment");
@@ -69,16 +72,14 @@ public class SetupEnvironmentDialog {
         about.setWrapText(true);
         about.setMaxWidth(420);
 
-        Path configured = ApposeUnmixingService.configuredEnvironmentPath();
-        Path running = ApposeUnmixingService.getEnvironmentPath();
-        String location = "Location: " + configured;
-        if (!running.equals(configured)) {
-            location += "\nRunning now from " + running + " until Rebuild environment or a QuPath restart.";
-        }
-        Label pathLabel = new Label(location);
-        pathLabel.setWrapText(true);
-        pathLabel.setMaxWidth(420);
-        pathLabel.setStyle("-fx-opacity: 0.75; -fx-font-size: 11px;");
+        Label locationHeader = new Label("Location:");
+        locationRow = ApposeEnvLocation.locationRow(
+                stage, UnmixingPreferences::getEnvBaseDir, UnmixingPreferences::setEnvBaseDir, this::refreshStatus);
+        runningNote.setWrapText(true);
+        runningNote.setMaxWidth(420);
+        runningNote.setStyle("-fx-opacity: 0.75; -fx-font-size: 11px;");
+        runningNote.managedProperty().bind(runningNote.textProperty().isNotEmpty());
+        runningNote.visibleProperty().bind(runningNote.managedProperty());
 
         statusLabel.setWrapText(true);
         statusLabel.setMaxWidth(420);
@@ -122,7 +123,7 @@ public class SetupEnvironmentDialog {
                 10,
                 header,
                 about,
-                pathLabel,
+                new VBox(4, locationHeader, locationRow, runningNote),
                 statusLabel,
                 buttons,
                 new Separator(),
@@ -151,6 +152,12 @@ public class SetupEnvironmentDialog {
     }
 
     private void refreshStatus() {
+        Path configured = ApposeUnmixingService.configuredEnvironmentPath();
+        Path running = ApposeUnmixingService.getEnvironmentPath();
+        runningNote.setText(
+                running.equals(configured)
+                        ? ""
+                        : "Running now from " + running + " until Rebuild environment or a QuPath restart.");
         boolean built = ApposeUnmixingService.isEnvironmentBuilt();
         statusLabel.setText(
                 built
@@ -253,6 +260,7 @@ public class SetupEnvironmentDialog {
         buildButton.setDisable(busy || ApposeUnmixingService.isEnvironmentBuilt());
         rebuildButton.setDisable(busy);
         closeButton.setDisable(busy);
+        locationRow.setDisable(busy);
         stage.getScene().setCursor(busy ? javafx.scene.Cursor.WAIT : javafx.scene.Cursor.DEFAULT);
     }
 

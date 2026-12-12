@@ -72,6 +72,7 @@ import qupath.ext.unmixing.preferences.UnmixingPreferences;
 import qupath.ext.unmixing.run.RunRecord;
 import qupath.ext.unmixing.run.UnmixingPaths;
 import qupath.ext.unmixing.scripting.UnmixingScripts;
+import qupath.ext.unmixing.service.ApposeEnvLocation;
 import qupath.ext.unmixing.service.ApposeUnmixingService;
 import qupath.ext.unmixing.service.WorkerSizing;
 import qupath.ext.unmixing.spectra.ReferenceSet;
@@ -1719,18 +1720,11 @@ public final class UnmixImagesDialog {
     }
 
     private boolean confirmSetup() {
-        Alert alert = new Alert(
-                Alert.AlertType.CONFIRMATION,
-                "Unmixing needs its Python environment, which is not set up yet. Download about 700 MB now "
-                        + "(several minutes, once)?",
-                new ButtonType("Set up and run", ButtonBar.ButtonData.OK_DONE),
-                ButtonType.CANCEL);
-        alert.initOwner(stage);
-        alert.initModality(Modality.WINDOW_MODAL);
-        alert.setTitle("Spectral Unmixing Setup");
-        alert.setHeaderText(null);
-        return alert.showAndWait()
-                .map(b -> b.getButtonData() == ButtonBar.ButtonData.OK_DONE)
-                .orElse(false);
+        return ApposeEnvLocation.confirmFirstBuild(
+                stage,
+                UnmixingPreferences::getEnvBaseDir,
+                UnmixingPreferences::setEnvBaseDir,
+                "about 700 MB",
+                "Set up and run");
     }
 }

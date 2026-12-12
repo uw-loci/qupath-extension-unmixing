@@ -88,6 +88,7 @@ import qupath.ext.unmixing.refs.ScriptRunner;
 import qupath.ext.unmixing.run.RunHistory;
 import qupath.ext.unmixing.run.RunRecord;
 import qupath.ext.unmixing.run.UnmixingPaths;
+import qupath.ext.unmixing.service.ApposeEnvLocation;
 import qupath.ext.unmixing.service.ApposeUnmixingService;
 import qupath.ext.unmixing.spectra.DetectorSpec;
 import qupath.ext.unmixing.spectra.FpbaseClient;
@@ -1448,19 +1449,12 @@ public final class ReferenceSpectraWindow {
     }
 
     private boolean confirmSetup() {
-        Alert alert = new Alert(
-                Alert.AlertType.CONFIRMATION,
-                "Building references needs the Python environment, which is not set up yet. Download about 700 MB "
-                        + "now (several minutes, once)?",
-                new ButtonType("Set up and continue", ButtonBar.ButtonData.OK_DONE),
-                ButtonType.CANCEL);
-        alert.initOwner(stage);
-        alert.initModality(Modality.WINDOW_MODAL);
-        alert.setTitle("Reference Spectra Setup");
-        alert.setHeaderText(null);
-        return alert.showAndWait()
-                .filter(b -> b.getButtonData() == ButtonBar.ButtonData.OK_DONE)
-                .isPresent();
+        return ApposeEnvLocation.confirmFirstBuild(
+                stage,
+                UnmixingPreferences::getEnvBaseDir,
+                UnmixingPreferences::setEnvBaseDir,
+                "about 700 MB",
+                "Set up and continue");
     }
 
     // ---------------------------------------------------------------- curves

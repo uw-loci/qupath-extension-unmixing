@@ -86,22 +86,26 @@ abundance in a 60:40 ratio, and a residual near zero.
 ### First run: set up the Python environment
 
 The extension offers to set it up the first time it needs it: when you first build reference
-spectra (the question ends "Download about 700 MB now (several minutes, once)?" and the button is
-**Set up and continue**), or when you first press **Run** in Unmix Images (**Set up and run**). To
-set it up ahead of time:
+spectra (button **Set up and continue**), or when you first press **Run** in Unmix Images
+(**Set up and run**). The question shows the folder the environment will go in, with
+**Change...** and **Use default**, so you can choose before anything is downloaded. To set it up
+ahead of time:
 
 1. Choose **Extensions > Spectral Unmixing > Set up Python environment...**.
-2. The **Spectral Unmixing Environment** window shows the location and whether the environment is
-   built. Press **Build environment**.
+2. The **Spectral Unmixing Environment** window shows the location (with **Change...** and
+   **Use default**) and whether the environment is built. Press **Build environment**.
 3. Wait for "Setup complete: LUMIC 0.1.0". If it fails, the window says "Setup failed: " and the
    reason; see [Troubleshooting](#troubleshooting).
 
 The environment goes to `~/.local/share/appose/qupath-unmixing` unless you set **Edit >
 Preferences > Spectral Unmixing > Python environment location**. **Rebuild environment** deletes
 it and installs it again. The environment installs a fixed list of tested package versions shipped
-with the extension (a lockfile), so every computer gets the same ones. The package downloader also
-keeps a cache of downloaded packages in your home folder, which the location preference does not
-move.
+with the extension (a lockfile), so every computer gets the same ones. The package downloader keeps
+a cache of downloaded packages: with the default location it is in your home folder; with a chosen
+location it is in `pixi-cache` beside the environment, so nothing large lands in your home folder.
+On a shared computer, one person can build the environment in a shared folder and everyone else
+can set **Python environment location** to that folder; two people building at the same time would
+collide.
 
 **Next:** build a reference set (task 1, from annotations, or task 2, from fluorophore curves),
 then unmix the image (task 4). [The README's Quick start](../README.md#quick-start) is the short version, and the
@@ -1598,7 +1602,7 @@ Under **Edit > Preferences > Spectral Unmixing**:
 
 | Preference | Default | Meaning |
 |---|---|---|
-| Python environment location | blank (`~/.local/share/appose`) | Folder the Python environment is built under. Set it when your home folder has a quota; the package downloader's cache stays in the home folder regardless. Takes effect after restarting QuPath, or at once with **Set up Python environment... > Rebuild environment**. The old environment is left alone; you are asked about removing it only after the new one works. |
+| Python environment location | blank (`~/.local/share/appose`) | Folder the Python environment is built under. Also offered before the first download. Set it when your home folder has a quota or the computer is shared; with a chosen folder the package downloader's cache goes in `pixi-cache` beside the environment. Takes effect after restarting QuPath, or at once with **Set up Python environment... > Rebuild environment**. The old environment is left alone; you are asked about removing it only after the new one works. |
 | Python processes | 0 | How many Python processes unmix at once. 0 = automatic (half the CPU cores, at most 4, fewer when free memory is short). Details below the table. |
 | Use the GPU solver (NVIDIA) | off | Solve the abundances on an NVIDIA graphics card; needs the optional GPU environment. See [Faster on an NVIDIA graphics card](#gpu-solver). Takes effect at the next run. |
 | GPU device (all Appose extensions) | auto | Which NVIDIA card the GPU solver uses. One setting shared with the other extensions that use Appose (the library several QuPath extensions use to run Python); auto picks the card with the most free memory. |

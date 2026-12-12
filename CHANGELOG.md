@@ -2,6 +2,13 @@
 
 ## 0.1.1 (unreleased)
 
+- Before the first download, the setup question and the **Set up Python environment** window show
+  where the environment will go, with **Change...** and **Use default**.
+- With a chosen location, the package downloader's cache goes in `pixi-cache` beside the
+  environment instead of the home folder.
+- The Python console opens however it was first requested (a script asking for it from a
+  background thread left it unable to open).
+
 ## 0.1.0 (2026-12-11)
 
 First release. The unmixing method, reference refinement and candidate search are LUMIC 0.1.0's

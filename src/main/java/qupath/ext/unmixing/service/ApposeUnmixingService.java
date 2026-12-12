@@ -47,6 +47,7 @@ public class ApposeUnmixingService {
     private static final String PIXI_LOCK_RESOURCE = RESOURCE_BASE + "pixi.lock";
     private static final String SCRIPTS_BASE = RESOURCE_BASE + "scripts/";
     private static final String ENV_NAME = "qupath-unmixing";
+
     private static final String PIXI_GPU_TOML_RESOURCE = RESOURCE_BASE + "pixi-gpu.toml";
     private static final String PIXI_GPU_LOCK_RESOURCE = RESOURCE_BASE + "pixi-gpu.lock";
     private static final String GPU_ENV_NAME = "qupath-unmixing-gpu";
@@ -249,6 +250,7 @@ public class ApposeUnmixingService {
                 if (configuredDir != null) {
                     Files.createDirectories(configuredDir);
                     envBuilder.base(configuredDir.toFile());
+                    envBuilder.env(ApposeEnvLocation.pixiCacheEnv(configuredDir));
                 }
                 environment = envBuilder.build();
                 logger.info("Appose environment at {}", environment.base());
@@ -542,6 +544,7 @@ public class ApposeUnmixingService {
         if (configured != null) {
             Files.createDirectories(configured);
             builder.base(configured.toFile());
+            builder.env(ApposeEnvLocation.pixiCacheEnv(configured));
         }
         Environment env;
         try {

@@ -139,6 +139,12 @@ public final class UnmixingPreferences {
         return envBaseDir.get();
     }
 
+    /** @param dir base directory for the environment, or "" for the Appose default */
+    public static void setEnvBaseDir(String dir) {
+        installPreferences();
+        envBaseDir.set(dir == null ? "" : dir.strip());
+    }
+
     /** @return directory an environment was last built at, or "" */
     public static String getEnvLastBuiltDir() {
         installPreferences();

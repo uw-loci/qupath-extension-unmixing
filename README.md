@@ -117,11 +117,13 @@ Python 3.12, LUMIC 0.1.0 and their dependencies into a private environment. It t
 minutes once. The environment itself needs about 700 MB of disk (663 MB measured on Linux); the
 packages it is built from also stay in the package downloader's cache. Nothing is installed
 system-wide. It installs a fixed list of tested package versions shipped with the extension (a
-lockfile), so every computer gets the same ones. The default location is
+lockfile), so every computer gets the same ones. Before the first download the extension shows
+where the environment will go and offers **Change...**: the default is
 `~/.local/share/appose/qupath-unmixing` (`~` is your home folder, for example `C:\Users\<you>` on
-Windows); to put it somewhere else (for example when your home folder has a quota), set **Edit >
-Preferences > Spectral Unmixing > Python environment location**. That setting does not move the
-package downloader's cache, which stays in your home folder and counts against a quota too.
+Windows). On a shared or managed computer, or when your home folder has a quota, choose a folder on
+a disk with space. With a chosen folder the package downloader's cache goes there too, in
+`pixi-cache`, so nothing large lands in your home folder. The same setting is **Edit > Preferences
+> Spectral Unmixing > Python environment location**.
 
 **Optional GPU environment.** The GPU solver needs a second environment (Python, LUMIC and CuPy;
 about 210 MB to download, 300 MB on Windows, and 1.1 GB on disk), downloaded only when you press
