@@ -1,5 +1,7 @@
 # Changelog
 
+## 0.1.1 (unreleased)
+
 ## 0.1.0 (2026-12-11)
 
 First release. The unmixing method, reference refinement and candidate search are LUMIC 0.1.0's
