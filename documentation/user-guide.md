@@ -739,6 +739,11 @@ and read in scripts with `entry.getMetadata()`) hold what it is (**Unmixing line
 component, one weight per channel, as JSON), when it was made, the reference set and its SHA-256,
 and the comparison below. The run is listed in **Run history** as **Linear channels**.
 
+**On Windows, the source image stays locked until QuPath exits** once a linear-channels entry
+has been opened: closing the entry or the project does not release the file, so it cannot be
+moved, renamed or deleted until you quit QuPath. (QuPath does not close the image underneath a
+computed entry.)
+
 **More components than channels is refused.** With fewer channels than components, many
 different mixes fit every pixel exactly, so a linear answer would be one arbitrary choice among
 them. The button is then off, and its tooltip says so; use **Run**, which writes the unmixed image

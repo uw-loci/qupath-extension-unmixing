@@ -73,7 +73,7 @@ The user guide explains each point: [Can the stains be told apart?](documentatio
 
 ## Status
 
-**0.1.0, not released yet.** LUMIC 0.1.0 is itself labeled Alpha by its authors, so results and
+**0.1.0, released 2026-12-11.** LUMIC 0.1.0 is itself labeled Alpha by its authors, so results and
 its interface may change between LUMIC versions; this extension pins one exact LUMIC version.
 Read [What it can and cannot unmix](#what-it-can-and-cannot-unmix) and the user guide's
 [Limitations](documentation/user-guide.md#limitations) before relying on it.
@@ -95,7 +95,7 @@ diagnostic use; do not use their results to make decisions about patient care.
 | Platform | State |
 |---|---|
 | Linux x64 | Tested in QuPath 0.7 |
-| Windows x64 | Automated tests pass on Windows; not yet run inside QuPath on Windows |
+| Windows x64 | Run in QuPath 0.7 on Windows 11: environment build, unmixing, Python console, Poisson solver, saturation report, linear channels, Preview. Not yet run there: Cancel, FPbase download, GPU solver |
 | macOS, Apple silicon | The Python environment is built for it; not tested |
 | macOS, Intel | **Not supported**: LUMIC needs `pylibCZIrw`, which publishes no Intel-Mac build |
 
@@ -103,12 +103,13 @@ Requirements: QuPath 0.7.
 
 ## Installation
 
-The extension is not in an extension catalog yet. When it is released it will be listed in the
-catalog https://github.com/uw-loci/qupath-catalog-mikenelson: in QuPath, open **Extensions >
-Manage extensions**, add that catalog by its URL, and install **Spectral Unmixing (LUMIC)**. Until
-then, build the jar ([below](#building-from-source)) or take it from a GitHub release when one
-exists, drag `qupath-extension-unmixing-<version>-all.jar` onto the QuPath window (or copy it into
-QuPath's extensions folder), and restart QuPath.
+**From the catalog (recommended):** in QuPath, open **Extensions > Manage extensions**, add the
+catalog https://github.com/uw-loci/qupath-catalog-mikenelson by its URL, and install
+**Spectral Unmixing (LUMIC)**. QuPath then tells you when an update is available.
+
+**By hand:** download `qupath-extension-unmixing-<version>-all.jar` from the
+[Releases page](https://github.com/uw-loci/qupath-extension-unmixing/releases), drag it onto the
+QuPath window (or copy it into QuPath's extensions folder), and restart QuPath.
 
 **The Python environment.** The first time you unmix or build references (or when you choose
 **Extensions > Spectral Unmixing > Set up Python environment...**), the extension downloads

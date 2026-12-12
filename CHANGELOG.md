@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-11)
 
 First release. The unmixing method, reference refinement and candidate search are LUMIC 0.1.0's
 (Centre for Cellular Imaging, University of Gothenburg; https://doi.org/10.5281/zenodo.24505172).
