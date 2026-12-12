@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.1 (unreleased)
+## 0.1.1 (2026-12-11)
 
 - Before the first download, the setup question and the **Set up Python environment** window show
   where the environment will go, with **Change...** and **Use default**.

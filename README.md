@@ -73,7 +73,7 @@ The user guide explains each point: [Can the stains be told apart?](documentatio
 
 ## Status
 
-**0.1.0, released 2026-12-11.** LUMIC 0.1.0 is itself labeled Alpha by its authors, so results and
+**0.1.1, released 2026-12-11.** LUMIC 0.1.0 is itself labeled Alpha by its authors, so results and
 its interface may change between LUMIC versions; this extension pins one exact LUMIC version.
 Read [What it can and cannot unmix](#what-it-can-and-cannot-unmix) and the user guide's
 [Limitations](documentation/user-guide.md#limitations) before relying on it.

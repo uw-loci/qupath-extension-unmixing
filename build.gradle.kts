@@ -13,7 +13,7 @@ plugins {
 qupathExtension {
     name = "qupath-extension-unmixing"
     group = "io.github.uw-loci"
-    version = "0.1.1-SNAPSHOT"
+    version = "0.1.1"
     description = "Spectral unmixing in QuPath using LUMIC (Linear Unmixing for Microscopy, CCI, University of Gothenburg) via Appose."
     automaticModule = "io.github.uw.loci.extension.unmixing"
 }
