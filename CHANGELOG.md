@@ -2,6 +2,9 @@
 
 ## 0.1.2 (unreleased)
 
+- A script preview box that reaches past the image edge works on QuPath 0.7.1 as on 0.7.0: the
+  part outside the image reads as zero (0.7.1 refused the read).
+
 ## 0.1.1 (2026-12-11)
 
 - Before the first download, the setup question and the **Set up Python environment** window show

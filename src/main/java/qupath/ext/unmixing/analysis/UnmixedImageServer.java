@@ -197,7 +197,7 @@ public final class UnmixedImageServer extends AbstractTileableImageServer {
             return image(zeros, w, h);
         }
         RegionRequest rr = RegionRequest.createInstance(source.getPath(), 1.0, sx, sy, w, h, z, t);
-        BufferedImage img = source.readRegion(rr);
+        BufferedImage img = RegionReads.readRegionPadded(source, rr);
         int c = source.nChannels();
         float[] chw = new float[c * w * h];
         Raster raster = img.getRaster();

@@ -255,7 +255,8 @@ public record RemixScore(
             if (w <= 0 || h <= 0) {
                 continue;
             }
-            BufferedImage img = server.readRegion(
+            BufferedImage img = RegionReads.readRegionPadded(
+                    server,
                     RegionRequest.createInstance(server.getPath(), 1.0, x, y, w, h, bounds.getZ(), bounds.getT()));
             if (img == null) {
                 continue;
