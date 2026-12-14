@@ -1282,6 +1282,94 @@ class UnmixImageJobTest {
         assertEquals("run-1", savedCopy.getMetadata().get(UnmixedEntry.KEY_RUN));
     }
 
+    /** The entry, except that saving its image data fails as on a full disk. */
+    @SuppressWarnings("unchecked")
+    static ProjectImageEntry<BufferedImage> saveFails(ProjectImageEntry<BufferedImage> real) {
+        return (ProjectImageEntry<BufferedImage>) java.lang.reflect.Proxy.newProxyInstance(
+                ProjectImageEntry.class.getClassLoader(), new Class<?>[] {ProjectImageEntry.class}, (p, m, args) -> {
+                    if ("saveImageData".equals(m.getName())) {
+                        throw new IOException("No space left on device");
+                    }
+                    try {
+                        return m.invoke(real, args);
+                    } catch (java.lang.reflect.InvocationTargetException e) {
+                        throw e.getCause();
+                    }
+                });
+    }
+
+    /** The project, except that the data of every entry it adds from now on cannot be saved. */
+    @SuppressWarnings("unchecked")
+    static Project<BufferedImage> addedEntriesFailToSave(Project<BufferedImage> real) {
+        return (Project<BufferedImage>) java.lang.reflect.Proxy.newProxyInstance(
+                Project.class.getClassLoader(), new Class<?>[] {Project.class}, (p, m, args) -> {
+                    try {
+                        Object out = m.invoke(real, args);
+                        if ("addImage".equals(m.getName())) {
+                            return saveFails((ProjectImageEntry<BufferedImage>) out);
+                        }
+                        return out;
+                    } catch (java.lang.reflect.InvocationTargetException e) {
+                        throw e.getCause();
+                    }
+                });
+    }
+
+    private static void assertEveryEntryHasItsFile(Project<BufferedImage> project) throws IOException {
+        for (ProjectImageEntry<BufferedImage> e : project.getImageList()) {
+            for (URI uri : e.getURIs()) {
+                assertTrue(Files.exists(Path.of(uri)), e.getImageName() + " points to a missing file: " + uri);
+            }
+        }
+    }
+
+    @Test
+    void aFailedSaveOfTheSourceImageLeavesTheNewEntryItsFile() throws Exception {
+        ProjectImageEntry<BufferedImage> other = addImage("other_32ch.ome.tif", 32);
+
+        BatchOutcome batch = UnmixingScripts.createJob(
+                        project,
+                        List.of(new UnmixImageJob.Target(saveFails(other), null, null)),
+                        refsName,
+                        opts(),
+                        new FakeEngine(refs.values()))
+                .run();
+
+        UnmixOutcome o = batch.images().get(0);
+        assertFalse(o.isComplete(), o.toString());
+        assertTrue(o.message().contains("No space left on device"), o.toString());
+        assertEveryEntryHasItsFile(project);
+        RunRecord.ImageResult rec = RunRecord.read(
+                        UnmixingPaths.forProject(project).runJson(batch.runId()))
+                .images
+                .get(0);
+        assertNotNull(rec.outputEntryId, "the record names the entry that was added");
+        assertNotNull(rec.outputFile, "the record names the file that was kept");
+    }
+
+    @Test
+    void aNewEntryWhoseDataCannotBeSavedIsRemovedFromTheProject() throws Exception {
+        Project<BufferedImage> failing = addedEntriesFailToSave(project);
+        int before = project.getImageList().size();
+        Map<String, String> metadata = new LinkedHashMap<>();
+        metadata.put(UnmixedEntry.KEY_RUN, "run-1");
+        metadata.put(UnmixedEntry.KEY_REFERENCE_SET, refsName);
+
+        IOException e = org.junit.jupiter.api.Assertions.assertThrows(
+                IOException.class,
+                () -> UnmixedEntry.addOrRefresh(
+                        failing,
+                        entry,
+                        List.of(),
+                        tmp.resolve("images/bands_32ch.ome.tif"),
+                        "bands unmixed",
+                        metadata,
+                        false));
+
+        assertTrue(e.getMessage().contains("No space left on device"), e.toString());
+        assertEquals(before, project.getImageList().size(), "no entry is left for an image that was not saved");
+    }
+
     /** Exact least squares for two components, with L1 scaling when asked. */
     static class FakeEngine implements UnmixImageJob.Engine {
         final double[][] basis;

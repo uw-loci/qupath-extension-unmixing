@@ -193,7 +193,14 @@ public final class UnmixedEntry {
             entry.setImageName(uniqueName(project, name, entry, metadata.get(KEY_RUN)));
             int copied = addMissing(data.getHierarchy(), annotations);
             entry.getMetadata().putAll(metadata);
-            entry.saveImageData(data);
+            try {
+                entry.saveImageData(data);
+            } catch (IOException | RuntimeException e) {
+                if (existing == null) {
+                    project.removeImage(entry, true);
+                }
+                throw e;
+            }
             try {
                 entry.setThumbnail(qupath.lib.gui.commands.ProjectCommands.getThumbnailRGB(server));
             } catch (IOException | RuntimeException | LinkageError e) {

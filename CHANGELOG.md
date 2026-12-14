@@ -10,6 +10,10 @@
   not saved and the run lists a warning.
 - In a project run from the **Unmix Images** dialog, an image open in any viewer, not only the main
   one, runs on its open data and is not saved behind the viewer.
+- A failure after the unmixed image was added to the project (for example a full disk while
+  saving) no longer deletes the file the new entry points to; the run record keeps the entry and
+  the file. A new entry whose own data cannot be saved is removed again instead of staying in
+  the project without data (unmixed images and linear-unmixing entries).
 
 ## 0.1.1 (2026-12-11)
 

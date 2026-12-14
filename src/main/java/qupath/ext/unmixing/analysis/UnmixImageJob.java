@@ -634,31 +634,25 @@ public final class UnmixImageJob {
             doneCount++;
         } catch (CanceledException e) {
             Thread.interrupted(); // file and record writes below must not see the interrupt
-            deleteQuietly(temp);
-            deleteFileQuietly(outputFile);
+            discardOutput(temp, r);
             r.status = RunRecord.STATUS_CANCELED;
             r.message = "Stopped by you.";
-            r.outputFile = null;
             log.event("%s: stopped by the user", t.name());
             throw e;
         } catch (IOException | RuntimeException e) {
             if (canceled) {
                 Thread.interrupted();
-                deleteQuietly(temp);
-                deleteFileQuietly(outputFile);
+                discardOutput(temp, r);
                 r.status = RunRecord.STATUS_CANCELED;
                 r.message = "Stopped by you.";
-                r.outputFile = null;
                 throw new CanceledException();
             }
             Thread.interrupted();
-            deleteQuietly(temp);
-            deleteFileQuietly(outputFile);
+            discardOutput(temp, r);
             String why = e.getMessage() == null ? e.toString() : e.getMessage();
             logger.error("Unmixing {} failed: {}", t.name(), why, e);
             r.status = RunRecord.STATUS_FAILED;
             r.message = why;
-            r.outputFile = null;
             log.event("%s failed: %s", t.name(), why);
             failedCount++;
         } finally {
@@ -666,6 +660,18 @@ public final class UnmixImageJob {
             if (opened) {
                 closeQuietly(data.getServer());
             }
+        }
+    }
+
+    /**
+     * Removes what a stopped or failed image left behind: the temporary folder and, unless a
+     * project entry already points to it, the output file (then also cleared from the record).
+     */
+    private void discardOutput(Path temp, RunRecord.ImageResult r) {
+        deleteQuietly(temp);
+        if (outputFile != null || r.outputEntryId == null) {
+            deleteFileQuietly(outputFile);
+            r.outputFile = null;
         }
     }
 
@@ -806,6 +812,8 @@ public final class UnmixImageJob {
                     outName,
                     entryMetadata(t, record, bounds, fp, gpuProduced(stats)),
                     "update".equals(settings.existing()));
+            // The project entry now points to the file; a later failure must not delete it.
+            outputFile = null;
             result.outputEntryId = added.entry().getID();
             result.outputEntryName = added.entry().getImageName();
             result.entryDecision = added.decision();

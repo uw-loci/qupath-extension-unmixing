@@ -97,6 +97,22 @@ class LinearEntryTest {
     }
 
     @Test
+    void anEntryWhoseDataCannotBeSavedIsRemovedFromTheProject() {
+        java.io.IOException e = assertThrows(
+                java.io.IOException.class,
+                () -> LinearEntry.create(
+                        UnmixImageJobTest.addedEntriesFailToSave(project),
+                        imageData,
+                        "egfp_mcherry",
+                        Map.of("compare", false),
+                        null,
+                        null));
+
+        assertTrue(e.getMessage().contains("No space left on device"), e.toString());
+        assertEquals(1, project.getImageList().size(), "no entry is left for an image that was not saved");
+    }
+
+    @Test
     void theEntrySurvivesAReopenAndItsPixelsAreTheWeightedSums() throws Exception {
         var engine = new UnmixImageJobTest.FakeEngine(refs.values());
         LinearEntry.Created made =

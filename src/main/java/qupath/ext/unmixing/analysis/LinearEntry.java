@@ -413,7 +413,12 @@ public final class LinearEntry {
             }
         }
         ImageData<BufferedImage> data = new ImageData<>(virtual, hierarchy, ImageData.ImageType.FLUORESCENCE);
-        entry.saveImageData(data);
+        try {
+            entry.saveImageData(data);
+        } catch (IOException | RuntimeException e) {
+            project.removeImage(entry, true);
+            throw e;
+        }
         try {
             entry.setThumbnail(qupath.lib.gui.commands.ProjectCommands.getThumbnailRGB(virtual));
         } catch (IOException | RuntimeException | LinkageError e) {
