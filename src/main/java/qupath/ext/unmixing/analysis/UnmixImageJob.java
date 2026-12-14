@@ -21,11 +21,14 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -166,8 +169,8 @@ public final class UnmixImageJob {
      * One image to unmix.
      *
      * @param entry the project entry
-     * @param imageData the open image data, or null to read it from {@code entry} (it is then saved
-     *     with the workflow step or measurements, and closed)
+     * @param imageData the open image data, or null to read it from {@code entry} (the workflow
+     *     step or measurements are then added to the entry's data as saved at that moment)
      * @param regionAnnotations the region for {@code region = "annotations"} without a class, else null
      */
     public record Target(
@@ -179,6 +182,33 @@ public final class UnmixImageJob {
         public String name() {
             return entry.getImageName();
         }
+    }
+
+    /**
+     * The targets of a project run. An image that is open runs on its open data, which is not saved
+     * by the run; the others are read from the project.
+     *
+     * @param project the project
+     * @param entries the images to unmix
+     * @param openData the image data open in the viewers; null elements are ignored
+     * @return one target per entry, in order
+     */
+    public static List<Target> projectTargets(
+            Project<BufferedImage> project,
+            Collection<ProjectImageEntry<BufferedImage>> entries,
+            Collection<ImageData<BufferedImage>> openData) {
+        Map<ProjectImageEntry<BufferedImage>, ImageData<BufferedImage>> open = new HashMap<>();
+        for (ImageData<BufferedImage> d : openData) {
+            ProjectImageEntry<BufferedImage> e = d == null ? null : project.getEntry(d);
+            if (e != null) {
+                open.putIfAbsent(e, d);
+            }
+        }
+        List<Target> targets = new ArrayList<>();
+        for (ProjectImageEntry<BufferedImage> e : entries) {
+            targets.add(new Target(e, open.get(e), null));
+        }
+        return targets;
     }
 
     /** Steps shown to users, in order. */
@@ -597,7 +627,9 @@ public final class UnmixImageJob {
                 unmixToImage(t, data, region, r, record, temp, log, corr);
             }
             if (opened) {
-                t.entry().saveImageData(data);
+                saveToEntry(t, data, region, log);
+            } else {
+                addWorkflowStep(data, region);
             }
             doneCount++;
         } catch (CanceledException e) {
@@ -788,7 +820,6 @@ public final class UnmixImageJob {
                     "%s: project entry '%s': %s (%d annotations copied); fingerprint %s",
                     t.name(), added.entry().getImageName(), added.decision(), added.annotationsCopied(), fp.sha256());
         }
-        addWorkflowStep(data, region);
         result.status = RunRecord.STATUS_COMPLETE;
         result.message = String.format(
                         Locale.ROOT,
@@ -880,7 +911,6 @@ public final class UnmixImageJob {
         source.getMetadata().getChannels().forEach(c -> channelNames.add(c.getName()));
         recordSaturation(imageName, saturation.report(channelNames, source.getPixelCalibration(), 1), result, log);
         scoreRemix(imageName, source, bounds(source, true, region), regionShape(region), result, log, corr);
-        addWorkflowStep(data, region);
         result.status = RunRecord.STATUS_COMPLETE;
         result.message = "Mean abundances written to " + done + " annotation(s)" + lowRemix(result);
     }
@@ -978,6 +1008,83 @@ public final class UnmixImageJob {
                     String.format("No annotations of class %s on %s.", settings.regionClass(), t.name()));
         }
         return out;
+    }
+
+    /**
+     * Saves this run's results to an image that was read from the project: the entry's data is read
+     * again as it is saved now, the workflow step (and, for the measurements output, the measured
+     * values) is added to that copy, and the copy is saved and closed.
+     *
+     * @param t the image
+     * @param worked the data read when the image's run started
+     * @param region the region annotations of {@code worked}, or null for the whole image
+     */
+    private void saveToEntry(Target t, ImageData<BufferedImage> worked, List<PathObject> region, RunLog log)
+            throws IOException {
+        ImageData<BufferedImage> current = t.entry().readImageData();
+        try {
+            if ("measurements".equals(settings.output()) && region != null) {
+                List<String> missing =
+                        copyMeasured(region, current.getHierarchy().getAnnotationObjects());
+                if (!missing.isEmpty()) {
+                    String warning = String.format(
+                            Locale.ROOT,
+                            "%s: %d measured annotation(s) are no longer in the saved image, so their "
+                                    + "measurements were not saved (IDs %s). The image was changed during the run.",
+                            t.name(),
+                            missing.size(),
+                            String.join(", ", missing));
+                    warnings.add(warning);
+                    logger.warn("{}", warning);
+                    log.event("%s", warning);
+                }
+            }
+            addWorkflowStep(current, region);
+            t.entry().saveImageData(current);
+        } finally {
+            closeQuietly(current.getServer());
+        }
+    }
+
+    /**
+     * Copies the unmixing measurements and run metadata of measured annotations to the annotations
+     * with the same IDs.
+     *
+     * @param measured annotations the run measured
+     * @param targets annotations to copy to
+     * @return the IDs of measured annotations with no target
+     */
+    static List<String> copyMeasured(Collection<PathObject> measured, Collection<PathObject> targets) {
+        Map<UUID, PathObject> byId = new HashMap<>();
+        for (PathObject p : targets) {
+            byId.put(p.getID(), p);
+        }
+        List<String> missing = new ArrayList<>();
+        for (PathObject from : measured) {
+            PathObject to = byId.get(from.getID());
+            if (to == null) {
+                missing.add(from.getID().toString());
+                continue;
+            }
+            try (var ml = to.getMeasurementList()) {
+                from.getMeasurements().forEach((name, value) -> {
+                    if (name.startsWith(UnmixResult.PREFIX)) {
+                        ml.put(name, value.doubleValue());
+                    }
+                });
+            }
+            for (String key : List.of(
+                    UnmixedEntry.KEY_RUN,
+                    UnmixedEntry.KEY_REFERENCE_SET,
+                    UnmixedEntry.KEY_REFERENCES_SHA,
+                    UnmixedEntry.KEY_NORMALIZATION)) {
+                String value = from.getMetadata().get(key);
+                if (value != null) {
+                    to.getMetadata().put(key, value);
+                }
+            }
+        }
+        return missing;
     }
 
     /**

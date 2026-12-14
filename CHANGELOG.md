@@ -4,6 +4,12 @@
 
 - A script preview box that reaches past the image edge works on QuPath 0.7.1 as on 0.7.0: the
   part outside the image reads as zero (0.7.1 refused the read).
+- A project run no longer replaces what you saved to an image while that image was being unmixed.
+  The run now reads the image's saved data again just before it adds its workflow step (or its
+  measurements) and saves. If a measured annotation was deleted meanwhile, its measurements are
+  not saved and the run lists a warning.
+- In a project run from the **Unmix Images** dialog, an image open in any viewer, not only the main
+  one, runs on its open data and is not saved behind the viewer.
 
 ## 0.1.1 (2026-12-11)
 

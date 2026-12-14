@@ -1134,6 +1134,154 @@ class UnmixImageJobTest {
         return names;
     }
 
+    /** Adds an annotation to the entry's saved data, as a user who opens the image and saves does. */
+    private static void saveUserAnnotation(ProjectImageEntry<BufferedImage> e, String name) throws IOException {
+        ImageData<BufferedImage> d = e.readImageData();
+        try {
+            PathObject added = PathObjects.createAnnotationObject(
+                    ROIs.createRectangleROI(200, 200, 40, 40, ImagePlane.getDefaultPlane()));
+            added.setName(name);
+            d.getHierarchy().addObject(added);
+            e.saveImageData(d);
+        } finally {
+            try {
+                d.getServer().close();
+            } catch (Exception ex) {
+                throw new IOException(ex);
+            }
+        }
+    }
+
+    private static List<String> annotationNames(ImageData<BufferedImage> d) {
+        return d.getHierarchy().getAnnotationObjects().stream()
+                .map(PathObject::getName)
+                .toList();
+    }
+
+    @Test
+    void annotationsSavedWhileABatchImageIsUnmixedSurviveItsSave() throws Exception {
+        ProjectImageEntry<BufferedImage> other = addImage("other_32ch.ome.tif", 32);
+        AtomicInteger saved = new AtomicInteger();
+        FakeEngine engine = new FakeEngine(refs.values()) {
+            @Override
+            float[][] solve(float[] chw, int c, int h, int w) throws IOException {
+                if (saved.getAndIncrement() == 0) {
+                    saveUserAnnotation(other, "Drawn during the run");
+                }
+                return super.solve(chw, c, h, w);
+            }
+        };
+
+        BatchOutcome batch = UnmixingScripts.createJob(
+                        project, List.of(new UnmixImageJob.Target(other, null, null)), refsName, opts(), engine)
+                .run();
+
+        assertTrue(batch.images().get(0).isComplete(), batch.toString());
+        ImageData<BufferedImage> after = other.readImageData();
+        try {
+            assertTrue(
+                    annotationNames(after).contains("Drawn during the run"),
+                    annotationNames(after).toString());
+            var steps = after.getHistoryWorkflow().getSteps();
+            assertFalse(steps.isEmpty(), "the workflow step is saved with the image");
+            assertEquals(
+                    UnmixImageJob.WORKFLOW_STEP_NAME,
+                    steps.get(steps.size() - 1).getName());
+        } finally {
+            after.getServer().close();
+        }
+    }
+
+    @Test
+    void annotationsSavedWhileABatchImageIsMeasuredSurviveAndTheMeasurementsAreSaved() throws Exception {
+        ProjectImageEntry<BufferedImage> other = addImage("other_32ch.ome.tif", 32);
+        FakeEngine engine = new FakeEngine(refs.values()) {
+            @Override
+            public UnmixResult measure(ImageData<BufferedImage> d, PathObject a, ReferenceSet r, String norm) {
+                try {
+                    saveUserAnnotation(other, "Drawn during the run");
+                } catch (IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                }
+                return super.measure(d, a, r, norm);
+            }
+        };
+
+        BatchOutcome batch = UnmixingScripts.createJob(
+                        project,
+                        List.of(new UnmixImageJob.Target(other, null, null)),
+                        refsName,
+                        opts("output", "measurements", "region", "annotations", "regionClass", "Tumor"),
+                        engine)
+                .run();
+
+        assertTrue(batch.images().get(0).isComplete(), batch.toString());
+        ImageData<BufferedImage> after = other.readImageData();
+        try {
+            assertTrue(
+                    annotationNames(after).contains("Drawn during the run"),
+                    annotationNames(after).toString());
+            PathObject tumor = after.getHierarchy().getAnnotationObjects().stream()
+                    .filter(a -> a.getPathClass() != null)
+                    .findFirst()
+                    .orElseThrow();
+            assertEquals(1.0, tumor.getMeasurements().get(UnmixResult.PREFIX + "EGFP mean abundance"));
+            assertEquals(batch.runId(), tumor.getMetadata().get(UnmixedEntry.KEY_RUN));
+            assertFalse(after.getHistoryWorkflow().getSteps().isEmpty());
+        } finally {
+            after.getServer().close();
+        }
+    }
+
+    @Test
+    void anImageOpenInAnyViewerRunsOnItsOpenData() throws Exception {
+        ProjectImageEntry<BufferedImage> other = addImage("other_32ch.ome.tif", 32);
+        ProjectImageEntry<BufferedImage> third = addImage("third_32ch.ome.tif", 32);
+        ImageData<BufferedImage> mainViewer = entry.readImageData();
+        ImageData<BufferedImage> secondViewer = other.readImageData();
+        try {
+            List<ImageData<BufferedImage>> open = new ArrayList<>();
+            open.add(mainViewer);
+            open.add(null); // a viewer with no image
+            open.add(secondViewer);
+
+            List<UnmixImageJob.Target> targets =
+                    UnmixImageJob.projectTargets(project, List.of(entry, other, third), open);
+
+            assertEquals(
+                    List.of(entry, other, third),
+                    targets.stream().map(UnmixImageJob.Target::entry).toList());
+            assertTrue(targets.get(0).imageData() == mainViewer);
+            assertTrue(targets.get(1).imageData() == secondViewer, "open in a second viewer: not saved behind it");
+            assertNull(targets.get(2).imageData());
+        } finally {
+            mainViewer.getServer().close();
+            secondViewer.getServer().close();
+        }
+    }
+
+    @Test
+    void measurementsOfAnAnnotationDeletedDuringTheRunAreReportedNotSaved() {
+        PathObject kept =
+                PathObjects.createAnnotationObject(ROIs.createRectangleROI(0, 0, 10, 10, ImagePlane.getDefaultPlane()));
+        PathObject deleted = PathObjects.createAnnotationObject(
+                ROIs.createRectangleROI(20, 0, 10, 10, ImagePlane.getDefaultPlane()));
+        for (PathObject p : List.of(kept, deleted)) {
+            p.getMeasurements().put(UnmixResult.PREFIX + "EGFP mean abundance", 3.5);
+            p.getMeasurements().put("Area px^2", 100.0);
+            p.getMetadata().put(UnmixedEntry.KEY_RUN, "run-1");
+        }
+        PathObject savedCopy = PathObjects.createAnnotationObject(kept.getROI());
+        savedCopy.setID(kept.getID());
+
+        List<String> missing = UnmixImageJob.copyMeasured(List.of(kept, deleted), List.of(savedCopy));
+
+        assertEquals(List.of(deleted.getID().toString()), missing);
+        assertEquals(3.5, savedCopy.getMeasurements().get(UnmixResult.PREFIX + "EGFP mean abundance"));
+        assertFalse(savedCopy.getMeasurements().containsKey("Area px^2"));
+        assertEquals("run-1", savedCopy.getMetadata().get(UnmixedEntry.KEY_RUN));
+    }
+
     /** Exact least squares for two components, with L1 scaling when asked. */
     static class FakeEngine implements UnmixImageJob.Engine {
         final double[][] basis;

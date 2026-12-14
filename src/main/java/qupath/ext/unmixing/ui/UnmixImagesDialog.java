@@ -1303,13 +1303,13 @@ public final class UnmixImagesDialog {
         int count = 1;
         try {
             if (isProjectMode()) {
-                // The open image runs on its live data (not saved behind the viewer); the others are
-                // read, unmixed and saved one by one.
-                ProjectImageEntry<BufferedImage> open = data == null ? null : entry(data);
-                List<UnmixImageJob.Target> targets = new ArrayList<>();
-                for (ProjectImageEntry<BufferedImage> e : selector.getSelectedEntries()) {
-                    targets.add(new UnmixImageJob.Target(e, e.equals(open) ? data : null, null));
-                }
+                // An image open in any viewer runs on its live data (not saved behind the viewer);
+                // the others are read, unmixed and saved one by one. The main viewer's data wins.
+                List<ImageData<BufferedImage>> openData = new ArrayList<>();
+                openData.add(data);
+                qupath.getAllViewers().forEach(v -> openData.add(v.getImageData()));
+                List<UnmixImageJob.Target> targets =
+                        UnmixImageJob.projectTargets(project(), selector.getSelectedEntries(), openData);
                 count = targets.size();
                 job = UnmixingScripts.createJob(project(), targets, refsCombo.getValue(), options, null);
             } else {
