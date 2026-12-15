@@ -2,7 +2,7 @@
 # as fake_appose_worker.py (the shared copy, which has no long-running mode);
 # this one is not shared between repos.
 #
-# Behavior is chosen by a "#fake: <mode> [args]" line in the task script:
+# Behavior is chosen by a "#fake: <mode> [args]" comment in the task script:
 #   complete                     COMPLETION with outputs {pid}
 #   rendezvous <dir> <me> <you>  creates <dir>/<me>, then waits up to 20 s for
 #                                <dir>/<you>; COMPLETION {pid} or FAILURE when
@@ -31,8 +31,8 @@ for raw in sys.stdin:
     uuid = request["task"]
     args = ["complete"]
     for script_line in (request.get("script") or "").splitlines():
-        if script_line.startswith("#fake:"):
-            args = script_line[len("#fake:") :].split()
+        if "#fake:" in script_line:
+            args = script_line.split("#fake:", 1)[1].split()
 
     respond(uuid, "LAUNCH")
     respond(uuid, "UPDATE", message="working", current=0, maximum=1)
