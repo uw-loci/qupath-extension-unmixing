@@ -14,6 +14,9 @@
   saving) no longer deletes the file the new entry points to; the run record keeps the entry and
   the file. A new entry whose own data cannot be saved is removed again instead of staying in
   the project without data (unmixed images and linear-unmixing entries).
+- With **update**, when an earlier unmixed entry is refreshed and saving it fails, the entry is put
+  back as it was: it keeps its name, metadata, objects and thumbnail and still opens the earlier
+  file. The run reports the failure.
 
 ## 0.1.1 (2026-12-11)
 

@@ -1370,6 +1370,99 @@ class UnmixImageJobTest {
         assertEquals(before, project.getImageList().size(), "no entry is left for an image that was not saved");
     }
 
+    /** The project, except that writing the project file fails, and (optionally) saving existing entries' data. */
+    @SuppressWarnings("unchecked")
+    private static Project<BufferedImage> updateFails(Project<BufferedImage> real, boolean atEntrySave) {
+        return (Project<BufferedImage>) java.lang.reflect.Proxy.newProxyInstance(
+                Project.class.getClassLoader(), new Class<?>[] {Project.class}, (p, m, args) -> {
+                    if ("syncChanges".equals(m.getName())) {
+                        throw new IOException("No space left on device");
+                    }
+                    try {
+                        Object out = m.invoke(real, args);
+                        if (atEntrySave && "getImageList".equals(m.getName())) {
+                            return ((List<ProjectImageEntry<BufferedImage>>) out)
+                                    .stream().map(UnmixImageJobTest::saveFails).toList();
+                        }
+                        return out;
+                    } catch (java.lang.reflect.InvocationTargetException e) {
+                        throw e.getCause();
+                    }
+                });
+    }
+
+    private Map<String, String> outputMetadata(String run) {
+        Map<String, String> m = new LinkedHashMap<>();
+        m.put(UnmixedEntry.KEY_KIND, UnmixedEntry.VALUE_KIND);
+        m.put(UnmixedEntry.KEY_SOURCE_ID, entry.getID());
+        m.put(UnmixedEntry.KEY_REFERENCE_SET, refsName);
+        m.put(UnmixedEntry.KEY_FINGERPRINT, "same-fingerprint");
+        m.put(UnmixedEntry.KEY_RUN, run);
+        return m;
+    }
+
+    private void aFailedRefreshLeavesTheEntryAsItWas(boolean atEntrySave) throws Exception {
+        Path first = tmp.resolve("images/unmixed_first.ome.tif");
+        Path second = tmp.resolve("images/unmixed_second.ome.tif");
+        Files.copy(tmp.resolve("images/bands_32ch.ome.tif"), first);
+        Files.copy(first, second);
+        PathObject kept =
+                PathObjects.createAnnotationObject(ROIs.createRectangleROI(5, 5, 20, 20, ImagePlane.getDefaultPlane()));
+        ProjectImageEntry<BufferedImage> out = UnmixedEntry.addOrRefresh(
+                        project, entry, List.of(kept), first, "bands unmixed", outputMetadata("run-1"), true)
+                .entry();
+        Path dataFile = out.getEntryPath().resolve("data.qpdata");
+        byte[] savedData = Files.readAllBytes(dataFile);
+        PathObject extra = PathObjects.createAnnotationObject(
+                ROIs.createRectangleROI(50, 50, 20, 20, ImagePlane.getDefaultPlane()));
+
+        IOException e = org.junit.jupiter.api.Assertions.assertThrows(
+                IOException.class,
+                () -> UnmixedEntry.addOrRefresh(
+                        updateFails(project, atEntrySave),
+                        entry,
+                        List.of(kept, extra),
+                        second,
+                        "bands unmixed again",
+                        outputMetadata("run-2"),
+                        true));
+
+        assertTrue(e.getMessage().contains("No space left on device"), e.toString());
+        assertEquals(
+                List.of(first),
+                out.getURIs().stream().map(Path::of).toList(),
+                "the entry still opens the earlier file");
+        assertEquals("run-1", out.getMetadata().get(UnmixedEntry.KEY_RUN));
+        assertEquals("bands unmixed", out.getImageName());
+        org.junit.jupiter.api.Assertions.assertArrayEquals(
+                savedData, Files.readAllBytes(dataFile), "the entry's saved data is as before");
+        try (var files = Files.list(out.getEntryPath())) {
+            assertEquals(
+                    List.of(),
+                    files.map(f -> f.getFileName().toString())
+                            .filter(n -> n.contains(".before-"))
+                            .toList(),
+                    "no backup copies are left");
+        }
+        ImageData<BufferedImage> reopened = out.readImageData();
+        try {
+            assertEquals(1, reopened.getHierarchy().getAnnotationObjects().size());
+            assertEquals(W, reopened.getServer().getWidth());
+        } finally {
+            reopened.getServer().close();
+        }
+    }
+
+    @Test
+    void aRefreshWhoseProjectFileCannotBeWrittenLeavesTheEntryOnItsEarlierFile() throws Exception {
+        aFailedRefreshLeavesTheEntryAsItWas(false);
+    }
+
+    @Test
+    void aRefreshWhoseDataCannotBeSavedLeavesTheEntryAsItWas() throws Exception {
+        aFailedRefreshLeavesTheEntryAsItWas(true);
+    }
+
     /** Exact least squares for two components, with L1 scaling when asked. */
     static class FakeEngine implements UnmixImageJob.Engine {
         final double[][] basis;

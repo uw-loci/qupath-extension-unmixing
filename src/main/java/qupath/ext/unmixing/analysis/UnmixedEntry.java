@@ -12,10 +12,14 @@ package qupath.ext.unmixing.analysis;
 import java.awt.geom.AffineTransform;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
+import java.net.URI;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -177,8 +181,10 @@ public final class UnmixedEntry {
             ProjectImageEntry<BufferedImage> entry;
             ImageData<BufferedImage> data;
             Path superseded = null;
+            EntryState before = null;
             if (existing != null) {
                 entry = existing;
+                before = EntryState.keep(existing, metadata.get(KEY_RUN));
                 ImageData<BufferedImage> old = existing.readImageData();
                 superseded = filePath(old.getServer());
                 data = new ImageData<>(server, old.getHierarchy(), ImageData.ImageType.FLUORESCENCE);
@@ -190,23 +196,30 @@ public final class UnmixedEntry {
                     entry.getMetadata().putAll(source.getMetadata());
                 }
             }
-            entry.setImageName(uniqueName(project, name, entry, metadata.get(KEY_RUN)));
-            int copied = addMissing(data.getHierarchy(), annotations);
-            entry.getMetadata().putAll(metadata);
+            int copied;
             try {
+                entry.setImageName(uniqueName(project, name, entry, metadata.get(KEY_RUN)));
+                copied = addMissing(data.getHierarchy(), annotations);
+                entry.getMetadata().putAll(metadata);
                 entry.saveImageData(data);
+                try {
+                    entry.setThumbnail(qupath.lib.gui.commands.ProjectCommands.getThumbnailRGB(server));
+                } catch (IOException | RuntimeException | LinkageError e) {
+                    logger.debug("No thumbnail for {}: {}", name, e.toString());
+                }
+                project.syncChanges();
             } catch (IOException | RuntimeException e) {
-                if (existing == null) {
+                if (before == null) {
                     project.removeImage(entry, true);
+                } else {
+                    before.restore(project);
                 }
                 throw e;
+            } finally {
+                if (before != null) {
+                    before.discard();
+                }
             }
-            try {
-                entry.setThumbnail(qupath.lib.gui.commands.ProjectCommands.getThumbnailRGB(server));
-            } catch (IOException | RuntimeException | LinkageError e) {
-                logger.debug("No thumbnail for {}: {}", name, e.toString());
-            }
-            project.syncChanges();
             logger.info(
                     "Entry '{}': {} ({} annotations copied){}",
                     entry.getImageName(),
@@ -309,6 +322,107 @@ public final class UnmixedEntry {
             server.close();
         } catch (Exception e) {
             logger.debug("Closing {} failed: {}", server.getPath(), e.toString());
+        }
+    }
+
+    /**
+     * What an existing entry had before a refresh: its name, metadata, image and saved files. A
+     * failed refresh puts all of it back, so the entry still opens its earlier result.
+     */
+    private static final class EntryState {
+
+        private static final List<String> FILES =
+                List.of("data.qpdata", "summary.json", "server.json", "thumbnail.jpg");
+
+        private final ProjectImageEntry<BufferedImage> entry;
+        private final String name;
+        private final Map<String, String> metadata;
+        private final List<URI> uris;
+        private final Path folder;
+        private final String suffix;
+
+        private EntryState(ProjectImageEntry<BufferedImage> entry, String suffix) throws IOException {
+            this.entry = entry;
+            this.name = entry.getImageName();
+            this.metadata = new LinkedHashMap<>(entry.getMetadata());
+            this.uris = List.copyOf(entry.getURIs());
+            this.folder = entry.getEntryPath();
+            this.suffix = suffix;
+        }
+
+        /**
+         * Records the entry's state and copies its saved files beside themselves.
+         *
+         * @param entry the entry about to be refreshed
+         * @param run the run ID, used in the copies' names
+         * @throws IOException if a copy cannot be written; nothing has changed then
+         */
+        static EntryState keep(ProjectImageEntry<BufferedImage> entry, String run) throws IOException {
+            EntryState state = new EntryState(entry, ".before-" + (run == null ? "refresh" : run));
+            try {
+                for (String file : FILES) {
+                    Path p = state.folder.resolve(file);
+                    if (Files.isRegularFile(p)) {
+                        Files.copy(p, state.copyOf(file), StandardCopyOption.REPLACE_EXISTING);
+                    }
+                }
+            } catch (IOException | RuntimeException e) {
+                state.discard();
+                throw e;
+            }
+            return state;
+        }
+
+        private Path copyOf(String file) {
+            return folder.resolve(file + suffix);
+        }
+
+        /** Puts the name, metadata, image and saved files back; a step that fails is logged. */
+        void restore(Project<BufferedImage> project) {
+            entry.getMetadata().clear();
+            entry.getMetadata().putAll(metadata);
+            entry.setImageName(name);
+            try {
+                List<URI> now = List.copyOf(entry.getURIs());
+                if (!now.equals(uris) && now.size() == uris.size()) {
+                    Map<URI, URI> back = new LinkedHashMap<>();
+                    for (int i = 0; i < now.size(); i++) {
+                        back.put(now.get(i), uris.get(i));
+                    }
+                    entry.updateURIs(back);
+                }
+            } catch (IOException | RuntimeException e) {
+                logger.error("Could not point entry '{}' back at {}: {}", name, uris, e.toString(), e);
+            }
+            for (String file : FILES) {
+                Path p = folder.resolve(file);
+                Path copy = copyOf(file);
+                try {
+                    if (Files.isRegularFile(copy)) {
+                        Files.move(copy, p, StandardCopyOption.REPLACE_EXISTING);
+                    } else {
+                        Files.deleteIfExists(p);
+                    }
+                } catch (IOException | RuntimeException e) {
+                    logger.error("Could not restore {} of entry '{}': {}", p, name, e.toString(), e);
+                }
+            }
+            try {
+                project.syncChanges();
+            } catch (IOException | RuntimeException e) {
+                logger.warn("Project file not rewritten after restoring entry '{}': {}", name, e.toString());
+            }
+        }
+
+        /** Deletes the copies that are still there. */
+        void discard() {
+            for (String file : FILES) {
+                try {
+                    Files.deleteIfExists(copyOf(file));
+                } catch (IOException | RuntimeException e) {
+                    logger.warn("Could not delete {}: {}", copyOf(file), e.toString());
+                }
+            }
         }
     }
 
