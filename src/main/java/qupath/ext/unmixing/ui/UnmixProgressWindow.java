@@ -15,7 +15,6 @@ import java.util.List;
 import java.util.Locale;
 import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
-import javafx.application.Platform;
 import javafx.geometry.Insets;
 import javafx.scene.Scene;
 import javafx.scene.control.Alert;
@@ -168,23 +167,12 @@ public final class UnmixProgressWindow {
         current = w;
         w.stage.show();
         w.poll.play();
-        Thread t = new Thread(w::runJob, "unmixing-run-" + job.runId());
-        t.setDaemon(true);
-        t.start();
-    }
-
-    private void runJob() {
-        BatchOutcome outcome = null;
-        String error = null;
-        try {
-            outcome = job.run();
-        } catch (Exception e) {
-            error = e.getMessage() == null ? e.toString() : e.getMessage();
-            logger.error("Unmixing run {} failed", job.runId(), e);
-        }
-        BatchOutcome o = outcome;
-        String err = error;
-        Platform.runLater(() -> showFinished(o, err));
+        BackgroundJob.startWithResult(
+                "unmixing-run-" + job.runId(),
+                logger,
+                null,
+                job::run,
+                (ended, result) -> w.showFinished(result, ended.isOk() ? null : ended.reason()));
     }
 
     private void refresh() {

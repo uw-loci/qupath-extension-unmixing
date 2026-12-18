@@ -77,6 +77,7 @@ import org.slf4j.LoggerFactory;
 import qupath.ext.unmixing.LumicCredits;
 import qupath.ext.unmixing.UnmixingExtension;
 import qupath.ext.unmixing.check.ImageFacts;
+import qupath.ext.unmixing.model.JobOutcome;
 import qupath.ext.unmixing.preferences.UnmixingPreferences;
 import qupath.ext.unmixing.refs.AnnotationReferences;
 import qupath.ext.unmixing.refs.CandidateSearch;
@@ -1566,40 +1567,37 @@ public final class ReferenceSpectraWindow {
             }
             search.setDisable(true);
             netStatus.setText("Contacting " + FpbaseClient.ENDPOINT + " for the list of emission spectra...");
-            Thread t = new Thread(
-                    () -> {
-                        try {
-                            Optional<List<FpbaseClient.Entry>> cached = cache.loadCatalog();
-                            List<FpbaseClient.Entry> catalog;
-                            if (cached.isPresent()) {
-                                catalog = cached.get();
-                            } else {
-                                catalog = client.catalog();
-                                cache.saveCatalog(catalog);
-                            }
-                            List<FpbaseClient.Entry> found = FpbaseClient.search(catalog, text);
-                            Platform.runLater(() -> {
-                                matches.getItems().setAll(found);
-                                if (!found.isEmpty()) {
-                                    matches.getSelectionModel().select(0);
-                                }
-                                netStatus.setText(
-                                        found.isEmpty()
-                                                ? "No emission spectrum on FPbase matches " + text + "."
-                                                : found.size() + " match(es). Choose one and press Download.");
-                                search.setDisable(false);
-                            });
-                        } catch (IOException ex) {
-                            logger.error(downloadError(text, ex), ex);
-                            Platform.runLater(() -> {
-                                netStatus.setText(downloadError(text, ex));
-                                search.setDisable(false);
-                            });
+            Runnable work = () -> {
+                try {
+                    Optional<List<FpbaseClient.Entry>> cached = cache.loadCatalog();
+                    List<FpbaseClient.Entry> catalog;
+                    if (cached.isPresent()) {
+                        catalog = cached.get();
+                    } else {
+                        catalog = client.catalog();
+                        cache.saveCatalog(catalog);
+                    }
+                    List<FpbaseClient.Entry> found = FpbaseClient.search(catalog, text);
+                    Platform.runLater(() -> {
+                        matches.getItems().setAll(found);
+                        if (!found.isEmpty()) {
+                            matches.getSelectionModel().select(0);
                         }
-                    },
-                    "unmixing-fpbase");
-            t.setDaemon(true);
-            t.start();
+                        netStatus.setText(
+                                found.isEmpty()
+                                        ? "No emission spectrum on FPbase matches " + text + "."
+                                        : found.size() + " match(es). Choose one and press Download.");
+                        search.setDisable(false);
+                    });
+                } catch (IOException ex) {
+                    logger.error(downloadError(text, ex), ex);
+                    Platform.runLater(() -> {
+                        netStatus.setText(downloadError(text, ex));
+                        search.setDisable(false);
+                    });
+                }
+            };
+            startFpbaseJob(work, text, netStatus, search);
         });
         name.setOnAction(e -> search.fire());
         download.setOnAction(e -> {
@@ -1609,27 +1607,24 @@ public final class ReferenceSpectraWindow {
             }
             download.setDisable(true);
             netStatus.setText("Contacting " + FpbaseClient.ENDPOINT + " for spectrum " + entry.id() + "...");
-            Thread t = new Thread(
-                    () -> {
-                        try {
-                            SpectrumCache.Curve c = cache.storeFpbase(client.fetchEmission(entry.id()));
-                            ReferenceRuns.recordDownload(project(), c);
-                            Platform.runLater(() -> {
-                                checkCurve(c.key());
-                                status.setText("Downloaded " + c.displayName() + " from fpbase.org and cached it.");
-                                d.close();
-                            });
-                        } catch (IOException ex) {
-                            logger.error(downloadError(entry.name(), ex), ex);
-                            Platform.runLater(() -> {
-                                netStatus.setText(downloadError(entry.name(), ex));
-                                download.setDisable(false);
-                            });
-                        }
-                    },
-                    "unmixing-fpbase");
-            t.setDaemon(true);
-            t.start();
+            Runnable work = () -> {
+                try {
+                    SpectrumCache.Curve c = cache.storeFpbase(client.fetchEmission(entry.id()));
+                    ReferenceRuns.recordDownload(project(), c);
+                    Platform.runLater(() -> {
+                        checkCurve(c.key());
+                        status.setText("Downloaded " + c.displayName() + " from fpbase.org and cached it.");
+                        d.close();
+                    });
+                } catch (IOException ex) {
+                    logger.error(downloadError(entry.name(), ex), ex);
+                    Platform.runLater(() -> {
+                        netStatus.setText(downloadError(entry.name(), ex));
+                        download.setDisable(false);
+                    });
+                }
+            };
+            startFpbaseJob(work, entry.name(), netStatus, download);
         });
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
@@ -1639,6 +1634,41 @@ public final class ReferenceSpectraWindow {
         box.setPadding(new Insets(10));
         d.setScene(new Scene(box, 520, 380));
         d.show();
+    }
+
+    /**
+     * Runs an FPbase request off the JavaFX thread. The request reports an I/O failure itself;
+     * anything else it throws (an answer that cannot be parsed) is shown here and the button
+     * is given back.
+     *
+     * @param work      the request, with its own handling of {@link IOException}
+     * @param what      what was asked for, for the message
+     * @param netStatus where the message goes
+     * @param button    the button that was turned off for the request
+     */
+    private void startFpbaseJob(Runnable work, String what, Label netStatus, Button button) {
+        BackgroundJob.start(
+                "unmixing-fpbase",
+                logger,
+                () -> {
+                    work.run();
+                    return JobOutcome.ok();
+                },
+                ended -> {
+                    if (ended.status() != JobOutcome.Status.FAILED) {
+                        return;
+                    }
+                    netStatus.setText(unreadableAnswer(what, ended.reason()));
+                    button.setDisable(false);
+                });
+    }
+
+    static String unreadableAnswer(String what, String reason) {
+        return String.format(
+                Locale.ROOT,
+                "The answer from fpbase.org for %s could not be read: %s. Try again, or add a CSV curve instead.",
+                what,
+                reason);
     }
 
     static String downloadError(String what, IOException e) {
