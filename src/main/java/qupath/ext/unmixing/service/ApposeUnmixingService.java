@@ -323,7 +323,8 @@ public class ApposeUnmixingService {
                 PythonConsoleWindow.appendMessage(prefix + line);
                 RunLog.forwardPython(prefix + asciiLogLine(line));
             });
-            service.init("import numpy\n" + loadScript("init_unmixing.py"));
+            service.init(
+                    ApposeHostWatcher.withHostWatcher("import numpy\n" + loadScript("init_unmixing.py"), "Unmixing"));
 
             Task verifyTask = service.task(VERIFY_SCRIPT);
             verifyTask.listen(event -> {
@@ -605,7 +606,8 @@ public class ApposeUnmixingService {
                     logger.info("[Unmixing GPU check] {}", asciiLogLine(line));
                 }
             });
-            service.init("import numpy\n" + loadScript("init_unmixing.py"));
+            service.init(
+                    ApposeHostWatcher.withHostWatcher("import numpy\n" + loadScript("init_unmixing.py"), "Unmixing"));
             Task task = service.task(ENABLE_GPU_SCRIPT);
             task.waitFor();
             Object out = task.outputs.get("gpu");

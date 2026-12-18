@@ -2,6 +2,10 @@
 
 ## 0.1.2 (unreleased)
 
+- The Python worker watches QuPath itself, so it can exit when QuPath is force-killed. It watched its parent
+  process, which is the pixi launcher and not QuPath, every 3 seconds; it now watches the QuPath
+  process itself every second and writes `UNMIXING WORKER EXIT: host process N is gone` as its
+  last line. Not yet checked on Windows with a force-killed QuPath.
 - A script preview box that reaches past the image edge works on QuPath 0.7.1 as on 0.7.0: the
   part outside the image reads as zero (0.7.1 refused the read).
 - A project run no longer replaces what you saved to an image while that image was being unmixed.
