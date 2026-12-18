@@ -126,8 +126,8 @@ class BackgroundJobTest {
                 },
                 o -> shown.add("first"),
                 INLINE);
-        Thread second =
-                BackgroundJob.start("Test-Second", logger, generation, JobOutcome::ok, o -> shown.add("second"), INLINE);
+        Thread second = BackgroundJob.start(
+                "Test-Second", logger, generation, JobOutcome::ok, o -> shown.add("second"), INLINE);
         second.join(10_000);
         releaseFirst.countDown();
         first.join(10_000);
